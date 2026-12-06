@@ -31,6 +31,7 @@ import { extractDominantColors, type ExtractedPalette } from '../../utils/palett
 import { formatDurationMs } from '../shared/format';
 import { QueuePanel } from '../shared/QueuePanel';
 import { SongVideoToggle, VideoSurface } from '../shared/TrackVideo';
+import { usePlatform } from '../../hooks/usePlatform';
 
 type NowPlayingTab = 'player' | 'lyrics' | 'queue';
 
@@ -137,7 +138,9 @@ export function NowPlayingSheet() {
   const [palette, setPalette] = useState<ExtractedPalette>(DEFAULT_PALETTE);
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const [viewMode, setViewMode] = useState<'song' | 'video'>('song');
-  const canShowVideo = track?.pluginId === 'ytmusic';
+  // Linux WebKitGTK aborts the whole WebKitWebProcess when a <video> is created (see docs/HANDOFF.md).
+  const { isLinuxDesktop } = usePlatform();
+  const canShowVideo = track?.pluginId === 'ytmusic' && !isLinuxDesktop;
 
   const lastRequestedTrackIdRef = useRef<string | null>(null);
   const bodyScrollRef = useRef<HTMLDivElement>(null);

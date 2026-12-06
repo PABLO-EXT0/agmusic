@@ -48,6 +48,10 @@ Tokens live in `src/styles/index.css` (`@theme`). Always use these Tailwind util
 ## Known limits
 - Anonymous YouTube tops out ~130-160 kbps; 256 kbps (itag 141/774) needs a Premium cookie. Not spoofed on purpose.
 - Video: 360p/720p only (muxed formats); needs H.264 in the WebView (WebKitGTK needs gst-libav); lip-sync can be off on Bluetooth.
+  **Linux: Video is disabled (toggle hidden).** v0.1.16 crashed the app on Video click: coredumpctl shows `WebKitWebProcess`
+  SIGABRT (abort() inside the AppImage-bundled libwebkit2gtk, GStreamer libs bundled too) the moment a `<video>` is created; the
+  Rust proxy/commands are not involved and a JS try/catch cannot intercept a native abort. Gate is `!isLinuxDesktop` in
+  `NowPlayingSheet.tsx` (`canShowVideo`). To re-enable: bundle gst-libav/H.264 plugins in the AppImage and test, or use system webkit.
   Unverified on a real device: Android cleartext-to-loopback and desktop playback of the proxied URL.
 - Untested: Android Opus path, live streams, Opus seek/gapless.
 
