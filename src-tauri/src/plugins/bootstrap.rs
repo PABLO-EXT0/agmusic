@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use agmusic_plugin_lrclib::LrclibPlugin;
-use agmusic_plugin_mock::MockPlugin;
 use agmusic_plugin_ytmusic::YtMusicPlugin;
 use tauri::AppHandle;
 
@@ -115,8 +114,13 @@ pub fn register_builtin_plugins(
     let lrclib = LrclibPlugin::new()?;
     host.register(Arc::new(lrclib))?;
 
-    let mock = MockPlugin::new()?;
-    host.register(Arc::new(mock))?;
+    let has_valid_default = host
+        .list_plugins()?
+        .iter()
+        .any(|p| p.enabled && p.is_default_resolver);
+    if !has_valid_default {
+        let _ = host.set_default_resolver("ytmusic");
+    }
 
     Ok(ytmusic)
 }

@@ -184,11 +184,20 @@ pub async fn sign_in_ytmusic(app: AppHandle, state: State<'_, AppState>) -> AppR
 
     #[cfg(not(target_os = "android"))]
     {
+        use std::collections::HashMap;
         use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
         const LOGIN_WINDOW_LABEL: &str = "ytmusic-login";
         let login_url = tauri::Url::parse("https://music.youtube.com")
             .map_err(|err| AppError::InvalidInput(format!("invalid YTMusic URL: {err}")))?;
+        let www_url = tauri::Url::parse("https://www.youtube.com")
+            .map_err(|err| AppError::InvalidInput(format!("invalid YouTube URL: {err}")))?;
+
+        let user_agent = if cfg!(target_os = "windows") {
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+        } else {
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+        };
 
         if let Some(existing) = app.get_webview_window(LOGIN_WINDOW_LABEL) {
             let _ = existing.close();
@@ -197,6 +206,7 @@ pub async fn sign_in_ytmusic(app: AppHandle, state: State<'_, AppState>) -> AppR
 
         let window = WebviewWindowBuilder::new(&app, LOGIN_WINDOW_LABEL, WebviewUrl::External(login_url.clone()))
             .title("Sign in to YouTube Music")
+            .user_agent(user_agent)
             .inner_size(960.0, 720.0)
             .center()
             .build()
@@ -221,24 +231,32 @@ pub async fn sign_in_ytmusic(app: AppHandle, state: State<'_, AppState>) -> AppR
                 .unwrap_or_default();
 
             if current_host.ends_with("youtube.com") {
-                if let Ok(cookies) = win.cookies_for_url(login_url.clone()) {
-                    let has_auth = cookies.iter().any(|c| {
-                        let name = c.name();
-                        (name == "SAPISID" || name == "__Secure-3PAPISID")
-                            && !c.value().trim().is_empty()
-                    });
-                    if has_auth {
-                        let header = cookies
-                            .iter()
-                            .filter(|c| !c.name().is_empty() && !c.value().is_empty())
-                            .map(|c| format!("{}={}", c.name(), c.value()))
-                            .collect::<Vec<_>>()
-                            .join("; ");
-                        if !header.is_empty() {
-                            captured_cookie = Some(header);
-                            break;
+                let mut merged: HashMap<String, String> = HashMap::new();
+                for target_url in [&login_url, &www_url] {
+                    if let Ok(cookies) = win.cookies_for_url(target_url.clone()) {
+                        for c in cookies {
+                            let name = c.name().trim();
+                            let value = c.value().trim();
+                            if !name.is_empty() && !value.is_empty() {
+                                merged.insert(name.to_string(), value.to_string());
+                            }
                         }
                     }
+                }
+
+                let has_auth = merged
+                    .get("SAPISID")
+                    .or_else(|| merged.get("__Secure-3PAPISID"))
+                    .is_some_and(|v| !v.is_empty());
+
+                if has_auth {
+                    let mut pairs: Vec<String> = merged
+                        .into_iter()
+                        .map(|(k, v)| format!("{k}={v}"))
+                        .collect();
+                    pairs.sort();
+                    captured_cookie = Some(pairs.join("; "));
+                    break;
                 }
             }
         }

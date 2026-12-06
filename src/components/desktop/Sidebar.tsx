@@ -113,7 +113,7 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
         })}
       </nav>
 
-      {enabledCatalogs.length > 0 && (
+      {enabledCatalogs.length > 1 && (
         <div className="mt-6">
           <label
             htmlFor="catalog-select"
@@ -125,7 +125,7 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
             id="catalog-select"
             value={activeCatalogPluginId ?? ''}
             onChange={(e) => setActiveCatalogPlugin(e.target.value || null)}
-            className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-emerald-500/60"
+            className="w-full appearance-none rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-emerald-500/60"
           >
             {enabledCatalogs.map((plugin) => (
               <option key={plugin.manifest.id} value={plugin.manifest.id}>

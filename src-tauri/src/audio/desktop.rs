@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, RwLock};
@@ -10,7 +11,15 @@ use std::time::Duration;
 use agmusic_plugin_api::{AudioStream, Track};
 use async_trait::async_trait;
 use rodio::source::SeekError;
-use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
+use rodio::{OutputStream, OutputStreamHandle, Sink, Source};
+use symphonia::core::audio::{AudioBufferRef, SampleBuffer, SignalSpec};
+use symphonia::core::codecs::{Decoder as SymphDecoder, DecoderOptions, CODEC_TYPE_NULL};
+use symphonia::core::errors::Error as SymphError;
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
+use symphonia::core::io::{MediaSource, MediaSourceStream};
+use symphonia::core::meta::MetadataOptions;
+use symphonia::core::probe::Hint;
+use symphonia::core::units::Time;
 use tauri::AppHandle;
 use tracing::warn;
 use uuid::Uuid;
@@ -22,6 +31,7 @@ use crate::error::{AppError, AppResult};
 pub const EQ_BAND_FREQUENCIES: [f32; 5] = [60.0, 230.0, 910.0, 3600.0, 14000.0];
 const INITIAL_BUFFER_BYTES: u64 = 64 * 1024;
 const STREAM_READY_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_DECODE_ERRORS: usize = 8;
 
 enum AudioActorCmd {
     Load {
@@ -83,7 +93,7 @@ impl Default for AudioActorState {
     }
 }
 
-/// Pure-Rust desktop [`AudioBackend`] powered by `rodio` + `symphonia` (no WebKit/GStreamer).
+/// Pure-Rust desktop [`AudioBackend`] powered by `rodio` + direct `symphonia` decoding (no WebKit/GStreamer).
 pub struct DesktopAudioBackend {
     tx: mpsc::Sender<AudioActorCmd>,
     eq_bands: Arc<RwLock<[f32; 5]>>,
@@ -93,15 +103,16 @@ pub struct DesktopAudioBackend {
 impl DesktopAudioBackend {
     /// Creates a new native desktop audio engine on its own dedicated OS audio thread.
     pub fn new(_app_handle: AppHandle) -> Self {
-        Self::spawn_actor()
+        let rt_handle = Some(tauri::async_runtime::handle().inner().clone());
+        Self::spawn_actor(rt_handle)
     }
 
     #[cfg(test)]
     pub(crate) fn new_for_test() -> Self {
-        Self::spawn_actor()
+        Self::spawn_actor(tokio::runtime::Handle::try_current().ok())
     }
 
-    fn spawn_actor() -> Self {
+    fn spawn_actor(rt_handle: Option<tokio::runtime::Handle>) -> Self {
         let (tx, rx) = mpsc::channel::<AudioActorCmd>();
         let eq_bands = Arc::new(RwLock::new([0.0; 5]));
         let normalization = Arc::new(AtomicBool::new(false));
@@ -109,7 +120,6 @@ impl DesktopAudioBackend {
             .connect_timeout(Duration::from_secs(15))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
-        let rt_handle = tokio::runtime::Handle::try_current().ok();
 
         let eq_clone = Arc::clone(&eq_bands);
         let norm_clone = Arc::clone(&normalization);
@@ -223,6 +233,22 @@ impl AudioBackend for DesktopAudioBackend {
     }
 }
 
+fn guard_actor_op(op: impl FnOnce() -> AppResult<()>) -> AppResult<()> {
+    match catch_unwind(AssertUnwindSafe(op)) {
+        Ok(res) => res,
+        Err(payload) => {
+            let msg = if let Some(s) = payload.downcast_ref::<&str>() {
+                (*s).to_string()
+            } else if let Some(s) = payload.downcast_ref::<String>() {
+                s.clone()
+            } else {
+                "unexpected panic in desktop audio engine".to_string()
+            };
+            Err(AppError::Audio(format!("desktop audio panic prevented: {msg}")))
+        }
+    }
+}
+
 fn run_audio_actor(
     rx: mpsc::Receiver<AudioActorCmd>,
     eq_bands: Arc<RwLock<[f32; 5]>>,
@@ -239,62 +265,81 @@ fn run_audio_actor(
                 stream,
                 reply,
             } => {
-                let res = handle_load(
-                    &mut actor,
-                    &track,
-                    &stream,
-                    &eq_bands,
-                    &normalization,
-                    &client,
-                    rt_handle.as_ref(),
-                );
+                let res = guard_actor_op(|| {
+                    handle_load(
+                        &mut actor,
+                        &track,
+                        &stream,
+                        &eq_bands,
+                        &normalization,
+                        &client,
+                        rt_handle.as_ref(),
+                    )
+                });
                 let _ = reply.send(res);
             }
             AudioActorCmd::Pause { reply } => {
-                if let Some(sink) = &actor.sink {
-                    sink.pause();
-                    actor.paused = true;
-                }
-                let _ = reply.send(Ok(()));
+                let res = guard_actor_op(|| {
+                    if let Some(sink) = &actor.sink {
+                        sink.pause();
+                        actor.paused = true;
+                    }
+                    Ok(())
+                });
+                let _ = reply.send(res);
             }
             AudioActorCmd::Resume { reply } => {
-                if let Some(sink) = &actor.sink {
-                    sink.play();
-                    actor.paused = false;
-                }
-                let _ = reply.send(Ok(()));
+                let res = guard_actor_op(|| {
+                    if let Some(sink) = &actor.sink {
+                        sink.play();
+                        actor.paused = false;
+                    }
+                    Ok(())
+                });
+                let _ = reply.send(res);
             }
             AudioActorCmd::Seek { position_ms, reply } => {
-                let res = if let Some(sink) = &actor.sink {
-                    sink.try_seek(Duration::from_millis(position_ms))
-                        .map_err(|err| AppError::Audio(format!("seek failed: {err:?}")))
-                } else {
+                let res = guard_actor_op(|| {
+                    if let Some(sink) = &actor.sink {
+                        sink.try_seek(Duration::from_millis(position_ms))
+                            .map_err(|err| AppError::Audio(format!("seek failed: {err:?}")))?;
+                    }
                     Ok(())
-                };
+                });
                 let _ = reply.send(res);
             }
             AudioActorCmd::SetVolume { volume, reply } => {
-                let clamped = volume.clamp(0.0, 1.0);
-                actor.volume = clamped;
-                if let Some(sink) = &actor.sink {
-                    sink.set_volume(clamped);
-                }
-                let _ = reply.send(Ok(()));
+                let res = guard_actor_op(|| {
+                    let clamped = volume.clamp(0.0, 1.0);
+                    actor.volume = clamped;
+                    if let Some(sink) = &actor.sink {
+                        sink.set_volume(clamped);
+                    }
+                    Ok(())
+                });
+                let _ = reply.send(res);
             }
             AudioActorCmd::SetSpeed { speed, reply } => {
-                let clamped = speed.clamp(0.5, 2.0);
-                actor.speed = clamped;
-                if let Some(sink) = &actor.sink {
-                    sink.set_speed(clamped);
-                }
-                let _ = reply.send(Ok(()));
+                let res = guard_actor_op(|| {
+                    let clamped = speed.clamp(0.5, 2.0);
+                    actor.speed = clamped;
+                    if let Some(sink) = &actor.sink {
+                        sink.set_speed(clamped);
+                    }
+                    Ok(())
+                });
+                let _ = reply.send(res);
             }
             AudioActorCmd::Stop { reply } => {
-                stop_active_sink(&mut actor);
-                let _ = reply.send(Ok(()));
+                let res = guard_actor_op(|| {
+                    stop_active_sink(&mut actor);
+                    Ok(())
+                });
+                let _ = reply.send(res);
             }
             AudioActorCmd::Snapshot { reply } => {
-                let snap = build_snapshot(&actor);
+                let snap = catch_unwind(AssertUnwindSafe(|| build_snapshot(&actor)))
+                    .unwrap_or_default();
                 let _ = reply.send(snap);
             }
         }
@@ -343,6 +388,28 @@ fn ensure_output_handle(actor: &mut AudioActorState) -> AppResult<OutputStreamHa
     Ok(handle)
 }
 
+fn extension_hint_from_stream(stream: &AudioStream, file_ext: Option<&str>) -> Option<String> {
+    if let Some(ext) = file_ext.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(ext.to_ascii_lowercase());
+    }
+    let mime = stream.mime_type.to_ascii_lowercase();
+    if mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac") {
+        Some("m4a".to_string())
+    } else if mime.contains("mpeg") || mime.contains("mp3") {
+        Some("mp3".to_string())
+    } else if mime.contains("flac") {
+        Some("flac".to_string())
+    } else if mime.contains("ogg") || mime.contains("vorbis") {
+        Some("ogg".to_string())
+    } else if mime.contains("wav") {
+        Some("wav".to_string())
+    } else if mime.contains("webm") {
+        Some("webm".to_string())
+    } else {
+        None
+    }
+}
+
 fn handle_load(
     actor: &mut AudioActorState,
     track: &Track,
@@ -361,45 +428,37 @@ fn handle_load(
     sink.set_speed(actor.speed);
 
     let cancel = Arc::new(AtomicBool::new(false));
-    let (decoded_total_ms, processed_source): (Option<u64>, EqNormalizerSource<Box<dyn Source<Item = f32> + Send>>) =
-        if stream.url.starts_with("file://") {
-            let parsed = url::Url::parse(&stream.url).map_err(|err| {
-                AppError::Audio(format!("invalid file URL '{}': {err}", stream.url))
-            })?;
-            let path = parsed.to_file_path().map_err(|_| {
-                AppError::Audio(format!("invalid local file path in '{}'", stream.url))
-            })?;
-            let file = File::open(&path).map_err(|err| {
-                AppError::Audio(format!("failed to open local audio file '{}': {err}", path.display()))
-            })?;
-            let decoder = Decoder::new(BufReader::new(file)).map_err(|err| {
-                AppError::Audio(format!("failed to decode '{}': {err}", path.display()))
-            })?;
-            let dur = decoder.total_duration().map(|d| d.as_millis() as u64);
-            let boxed: Box<dyn Source<Item = f32> + Send> = Box::new(decoder.convert_samples::<f32>());
-            (
-                dur,
-                EqNormalizerSource::new(boxed, Arc::clone(eq_bands), Arc::clone(normalization)),
-            )
-        } else {
-            let headers = stream.headers.clone().unwrap_or_default();
-            let reader = ProgressiveHttpReader::open(
-                client.clone(),
-                stream.url.clone(),
-                headers,
-                Arc::clone(&cancel),
-                rt_handle,
-            )?;
-            let decoder = Decoder::new(reader).map_err(|err| {
-                AppError::Audio(format!("failed to decode remote audio stream: {err}"))
-            })?;
-            let dur = decoder.total_duration().map(|d| d.as_millis() as u64);
-            let boxed: Box<dyn Source<Item = f32> + Send> = Box::new(decoder.convert_samples::<f32>());
-            (
-                dur,
-                EqNormalizerSource::new(boxed, Arc::clone(eq_bands), Arc::clone(normalization)),
-            )
-        };
+    let symphonia_src = if stream.url.starts_with("file://") {
+        let parsed = url::Url::parse(&stream.url).map_err(|err| {
+            AppError::Audio(format!("invalid file URL '{}': {err}", stream.url))
+        })?;
+        let path = parsed.to_file_path().map_err(|_| {
+            AppError::Audio(format!("invalid local file path in '{}'", stream.url))
+        })?;
+        let ext = path.extension().and_then(|e| e.to_str()).map(str::to_string);
+        let file = File::open(&path).map_err(|err| {
+            AppError::Audio(format!("failed to open local audio file '{}': {err}", path.display()))
+        })?;
+        let hint = extension_hint_from_stream(stream, ext.as_deref());
+        SymphoniaSource::new(Box::new(file), hint.as_deref())?
+    } else {
+        let headers = stream.headers.clone().unwrap_or_default();
+        let reader = ProgressiveHttpReader::open(
+            client.clone(),
+            stream.url.clone(),
+            headers,
+            Arc::clone(&cancel),
+            rt_handle,
+        )?;
+        let hint = extension_hint_from_stream(stream, None);
+        SymphoniaSource::new(Box::new(reader), hint.as_deref())?
+    };
+
+    let decoded_total_ms = symphonia_src
+        .total_duration()
+        .map(|d| d.as_millis() as u64);
+    let processed_source =
+        EqNormalizerSource::new(symphonia_src, Arc::clone(eq_bands), Arc::clone(normalization));
 
     sink.append(processed_source);
     sink.play();
@@ -411,6 +470,188 @@ fn handle_load(
     actor.stopped = false;
     actor.duration_ms = decoded_total_ms.filter(|&d| d > 0).unwrap_or(track.duration_ms);
     Ok(())
+}
+
+/// Direct Symphonia audio decoder implementing `rodio::Source<Item = f32>` cleanly without panicking.
+pub struct SymphoniaSource {
+    format: Box<dyn FormatReader>,
+    decoder: Box<dyn SymphDecoder>,
+    track_id: u32,
+    spec: SignalSpec,
+    buffer: SampleBuffer<f32>,
+    offset: usize,
+    total_duration: Option<Duration>,
+}
+
+impl SymphoniaSource {
+    /// Probes and opens `media` as a float-32 `rodio::Source` using `symphonia`.
+    pub fn new(media: Box<dyn MediaSource>, ext_hint: Option<&str>) -> AppResult<Self> {
+        let mut hint = Hint::new();
+        if let Some(ext) = ext_hint {
+            hint.with_extension(ext);
+        }
+        let mss = MediaSourceStream::new(media, Default::default());
+        let format_opts = FormatOptions {
+            enable_gapless: true,
+            ..Default::default()
+        };
+        let probed = symphonia::default::get_probe()
+            .format(&hint, mss, &format_opts, &MetadataOptions::default())
+            .map_err(|err| AppError::Audio(format!("unsupported audio format: {err}")))?;
+
+        let mut format = probed.format;
+        let selected_track = format
+            .default_track()
+            .filter(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+            .or_else(|| {
+                format
+                    .tracks()
+                    .iter()
+                    .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+            })
+            .ok_or_else(|| AppError::Audio("no supported audio stream found".into()))?;
+
+        let track_id = selected_track.id;
+        let codec_params = selected_track.codec_params.clone();
+        let total_duration = codec_params.time_base.zip(codec_params.n_frames).map(|(tb, n)| {
+            let t = tb.calc_time(n);
+            Duration::from_secs(t.seconds) + Duration::from_nanos((t.frac * 1e9) as u64)
+        });
+
+        let mut decoder = symphonia::default::get_codecs()
+            .make(&codec_params, &DecoderOptions::default())
+            .map_err(|err| AppError::Audio(format!("unsupported audio codec: {err}")))?;
+
+        let mut err_count = 0usize;
+        let first_decoded = loop {
+            let packet = match format.next_packet() {
+                Ok(pkt) => pkt,
+                Err(err) => {
+                    return Err(AppError::Audio(format!("failed reading audio packet: {err}")));
+                }
+            };
+            if packet.track_id() != track_id {
+                continue;
+            }
+            match decoder.decode(&packet) {
+                Ok(decoded) if decoded.frames() > 0 => break decoded,
+                Ok(_) => continue,
+                Err(SymphError::DecodeError(msg)) => {
+                    err_count += 1;
+                    if err_count > MAX_DECODE_ERRORS {
+                        return Err(AppError::Audio(format!("audio decode failed: {msg}")));
+                    }
+                }
+                Err(err) => {
+                    return Err(AppError::Audio(format!("audio decode failed: {err}")));
+                }
+            }
+        };
+
+        let spec = *first_decoded.spec();
+        let buffer = copy_to_f32_buffer(first_decoded, &spec);
+
+        Ok(Self {
+            format,
+            decoder,
+            track_id,
+            spec,
+            buffer,
+            offset: 0,
+            total_duration,
+        })
+    }
+
+    fn decode_next_packet(&mut self) -> bool {
+        let mut errs = 0usize;
+        loop {
+            let packet = match self.format.next_packet() {
+                Ok(pkt) => pkt,
+                Err(_) => return false,
+            };
+            if packet.track_id() != self.track_id {
+                continue;
+            }
+            match self.decoder.decode(&packet) {
+                Ok(decoded) if decoded.frames() > 0 => {
+                    let spec = *decoded.spec();
+                    self.spec = spec;
+                    self.buffer = copy_to_f32_buffer(decoded, &spec);
+                    self.offset = 0;
+                    return true;
+                }
+                Ok(_) => continue,
+                Err(SymphError::DecodeError(_)) => {
+                    errs += 1;
+                    if errs > MAX_DECODE_ERRORS {
+                        return false;
+                    }
+                }
+                Err(_) => return false,
+            }
+        }
+    }
+}
+
+fn copy_to_f32_buffer(decoded: AudioBufferRef<'_>, spec: &SignalSpec) -> SampleBuffer<f32> {
+    let duration = symphonia::core::units::Duration::from(decoded.capacity() as u64);
+    let mut buffer = SampleBuffer::<f32>::new(duration, *spec);
+    buffer.copy_interleaved_ref(decoded);
+    buffer
+}
+
+impl Iterator for SymphoniaSource {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        loop {
+            let samples = self.buffer.samples();
+            if self.offset < samples.len() {
+                let val = samples[self.offset];
+                self.offset += 1;
+                return Some(val);
+            }
+            if !self.decode_next_packet() {
+                return None;
+            }
+        }
+    }
+}
+
+impl Source for SymphoniaSource {
+    fn current_frame_len(&self) -> Option<usize> {
+        Some(self.buffer.samples().len().saturating_sub(self.offset))
+    }
+
+    fn channels(&self) -> u16 {
+        self.spec.channels.count().max(1) as u16
+    }
+
+    fn sample_rate(&self) -> u32 {
+        self.spec.rate.max(1)
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        self.total_duration
+    }
+
+    fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
+        let time = Time::new(pos.as_secs(), pos.subsec_nanos() as f64 / 1e9);
+        self.format
+            .seek(
+                SeekMode::Accurate,
+                SeekTo::Time {
+                    time,
+                    track_id: Some(self.track_id),
+                },
+            )
+            .map_err(|_| SeekError::NotSupported {
+                underlying_source: "symphonia format seek failed",
+            })?;
+        self.decoder.reset();
+        self.offset = self.buffer.samples().len();
+        Ok(())
+    }
 }
 
 struct StreamBufState {
@@ -439,7 +680,7 @@ impl Drop for StreamShared {
     }
 }
 
-/// Progressive disk-backed `Read + Seek` stream fed asynchronously from an HTTP response.
+/// Progressive disk-backed `MediaSource` fed asynchronously from an HTTP response.
 pub struct ProgressiveHttpReader {
     file: File,
     pos: u64,
@@ -450,6 +691,16 @@ impl Drop for ProgressiveHttpReader {
     fn drop(&mut self) {
         self.shared.cancel.store(true, Ordering::Relaxed);
         self.shared.cvar.notify_all();
+    }
+}
+
+impl MediaSource for ProgressiveHttpReader {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        self.shared.lock.lock().ok().and_then(|g| g.total_len)
     }
 }
 
@@ -750,7 +1001,6 @@ fn compute_biquad_coeffs(band_idx: usize, freq_hz: f32, gain_db: f32, sample_rat
     let sin_w0 = w0.sin();
 
     let (b0, b1, b2, a0, a1, a2) = if band_idx == 0 {
-        // Low-shelf
         let alpha = sin_w0 * 0.5 * 2.0f32.sqrt();
         let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
         (
@@ -762,7 +1012,6 @@ fn compute_biquad_coeffs(band_idx: usize, freq_hz: f32, gain_db: f32, sample_rat
             (a + 1.0) + (a - 1.0) * cos_w0 - two_sqrt_a_alpha,
         )
     } else if band_idx == EQ_BAND_FREQUENCIES.len() - 1 {
-        // High-shelf
         let alpha = sin_w0 * 0.5 * 2.0f32.sqrt();
         let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
         (
@@ -774,7 +1023,6 @@ fn compute_biquad_coeffs(band_idx: usize, freq_hz: f32, gain_db: f32, sample_rat
             (a + 1.0) - (a - 1.0) * cos_w0 - two_sqrt_a_alpha,
         )
     } else {
-        // Peaking EQ (Q = 1.0)
         let alpha = sin_w0 / 2.0;
         (
             1.0 + alpha * a,
@@ -958,6 +1206,85 @@ mod tests {
         fn total_duration(&self) -> Option<Duration> {
             Some(Duration::from_secs_f32(self.len as f32 / self.sample_rate as f32))
         }
+    }
+
+    fn build_test_wav_bytes(sample_rate: u32, samples: &[i16]) -> Vec<u8> {
+        let data_len = (samples.len() * 2) as u32;
+        let riff_len = 36 + data_len;
+        let mut buf = Vec::with_capacity(44 + data_len as usize);
+        buf.extend_from_slice(b"RIFF");
+        buf.extend_from_slice(&riff_len.to_le_bytes());
+        buf.extend_from_slice(b"WAVE");
+        buf.extend_from_slice(b"fmt ");
+        buf.extend_from_slice(&16u32.to_le_bytes());
+        buf.extend_from_slice(&1u16.to_le_bytes());
+        buf.extend_from_slice(&1u16.to_le_bytes());
+        buf.extend_from_slice(&sample_rate.to_le_bytes());
+        buf.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+        buf.extend_from_slice(&2u16.to_le_bytes());
+        buf.extend_from_slice(&16u16.to_le_bytes());
+        buf.extend_from_slice(b"data");
+        buf.extend_from_slice(&data_len.to_le_bytes());
+        for &s in samples {
+            buf.extend_from_slice(&s.to_le_bytes());
+        }
+        buf
+    }
+
+    #[test]
+    fn symphonia_source_decodes_seeks_and_rejects_corrupt_data_without_panic() {
+        let dir = std::env::temp_dir().join(format!("agmusic-symph-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+
+        let bad_path = dir.join("bad.m4a");
+        fs::write(&bad_path, b"not a valid audio stream").unwrap();
+        let bad_file = File::open(&bad_path).unwrap();
+        assert!(SymphoniaSource::new(Box::new(bad_file), Some("m4a")).is_err());
+
+        let wav_path = dir.join("tone.wav");
+        let pcm: Vec<i16> = (0..8000)
+            .map(|i| ((i as f32 * 0.05).sin() * 12000.0) as i16)
+            .collect();
+        fs::write(&wav_path, build_test_wav_bytes(16000, &pcm)).unwrap();
+        let wav_file = File::open(&wav_path).unwrap();
+        let mut src = SymphoniaSource::new(Box::new(wav_file), Some("wav")).unwrap();
+        assert_eq!(src.channels(), 1);
+        assert_eq!(src.sample_rate(), 16000);
+        assert!(src.try_seek(Duration::from_millis(100)).is_ok());
+        assert!(src.next().is_some());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn actor_remains_alive_after_load_failure() {
+        let backend = DesktopAudioBackend::new_for_test();
+        let track = Track {
+            id: "bad-1".into(),
+            plugin_id: "local".into(),
+            title: "Bad".into(),
+            artists: vec!["Artist".into()],
+            album: None,
+            album_id: None,
+            duration_ms: 1000,
+            isrc: None,
+            artwork_url: None,
+            explicit: None,
+        };
+        let stream = AudioStream {
+            url: "file:///nonexistent_agmusic_test_file.m4a".into(),
+            mime_type: "audio/mp4".into(),
+            bitrate: 128,
+            expires_at: None,
+            headers: None,
+            resolver_plugin_id: "local".into(),
+            resolved_track_id: Some("bad-1".into()),
+        };
+
+        let first = backend.load_and_play(&track, &stream).await;
+        assert!(first.is_err());
+        let snap = backend.get_snapshot().await;
+        assert!(snap.is_some());
     }
 
     #[test]

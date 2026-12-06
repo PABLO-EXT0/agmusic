@@ -14,7 +14,6 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 agmusic-plugin-api = { path = "../crates/plugin-api" }
 agmusic-plugin-lrclib = { path = "../plugins/lrclib" }
-agmusic-plugin-mock = { path = "../plugins/mock" }
 agmusic-plugin-ytmusic = { path = "../plugins/ytmusic" }
 tauri-plugin-android-audio = { path = "../crates/tauri-plugin-android-audio" }
 tauri = { version = "2", features = ["unstable"] }
@@ -40,4 +39,8 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 rfd = "0.15"
 lofty = "0.22"
-rodio = { version = "0.20", default-features = false, features = ["symphonia-all"] }
+rodio = { version = "0.20", default-features = false }
+symphonia = { version = "0.5", features = ["aac", "adpcm", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+
+[dev-dependencies]
+agmusic-plugin-mock = { path = "../plugins/mock" }

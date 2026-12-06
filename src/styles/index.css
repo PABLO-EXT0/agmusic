@@ -1,6 +1,7 @@
 @import "tailwindcss";
 
 :root {
+  color-scheme: dark;
   --bg-primary: #09090b;
   --bg-elevated: #111114;
   --bg-surface: #18181b;
@@ -27,6 +28,12 @@ body,
     "Segoe UI",
     Roboto,
     sans-serif;
+}
+
+select,
+option {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
 }
 
 .pt-safe {

@@ -480,7 +480,10 @@ impl PluginHost {
         let cache_key = (track.plugin_id.clone(), track.id.clone(), quality);
         if let Ok(guard) = self.stream_cache.read() {
             if let Some((cached_stream, expires_at)) = guard.get(&cache_key) {
-                if *expires_at > now + STREAM_CACHE_MARGIN_SECS {
+                let skip_desktop_opus = cfg!(not(target_os = "android"))
+                    && !cached_stream.url.starts_with("file://")
+                    && cached_stream.mime_type.to_ascii_lowercase().contains("opus");
+                if !skip_desktop_opus && *expires_at > now + STREAM_CACHE_MARGIN_SECS {
                     return Ok(cached_stream.clone());
                 }
             }
