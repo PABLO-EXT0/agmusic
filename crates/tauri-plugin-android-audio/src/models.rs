@@ -100,6 +100,9 @@ pub struct PositionResponse {
     pub ended: bool,
     pub playback_state: i32,
     pub pending_action: Option<String>,
+    /// Sticky ExoPlayer error for the current item (None when healthy).
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 /// Request payload specifying where copied local audio files should be stored.

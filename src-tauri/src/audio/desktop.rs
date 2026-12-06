@@ -404,6 +404,7 @@ fn build_snapshot(actor: &AudioActorState) -> BackendPlaybackSnapshot {
         is_playing,
         ended,
         pending_action: None,
+        error: None,
     }
 }
 

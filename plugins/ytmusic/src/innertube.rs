@@ -1085,10 +1085,12 @@ pub(crate) fn extract_adaptive_audio_formats(payload: &Value) -> Vec<AdaptiveAud
 
 fn codec_preference_rank(mime_type: &str) -> u8 {
     let lower = mime_type.to_ascii_lowercase();
+    // Android: prefer AAC/m4a (ExoPlayer's best-tested path; the Opus/WebM stream stalled at ~1:01 on v0.1.16/17).
+    let (webm, mp4) = if cfg!(target_os = "android") { (1, 2) } else { (2, 1) };
     if lower.starts_with("audio/webm") {
-        2 // Opus: better quality per bit than AAC; every platform can decode it
+        webm // Desktop: Opus has better quality per bit than AAC
     } else if lower.starts_with("audio/mp4") {
-        1
+        mp4
     } else {
         0
     }
@@ -1147,7 +1149,8 @@ fn select_best_audio_format_inner(
         // Echo Music's rule: Opus gets a 10 kbps head start, so 256k Opus (itag 774) beats 256k AAC (141).
         StreamQuality::High => formats.iter().max_by_key(|f| {
             let rank = codec_preference_rank(&f.mime_type);
-            (f.bitrate_bps + if rank == 2 { 10_240 } else { 0 }, rank)
+            let opus = f.mime_type.to_ascii_lowercase().starts_with("audio/webm");
+            (f.bitrate_bps + if opus && !cfg!(target_os = "android") { 10_240 } else { 0 }, rank)
         }),
     }
 }

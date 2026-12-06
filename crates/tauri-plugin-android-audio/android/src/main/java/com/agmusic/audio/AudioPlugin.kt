@@ -286,16 +286,27 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
             metadataBuilder.setArtworkUri(Uri.parse(artwork))
         }
 
+        // Local files: build the Uri from the raw path (an unencoded '#'/'?' in a name would truncate Uri.parse).
+        val mediaUri = if (url.startsWith("file://")) {
+            Uri.fromFile(File(url.removePrefix("file://")))
+        } else {
+            Uri.parse(url)
+        }
         val itemBuilder = MediaItem.Builder()
             .setMediaId(url)
-            .setUri(Uri.parse(url))
+            .setUri(mediaUri)
             .setMediaMetadata(metadataBuilder.build())
 
         val normalizedMime = args.mimeType?.substringBefore(';')?.trim()?.takeIf { it.isNotBlank() }
-        normalizedMime?.let { itemBuilder.setMimeType(it) }
+        // Offline files are sniffed by ExoPlayer; a stored mime that disagrees with the container breaks playback.
+        if (!url.startsWith("file://")) normalizedMime?.let { itemBuilder.setMimeType(it) }
         val mediaItem = itemBuilder.build()
 
         withController(invoke) { controller ->
+            PlaybackBridgeState.lastError.set(null)
+            // Reset a player left in the error state by the previous (failed) item before loading the next.
+            controller.stop()
+            controller.clearMediaItems()
             controller.setMediaItem(mediaItem)
             controller.prepare()
             controller.play()
@@ -314,6 +325,10 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun resume(invoke: Invoke) {
         withController(invoke) { controller ->
+            // After a player error the state is IDLE and play() alone is a no-op: re-prepare the item.
+            if (controller.playbackState == Player.STATE_IDLE && controller.mediaItemCount > 0) {
+                controller.prepare()
+            }
             controller.play()
             invoke.resolve()
         }
@@ -462,6 +477,7 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
             result.put("ended", playbackState == Player.STATE_ENDED)
             result.put("playbackState", playbackState)
             result.put("pendingAction", pendingAction ?: JSONObject.NULL)
+            result.put("error", PlaybackBridgeState.lastError.get() ?: JSONObject.NULL)
             invoke.resolve(result)
         }
     }

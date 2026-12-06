@@ -83,6 +83,7 @@ impl<R: Runtime> AndroidAudio<R> {
             ended: false,
             playback_state: 1,
             pending_action: None,
+            error: None,
         })
     }
 

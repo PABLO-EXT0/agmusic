@@ -64,6 +64,16 @@ Direction: calm, dense, editorial. Neutral graphite surfaces; amber accent `#e8a
   **Android (UNTESTED, no device):** network_security_config already allows cleartext to 127.0.0.1; added in `MainActivity.onWebViewCreate`
   `mixedContentMode=ALWAYS_ALLOW` and `mediaPlaybackRequiresUserGesture=false`. Failure text now shows the `<video>` MediaError code
   (1 aborted, 2 network, 3 decode, 4 src not supported) - ask the tester for it; 4 = codec/URL (proxy/403), 2 = loopback blocked.
+- **Android stall at ~1:01 / silent progress / offline crash (UNTESTED, no device; fix on branch claude/android-stall-a3ff51):**
+  Root cause of the *silence-with-moving-bar*: `AndroidAudioBackend::load_and_play` resolves as soon as `controller.play()` is issued, so
+  async ExoPlayer errors never reached Rust (the 403 retry in `controller.rs` only saw load-time errors) and the UI extrapolated position.
+  Also after an error the player is IDLE and `play()` is a no-op. The *trigger* at ~1:01 is NOT proven: 61 s of ~130 kbps audio is ~1 MiB =
+  exactly two `YouTubeRangeDataSource` 512 KiB chunks, so the 3rd `&range=` chunk request most likely fails (403/expired); check `adb logcat -s AGMusicPlayback`.
+  Changes: `PlaybackBridgeState.lastError` set in `onPlayerError`, returned as `error` by `getPosition` -> `BackendPlaybackSnapshot.error`;
+  monitor calls `PlaybackController::recover_stream_error` (re-resolve + load + seek to last position, max 3, then `record_error` -> UI error);
+  `resume` re-prepares an IDLE player; `loadAndPlay` does stop()+clearMediaItems() first, builds `file://` URIs with `Uri.fromFile` and skips the
+  mime hint for local files (offline-crash hardening; true crash cause unknown - get the logcat trace if it persists);
+  Android now ranks m4a/AAC above Opus/WebM (`codec_preference_rank`, cfg android). If still stalling: log the failing chunk URL/status in `YouTubeRangeDataSource.openNextChunk`.
 - Untested: Android Opus path, live streams, Opus seek/gapless.
 
 ## Backlog (ported from Echo Music README; order = proposed priority, owner may reorder)
