@@ -31,7 +31,8 @@ import { extractDominantColors, type ExtractedPalette } from '../../utils/palett
 import { formatDurationMs } from '../shared/format';
 import { rangeFill } from '../shared/ui';
 import { QueuePanel } from '../shared/QueuePanel';
-import { SongVideoToggle, VideoSurface } from '../shared/TrackVideo';
+import { useToastStore } from '../../stores/useToastStore';
+import { canPlayMuxedVideo, SongVideoToggle, VideoSurface } from '../shared/TrackVideo';
 
 type NowPlayingTab = 'player' | 'lyrics' | 'queue';
 
@@ -139,6 +140,14 @@ export function NowPlayingSheet() {
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const [viewMode, setViewMode] = useState<'song' | 'video'>('song');
   const canShowVideo = track?.pluginId === 'ytmusic';
+  const showToast = useToastStore((s) => s.showToast);
+  const changeViewMode = (m: 'song' | 'video') => {
+    if (m === 'video' && !canPlayMuxedVideo()) {
+      showToast('Video is not supported by this system (missing H.264 codec). Audio keeps playing.');
+      return;
+    }
+    setViewMode(m);
+  };
 
   const lastRequestedTrackIdRef = useRef<string | null>(null);
   const bodyScrollRef = useRef<HTMLDivElement>(null);
@@ -447,7 +456,7 @@ export function NowPlayingSheet() {
               onTouchCancel={handleSwipeCancel}
               className="space-y-4"
             >
-              {canShowVideo && <SongVideoToggle mode={viewMode} onChange={setViewMode} />}
+              {canShowVideo && <SongVideoToggle mode={viewMode} onChange={changeViewMode} />}
 
               {/* Artwork, or the muted music video slaved to the audio clock */}
               {canShowVideo && viewMode === 'video' ? (

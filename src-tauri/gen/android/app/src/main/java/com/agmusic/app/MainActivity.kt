@@ -12,6 +12,9 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     webViewRef = WeakReference(webView)
+    // Song/Video plays http://127.0.0.1 (loopback proxy) from the app origin: allow it and muted autoplay.
+    webView.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+    webView.settings.mediaPlaybackRequiresUserGesture = false
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {

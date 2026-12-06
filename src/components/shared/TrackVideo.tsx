@@ -2,9 +2,19 @@ import { Loader2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { resolveVideoStream } from '../../services/tauri';
 import { usePlayerStore } from '../../stores/usePlayerStore';
+import { useToastStore } from '../../stores/useToastStore';
 import { useSettingsStore } from '../../stores/useSettingsStore';
 
 const SYNC_INTERVAL_MS = 250;
+
+/** Asks the engine (without loading a source) whether it can decode the video-only H.264 MP4 we serve. */
+export function canPlayMuxedVideo(): boolean {
+  try {
+    return document.createElement('video').canPlayType('video/mp4; codecs="avc1.42E01E"') !== '';
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Keeps a muted video slaved to the native audio clock: hard seek when far off, gentle
@@ -61,6 +71,8 @@ export function VideoSurface({ videoId }: { videoId: string }) {
   const [src, setSrc] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
+  const showToast = useToastStore((s) => s.showToast);
+  const [errCode, setErrCode] = useState<number | null>(null);
 
   // Latest native clock sample, read by the sync loop without re-subscribing.
   const clock = useRef({ posMs: 0, at: 0, playing: false, speed: 1 });
@@ -83,11 +95,16 @@ export function VideoSurface({ videoId }: { videoId: string }) {
     setFailed(false);
     resolveVideoStream(videoId)
       .then((url) => !cancelled && setSrc(url))
-      .catch(() => !cancelled && setFailed(true));
+      .catch((e) => {
+        if (!cancelled) {
+          setFailed(true);
+          showToast(`Video unavailable: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      });
     return () => {
       cancelled = true;
     };
-  }, [videoId]);
+  }, [videoId, showToast]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -125,7 +142,11 @@ export function VideoSurface({ videoId }: { videoId: string }) {
           muted
           playsInline
           onLoadedData={() => setReady(true)}
-          onError={() => setFailed(true)}
+          onError={(e) => {
+            setErrCode(e.currentTarget.error?.code ?? null);
+            setFailed(true);
+            showToast(`Video failed to play (media error ${e.currentTarget.error?.code ?? '?'}). Audio keeps playing.`);
+          }}
           className="h-full w-full object-contain"
         />
       )}
@@ -136,7 +157,7 @@ export function VideoSurface({ videoId }: { videoId: string }) {
       )}
       {failed && (
         <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-muted">
-          No video available for this track. Audio keeps playing.
+          No video available for this track{errCode ? ` (media error ${errCode})` : ''}. Audio keeps playing.
         </p>
       )}
     </div>
