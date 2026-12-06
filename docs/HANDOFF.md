@@ -20,6 +20,15 @@
   tried before YouTube when `prefer_extension_audio=true`; servers in `extension_servers` (JSON array). Falls back to YouTube.
 - Fix: Android build failed on missing `OpenUrlRequest` import in `crates/tauri-plugin-android-audio/src/mobile.rs`.
 
+- Faster downloads (`core/downloads.rs`): ranged googlevideo chunks 2->3 MiB, pipeline 4->6 parallel ranges per file,
+  max concurrent downloads 5->3 (bounds memory ~54 MB; googlevideo throttles per connection so ranges, not files, give speed),
+  and queued tasks pre-resolve their stream (Background priority, max 2 at once) while waiting for a slot, so the
+  slot holder starts transferring immediately. Pause/resume, 403 re-resolve and part-file handling unchanged.
+- Playback prefetch (`audio/controller.rs::prefetch_next_track`, already resolved next 2 queue items at Background priority):
+  now also skipped when `data_saver=true` (setting key reserved for the Data Saver feature) besides offline mode.
+  Speedup is an estimate, not benchmarked: ~1.5x per-file throughput from 6 vs 4 ranges, and 0.5-2 s saved per
+  queued download (no resolve in the slot). Not measured; verify on a real playlist.
+
 ## Design system (Graphite)
 Tokens live in `src/styles/index.css` (`@theme`). Always use these Tailwind utilities, never raw zinc/emerald/etc:
 - Surfaces: `bg-page` #141416, `bg-panel` #1b1b1e, `bg-raised` #2b2b30, `bg-hover` (white 7%).
@@ -35,7 +44,6 @@ Tokens live in `src/styles/index.css` (`@theme`). Always use these Tailwind util
 
 ## Backlog (ported from Echo Music README; order = proposed priority, owner may reorder)
 1. Song/Video switch in player
-2. Faster downloads + next-track prefetch
 3. ~~UI redesign~~ DONE: Graphite theme (see Design system)
 4. Synced lyrics: word-by-word, animation styles, translation
 5. Crossfade, Data Saver, Pause-on-mute / Resume-on-Bluetooth

@@ -1062,14 +1062,9 @@ impl PlaybackController {
     }
 
     fn prefetch_next_track(&self, current_index: usize, quality: StreamQuality) {
-        if self
-            .db
-            .get_setting("offline_mode")
-            .ok()
-            .flatten()
-            .as_deref()
-            == Some("true")
-        {
+        // Skip when offline or Data Saver is on (setting is owned by the Data Saver feature).
+        let on = |key: &str| self.db.get_setting(key).ok().flatten().as_deref() == Some("true");
+        if on("offline_mode") || on("data_saver") {
             return;
         }
 
