@@ -576,3 +576,8 @@ export function syncCloudNow(allowDownloads: boolean): Promise<CloudSyncResult> 
 export function openExternalUrl(url: string): Promise<void> {
   return tauriInvoke<void>('open_external_url', { url });
 }
+
+/** Resolves a loopback URL for the muxed music video of a YouTube Music `videoId`. */
+export function resolveVideoStream(videoId: string): Promise<string> {
+  return tauriInvoke<string>('resolve_video_stream', { videoId });
+}

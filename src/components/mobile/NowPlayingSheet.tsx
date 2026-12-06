@@ -30,6 +30,7 @@ import { triggerHaptic } from '../../utils/haptics';
 import { extractDominantColors, type ExtractedPalette } from '../../utils/palette';
 import { formatDurationMs } from '../shared/format';
 import { QueuePanel } from '../shared/QueuePanel';
+import { SongVideoToggle, VideoSurface } from '../shared/TrackVideo';
 
 type NowPlayingTab = 'player' | 'lyrics' | 'queue';
 
@@ -135,6 +136,8 @@ export function NowPlayingSheet() {
   const [sleepTimerOpen, setSleepTimerOpen] = useState(false);
   const [palette, setPalette] = useState<ExtractedPalette>(DEFAULT_PALETTE);
   const [dragOffsetY, setDragOffsetY] = useState(0);
+  const [viewMode, setViewMode] = useState<'song' | 'video'>('song');
+  const canShowVideo = track?.pluginId === 'ytmusic';
 
   const lastRequestedTrackIdRef = useRef<string | null>(null);
   const bodyScrollRef = useRef<HTMLDivElement>(null);
@@ -442,7 +445,12 @@ export function NowPlayingSheet() {
               onTouchCancel={handleSwipeCancel}
               className="space-y-4"
             >
-              {/* Artwork */}
+              {canShowVideo && <SongVideoToggle mode={viewMode} onChange={setViewMode} />}
+
+              {/* Artwork, or the muted music video slaved to the audio clock */}
+              {canShowVideo && viewMode === 'video' ? (
+                <VideoSurface videoId={track.id} />
+              ) : (
               <div className="mx-auto flex aspect-square w-full max-w-[280px] items-center justify-center overflow-hidden rounded-lg border border-line bg-black/30">
                 {track?.artworkUrl ? (
                   <img
@@ -454,6 +462,7 @@ export function NowPlayingSheet() {
                   <Music2 className="h-16 w-16 text-muted" />
                 )}
               </div>
+              )}
 
               {/* Track metadata + Like & Download actions */}
               <div className="flex items-center justify-between gap-3">

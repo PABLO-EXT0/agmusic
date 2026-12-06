@@ -19,6 +19,11 @@ pub struct YtMusicPlugin {
 }
 
 impl YtMusicPlugin {
+    /// Resolves a muxed audio+video MP4 stream for the player's Song/Video switch.
+    pub async fn resolve_video_stream(&self, video_id: &str) -> PluginResult<AudioStream> {
+        self.client.resolve_video_stream(video_id).await
+    }
+
     /// Creates a new [`YtMusicPlugin`] by parsing the embedded `plugin.json` manifest
     /// and initializing the pure-Rust InnerTube HTTP client.
     pub fn new() -> PluginResult<Self> {

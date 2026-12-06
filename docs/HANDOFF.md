@@ -19,6 +19,13 @@
 - Opt-in extension source (`src-tauri/src/core/extension_source.rs`): Echo-protocol server (`/search`, `/stream/{id}`),
   tried before YouTube when `prefer_extension_audio=true`; servers in `extension_servers` (JSON array). Falls back to YouTube.
 - Fix: Android build failed on missing `OpenUrlRequest` import in `crates/tauri-plugin-android-audio/src/mobile.rs`.
+- Song/Video switch (full player, `src/components/shared/TrackVideo.tsx`): shows only for `ytmusic` tracks. Design: the native
+  audio never pauses; a muted `<video>` plays the muxed itag 18/22 MP4 (`streamingData.formats`, same InnerTube client race as audio)
+  and is slaved to the native position (hard seek >0.4 s, rate nudge >0.08 s). So switching never restarts/gaps the track and
+  transport/seek/EQ/background audio are untouched. googlevideo needs the resolver's User-Agent and `<video>` cannot set it, so
+  `src-tauri/src/core/video_proxy.rs` is a loopback (127.0.0.1) Range proxy; command `resolve_video_stream(videoId)` returns its URL.
+  Android release needs cleartext to 127.0.0.1: `network_security_config.xml` (scoped to that host). Desktop track info in the
+  player bar now opens the full player.
 
 - Faster downloads (`core/downloads.rs`): ranged googlevideo chunks 2->3 MiB, pipeline 4->6 parallel ranges per file,
   max concurrent downloads 5->3 (bounds memory ~54 MB; googlevideo throttles per connection so ranges, not files, give speed),
@@ -40,10 +47,13 @@ Tokens live in `src/styles/index.css` (`@theme`). Always use these Tailwind util
 
 ## Known limits
 - Anonymous YouTube tops out ~130-160 kbps; 256 kbps (itag 141/774) needs a Premium cookie. Not spoofed on purpose.
+- Video: 360p/720p only (muxed formats); needs H.264 in the WebView (WebKitGTK needs gst-libav); lip-sync can be off on Bluetooth.
+  Unverified on a real device: Android cleartext-to-loopback and desktop playback of the proxied URL.
 - Untested: Android Opus path, live streams, Opus seek/gapless.
 
 ## Backlog (ported from Echo Music README; order = proposed priority, owner may reorder)
-1. Song/Video switch in player
+1. ~~Song/Video switch~~ DONE
+2. ~~Faster downloads + prefetch~~ DONE
 3. ~~UI redesign~~ DONE: Graphite theme (see Design system)
 4. Synced lyrics: word-by-word, animation styles, translation
 5. Crossfade, Data Saver, Pause-on-mute / Resume-on-Bluetooth

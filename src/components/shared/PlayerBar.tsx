@@ -217,9 +217,15 @@ export function PlayerBar() {
               <ChevronUp className="h-4 w-4 shrink-0 text-muted" />
             </button>
           ) : (
-            <div className="flex min-w-0 items-center gap-3">
+            <button
+              type="button"
+              aria-label="Open full player"
+              disabled={!track}
+              onClick={openNowPlaying}
+              className="flex min-w-0 items-center gap-3 rounded-xl text-left transition enabled:hover:bg-zinc-900"
+            >
               {trackInfoContent}
-            </div>
+            </button>
           )}
 
           {isMobileLayout && track && (
