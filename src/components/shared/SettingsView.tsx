@@ -141,6 +141,43 @@ function ExtensionSourceSection() {
           void setSetting('prefer_extension_audio', String(next));
         }}
       />
+      <details className="group rounded-lg border border-line bg-page">
+        <summary className="cursor-pointer select-none px-3 py-2 text-sm font-medium text-fg">
+          How to set this up
+        </summary>
+        <div className="space-y-3 border-t border-line px-3 py-3 text-xs text-fg-2">
+          <ol className="list-decimal space-y-2 pl-4">
+            <li>
+              Click &quot;Deploy to Cloudflare Workers&quot; in the saavn-extension
+              repository (needs a free Cloudflare and GitHub account). Build
+              command <code className="num text-fg">npm run check &amp;&amp; npm run test:echo</code>,
+              deploy command <code className="num text-fg">npx wrangler deploy</code>. No keys needed.
+            </li>
+            <li>
+              Open your workers.dev URL (like
+              https://saavn-extension.your-account.workers.dev) and copy the base
+              URL only, without /docs or /search.
+            </li>
+            <li>
+              Paste it into the server field below, press Add server, then turn
+              on &quot;Try my extension server first&quot;.
+            </li>
+          </ol>
+          <p className="text-muted">
+            Tracks without 320 kbps use the best available quality. Unofficial
+            third-party source; you are responsible for its use.
+          </p>
+          <button
+            type="button"
+            onClick={() =>
+              void openExternalUrl('https://github.com/EchoMusicApp/saavn-extension')
+            }
+            className="rounded-lg border border-line-strong px-3 py-2 text-xs font-medium text-fg hover:bg-hover"
+          >
+            Open saavn-extension on GitHub
+          </button>
+        </div>
+      </details>
       <ul className="space-y-1">
         {servers.map((url) => (
           <li
