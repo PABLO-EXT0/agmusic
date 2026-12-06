@@ -36,14 +36,17 @@
   Speedup is an estimate, not benchmarked: ~1.5x per-file throughput from 6 vs 4 ranges, and 0.5-2 s saved per
   queued download (no resolve in the slot). Not measured; verify on a real playlist.
 
-## Design system (Graphite)
-Tokens live in `src/styles/index.css` (`@theme`). Always use these Tailwind utilities, never raw zinc/emerald/etc:
-- Surfaces: `bg-page` #141416, `bg-panel` #1b1b1e, `bg-raised` #2b2b30, `bg-hover` (white 7%).
-- Borders: `border-line` (hairline). Text: `text-fg` #ececee, `text-muted` #8a8a92.
-- Accent: `bg-accent` / `text-accent` amber #e8a45c, ONLY for play button, progress fill, active nav, focus ring (`:focus-visible` is global), selected state.
-- Rules: radii 6-8px (`rounded-md`/`rounded-lg`; circles only for play/avatars), two weights (`font-medium`, `font-semibold`), sentence case (no uppercase), 4/8pt spacing, no gradients/glows/shadows/backdrop-blur/emoji. Segmented controls: small, `bg-raised`, rounded-md, 11-12px. Progress 3px amber. Icons: lucide. Errors may use red; do not add other hues.
-- Album-art palette (`src/utils/palette`) is only a 16% tint on the Now Playing background.
-- Known gaps: native range inputs use `accent-color` (not a custom 3px track); no visual QA pass on device was done.
+## Design system (Graphite, UI rework)
+Direction: calm, dense, editorial. Neutral graphite surfaces; amber accent `#e8a45c` ONLY for play button, active nav marker, liked/active states, progress/selection. No glows, gradient text, emoji or rose hues; borders over shadows; sentence-case copy.
+- **Tokens** (`src/styles/index.css` `@theme`): `bg-page/panel/raised/hover`, `border-line` / `border-line-strong`, `text-fg` / `text-fg-2` / `text-muted`, radii sm4 md6 lg8 xl12 2xl16 (controls `rounded-lg`, cards/groups `rounded-xl`, small art `rounded-md`). Type: `.t-display` (Space Grotesk, page titles), `.t-title` (section titles), `.num` (tabular-nums, use instead of font-mono). 4/8 spacing.
+- **Fonts**: Inter (variable) + Space Grotesk Medium, self-hosted latin subsets in `src/assets/fonts/` (OFL), `@font-face` in index.css. No CDN, no new npm deps.
+- **Motion**: global rules in index.css: 120ms, one easing, only color/bg/border/opacity/transform, `button:active` scale .98, `prefers-reduced-motion` disables it.
+- **Range sliders**: custom 3px track filled via `--pct`; set it with `rangeFill(value,max)` from `shared/ui.ts` (webkit gradient + moz progress).
+- **Shared building blocks**: `shared/ui.ts` (btnPrimary/Secondary/Ghost, iconBtn, card, page, sectionTitle, rangeFill); `shared/Media.tsx` (MediaCard, Shelf, BackButton, DetailHeader). Use these instead of new one-off markup.
+- **Shell**: desktop `Sidebar` w-56 (Browse: Home/Search; Your music: Library, Liked, playlists list; Settings pinned bottom; active = bg-hover + 2px accent marker). Mobile `BottomNav` h-14, accent top rule on active tab. `PlayerBar`: mobile slim row with 2px progress line; desktop 3-column (track | transport+scrubber | lyrics+volume). `NowPlayingSheet`: tabs Player/Queue/Lyrics, lg two-column player.
+- **Pages**: Home = h1 + Continue listening / Quick picks lead grid then shelves; Album/Artist = DetailHeader + TrackRows; Settings = max-w-3xl, grouped sections with divided rows, switches neutral/accent.
+- **Merge hotspots** (also touched by the fix-video-crash work): `TrackVideo.tsx` (only SongVideoToggle class strings changed), `NowPlayingSheet.tsx`, `PlayerBar.tsx`.
+- Known gaps: Settings is still one card per section (not split into sub-pages); Library/Search/Plugins got the token/legacy-class cleanup only, not a structural rework; no on-device (Android/Windows) visual QA, only browser preview at 375/768/1280 with no horizontal overflow; sidebar playlist rows only navigate to Library.
 
 ## Known limits
 - Anonymous YouTube tops out ~130-160 kbps; 256 kbps (itag 141/774) needs a Premium cookie. Not spoofed on purpose.
@@ -54,7 +57,7 @@ Tokens live in `src/styles/index.css` (`@theme`). Always use these Tailwind util
 ## Backlog (ported from Echo Music README; order = proposed priority, owner may reorder)
 1. ~~Song/Video switch~~ DONE
 2. ~~Faster downloads + prefetch~~ DONE
-3. ~~UI redesign~~ DONE: Graphite theme (see Design system)
+3. ~~UI redesign~~ DONE: structural rework of shell, Home, player, detail pages (see Design system); Library/Search/Settings need a deeper pass
 4. Synced lyrics: word-by-word, animation styles, translation
 5. Crossfade, Data Saver, Pause-on-mute / Resume-on-Bluetooth
 6. Echo Brain (queue auto-fill), smart recommendations, charts/moods/genres browsing

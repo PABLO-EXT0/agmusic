@@ -29,6 +29,7 @@ import type { SleepTimerMode, SleepTimerState } from '../../types';
 import { triggerHaptic } from '../../utils/haptics';
 import { extractDominantColors, type ExtractedPalette } from '../../utils/palette';
 import { formatDurationMs } from '../shared/format';
+import { rangeFill } from '../shared/ui';
 import { QueuePanel } from '../shared/QueuePanel';
 import { SongVideoToggle, VideoSurface } from '../shared/TrackVideo';
 
@@ -323,7 +324,7 @@ export function NowPlayingSheet() {
         <span
           role="status"
           aria-label="Downloaded for offline playback"
-          className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-accent/15 text-accent"
+          className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-raised text-fg"
         >
           <CheckCircle2 className="h-5 w-5" />
         </span>
@@ -355,7 +356,7 @@ export function NowPlayingSheet() {
         transform: dragOffsetY > 0 ? `translateY(${dragOffsetY}px)` : undefined,
         transition: dragOffsetY > 0 ? 'none' : 'transform 200ms ease-out',
       }}
-      className="fixed inset-0 z-50 flex flex-col bg-neutral-950 text-fg pt-safe pb-safe"
+      className="fixed inset-0 z-50 flex flex-col bg-page text-fg pt-safe pb-safe"
     >
       {/* Header with swipe-down handle */}
       <header
@@ -363,7 +364,7 @@ export function NowPlayingSheet() {
         onTouchMove={handleSwipeMove}
         onTouchEnd={handleSwipeEnd}
         onTouchCancel={handleSwipeCancel}
-        className="flex items-center justify-between gap-2 border-b border-line px-4 py-3"
+        className="flex items-center justify-between gap-2 px-4 py-3"
       >
         <button
           type="button"
@@ -376,10 +377,10 @@ export function NowPlayingSheet() {
 
         <div className="min-w-0 flex-1 text-center">
           <div className="mx-auto mb-1 h-1 w-8 rounded-full bg-white/25" aria-hidden="true" />
-          <h2 className="text-sm font-semibold tracking-tight text-fg">Now Playing</h2>
+          <h2 className="text-sm font-medium text-fg">Now playing</h2>
           {stream && (
-            <p className="truncate font-mono text-[10px] text-accent">
-              {stream.resolverPluginId} · {stream.bitrate} kbps · {stream.mimeType}
+            <p className="num truncate text-[11px] text-muted">
+              {stream.mimeType.replace('audio/', '')} · {stream.bitrate} kbps · {stream.resolverPluginId}
             </p>
           )}
         </div>
@@ -388,29 +389,29 @@ export function NowPlayingSheet() {
           type="button"
           aria-label="Sleep timer"
           onClick={() => setSleepTimerOpen(true)}
-          className={`relative flex h-10 shrink-0 items-center justify-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition ${
+          className={`relative flex h-10 shrink-0 items-center justify-center gap-1 rounded-lg px-2.5 text-xs font-medium transition ${
             sleepTimer.mode !== 'off'
-              ? 'bg-accent/15 text-accent'
+              ? 'text-accent'
               : 'text-fg hover:bg-hover active:bg-hover'
           }`}
         >
           <Moon className="h-4 w-4" />
-          {sleepBadge && <span className="font-mono text-[11px]">{sleepBadge}</span>}
+          {sleepBadge && <span className="num text-[11px]">{sleepBadge}</span>}
         </button>
       </header>
 
-      {/* Segmented tabs */}
-      <div className="px-4 pt-3">
+      {/* Section tabs: quiet text with an accent rule under the selected one */}
+      <div className="border-b border-line px-4">
         <div
           role="tablist"
           aria-label="Now playing sections"
-          className="grid grid-cols-3 gap-1 rounded-lg border border-line bg-black/30 p-1"
+          className="mx-auto flex max-w-md justify-center gap-2"
         >
           {SHEET_TABS.map((tab) => {
             const selected = activeTab === tab.id;
             const label =
               tab.id === 'queue' && playback.queue.length > 0
-                ? `${tab.label} (${playback.queue.length})`
+                ? `${tab.label} ${playback.queue.length}`
                 : tab.label;
 
             return (
@@ -420,13 +421,14 @@ export function NowPlayingSheet() {
                 role="tab"
                 aria-selected={selected}
                 onClick={() => setActiveTab(tab.id)}
-                className={`rounded-lg py-2 text-xs font-semibold transition ${
-                  selected
-                    ? 'bg-accent text-page'
-                    : 'text-muted hover:text-fg'
+                className={`num relative h-11 flex-1 text-sm font-medium transition-colors ${
+                  selected ? 'text-fg' : 'text-muted hover:text-fg'
                 }`}
               >
                 {label}
+                {selected && (
+                  <span className="absolute inset-x-4 bottom-0 h-0.5 rounded-full bg-accent" />
+                )}
               </button>
             );
           })}
@@ -436,7 +438,7 @@ export function NowPlayingSheet() {
       {/* Body */}
       <div ref={bodyScrollRef} className="flex-1 overflow-y-auto px-5 py-4">
         {activeTab === 'player' && (
-          <div className="mx-auto flex h-full max-w-md flex-col justify-between gap-4">
+          <div className="mx-auto flex h-full max-w-md flex-col justify-between gap-6 lg:grid lg:max-w-5xl lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] lg:content-center lg:items-center lg:gap-x-20 lg:gap-y-8 [&>*:not(:first-child)]:lg:col-start-2 [&>*:first-child]:lg:col-start-1 [&>*:first-child]:lg:row-span-4 [&>*:first-child]:lg:row-start-1">
             {/* Upper swipe-down region: Artwork & Track Metadata */}
             <div
               onTouchStart={handleSwipeStart}
@@ -451,7 +453,7 @@ export function NowPlayingSheet() {
               {canShowVideo && viewMode === 'video' ? (
                 <VideoSurface videoId={track.id} />
               ) : (
-              <div className="mx-auto flex aspect-square w-full max-w-[280px] items-center justify-center overflow-hidden rounded-lg border border-line bg-black/30">
+              <div className="mx-auto flex aspect-square w-full max-w-[320px] items-center justify-center overflow-hidden rounded-xl bg-raised ring-1 ring-line lg:max-w-[460px]">
                 {track?.artworkUrl ? (
                   <img
                     src={track.artworkUrl}
@@ -459,7 +461,7 @@ export function NowPlayingSheet() {
                     className="h-full w-full object-cover"
                   />
                 ) : (
-                  <Music2 className="h-16 w-16 text-muted" />
+                  <Music2 className="h-16 w-16 text-muted" strokeWidth={1.5} />
                 )}
               </div>
               )}
@@ -467,16 +469,16 @@ export function NowPlayingSheet() {
               {/* Track metadata + Like & Download actions */}
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0 flex-1 space-y-0.5 text-left">
-                  <h3 className="truncate text-xl font-semibold text-fg">
+                  <h3 className="t-title truncate text-2xl text-fg">
                     {track ? track.title : 'Nothing playing'}
                   </h3>
-                  <p className="truncate text-sm text-fg/85">
+                  <p className="truncate text-sm text-fg-2">
                     {track
                       ? track.artists.join(', ')
                       : 'Select a track to start playback'}
                   </p>
                   {track?.album && (
-                    <p className="truncate text-xs text-muted/65">{track.album}</p>
+                    <p className="truncate text-xs text-muted">{track.album}</p>
                   )}
                 </div>
 
@@ -491,7 +493,7 @@ export function NowPlayingSheet() {
                         void toggleLike(track);
                       }}
                       className={`flex h-10 w-10 items-center justify-center rounded-lg transition hover:bg-hover active:bg-hover ${
-                        isLiked ? 'text-rose-400' : 'text-fg'
+                        isLiked ? 'text-accent' : 'text-fg-2'
                       }`}
                     >
                       <Heart className={`h-5 w-5 ${isLiked ? 'fill-current' : ''}`} />
@@ -511,11 +513,12 @@ export function NowPlayingSheet() {
                 min={0}
                 max={durationMs || 100}
                 value={durationMs ? positionMs : 0}
+                style={rangeFill(durationMs ? positionMs : 0, durationMs || 100)}
                 disabled={!track || durationMs === 0}
                 onChange={(e) => void seek(Number(e.target.value))}
-                className="h-2 w-full cursor-pointer accent-accent disabled:cursor-not-allowed disabled:opacity-40"
+                className="w-full"
               />
-              <div className="flex items-center justify-between font-mono text-xs text-muted">
+              <div className="num flex items-center justify-between text-xs text-muted">
                 <span>{formatDurationMs(positionMs)}</span>
                 <div className="flex items-center gap-2 font-sans">
                   <button
@@ -526,7 +529,7 @@ export function NowPlayingSheet() {
                       triggerHaptic('light');
                       void seek(Math.max(0, positionMs - 10_000));
                     }}
-                    className="inline-flex min-h-[32px] items-center gap-1 rounded-full bg-hover px-2.5 py-1 text-[11px] font-medium text-fg transition hover:bg-hover active:scale-95 disabled:opacity-40"
+                    className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs text-fg-2 hover:bg-hover hover:text-fg disabled:opacity-40"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     <span>-10s</span>
@@ -542,7 +545,7 @@ export function NowPlayingSheet() {
                         : positionMs + 10_000;
                       void seek(target);
                     }}
-                    className="inline-flex min-h-[32px] items-center gap-1 rounded-full bg-hover px-2.5 py-1 text-[11px] font-medium text-fg transition hover:bg-hover active:scale-95 disabled:opacity-40"
+                    className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs text-fg-2 hover:bg-hover hover:text-fg disabled:opacity-40"
                   >
                     <span>+10s</span>
                     <RotateCw className="h-3.5 w-3.5" />
@@ -553,7 +556,7 @@ export function NowPlayingSheet() {
             </div>
 
             {/* Touch-friendly transport controls */}
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 lg:justify-center lg:gap-6">
               <button
                 type="button"
                 aria-label="Toggle shuffle"
@@ -564,7 +567,7 @@ export function NowPlayingSheet() {
                 }}
                 className={`flex h-12 w-12 items-center justify-center rounded-lg transition ${
                   playback.shuffle
-                    ? 'bg-accent/15 text-accent'
+                    ? 'text-accent'
                     : 'text-muted hover:bg-hover hover:text-fg'
                 }`}
               >
@@ -625,7 +628,7 @@ export function NowPlayingSheet() {
                 }}
                 className={`flex h-12 w-12 items-center justify-center rounded-lg transition ${
                   playback.repeatMode !== 'off'
-                    ? 'bg-accent/15 text-accent'
+                    ? 'text-accent'
                     : 'text-muted hover:bg-hover hover:text-fg'
                 }`}
               >
@@ -659,15 +662,16 @@ export function NowPlayingSheet() {
                   max={1}
                   step={0.01}
                   value={playback.volume}
+                  style={rangeFill(playback.volume, 1)}
                   onChange={(e) => void changeVolume(Number(e.target.value))}
-                  className="h-2 w-full cursor-pointer accent-accent"
+                  className="w-full"
                 />
               </div>
 
               <div
                 role="group"
                 aria-label="Playback speed"
-                className="flex items-center justify-between gap-1.5 rounded-lg border border-line bg-black/25 p-1"
+                className="flex items-center justify-between gap-0.5 rounded-xl border border-line bg-panel p-0.5"
               >
                 {PLAYBACK_SPEEDS.map((speed) => {
                   const active = Math.abs(playbackSpeed - speed) < 0.01;
@@ -679,9 +683,9 @@ export function NowPlayingSheet() {
                       onClick={() =>
                         void useSettingsStore.getState().setPlaybackSpeed(speed)
                       }
-                      className={`flex-1 rounded-lg py-1.5 font-mono text-xs font-semibold transition ${
+                      className={`num flex-1 rounded-md py-1.5 text-xs font-medium transition-colors ${
                         active
-                          ? 'bg-accent text-page'
+                          ? 'bg-raised text-fg'
                           : 'text-muted hover:bg-hover hover:text-fg'
                       }`}
                     >
@@ -702,7 +706,7 @@ export function NowPlayingSheet() {
               </p>
             ) : lyricsLoading ? (
               <p className="py-12 text-center text-sm text-muted">
-                Loading lyrics...
+                Loading lyrics
               </p>
             ) : !lyrics || lyrics.trackId !== track.id ? (
               <p className="py-12 text-center text-sm text-muted">
@@ -711,7 +715,7 @@ export function NowPlayingSheet() {
             ) : lyrics.synced && lyrics.lines.length > 0 ? (
               <div className="space-y-3">
                 <p className="text-xs text-muted">
-                  Source: {lyrics.source} · Synced (tap a line to seek)
+                  Source: {lyrics.source} · Synced, tap a line to seek
                 </p>
                 <ul className="space-y-2">
                   {lyrics.lines.map((line, idx) => {
@@ -726,26 +730,26 @@ export function NowPlayingSheet() {
                           type="button"
                           aria-current={isActive ? 'true' : undefined}
                           onClick={() => void seek(line.timeMs)}
-                          className={`w-full rounded-lg px-3.5 py-2.5 text-left transition ${
+                          className={`w-full rounded-lg px-3 py-2 text-left transition-colors ${
                             isActive
-                              ? 'bg-accent/15 text-accent ring-1 ring-accent/40'
-                              : 'text-fg/85 hover:bg-hover active:bg-hover'
+                              ? 'text-fg'
+                              : 'text-muted hover:text-fg-2'
                           }`}
                         >
                           <div className="flex items-baseline justify-between gap-2">
                             <span
-                              className={`text-sm ${
-                                isActive ? 'font-semibold' : 'font-medium'
+                              className={`text-lg ${
+                                isActive ? 'font-medium' : ''
                               }`}
                             >
                               {line.text}
                             </span>
-                            <span className="shrink-0 font-mono text-[11px] text-muted">
+                            <span className="num shrink-0 text-[11px] text-muted">
                               {formatDurationMs(line.timeMs)}
                             </span>
                           </div>
                           {line.translation && (
-                            <p className="mt-0.5 text-xs text-muted/75">
+                            <p className="mt-0.5 text-xs text-muted">
                               {line.translation}
                             </p>
                           )}
@@ -782,29 +786,29 @@ export function NowPlayingSheet() {
           aria-modal="true"
           aria-label="Sleep timer"
           onClick={() => setSleepTimerOpen(false)}
-          className="fixed inset-0 z-60 flex items-end justify-center bg-black/70 p-4 sm:items-center"
+          className="fixed inset-0 z-60 flex items-end justify-center bg-page/80 p-4 sm:items-center"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-lg border border-line bg-panel p-5 text-fg"
+            className="w-full max-w-sm rounded-xl border border-line bg-panel p-5 text-fg"
           >
             <div className="mb-4 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Moon className="h-5 w-5 text-accent" />
-                <h3 className="text-base font-semibold">Sleep Timer</h3>
+                <Moon className="h-5 w-5 text-muted" strokeWidth={1.5} />
+                <h3 className="t-title text-lg">Sleep timer</h3>
               </div>
               <button
                 type="button"
                 aria-label="Close sleep timer"
                 onClick={() => setSleepTimerOpen(false)}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-raised hover:text-fg"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-hover hover:text-fg"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             {sleepTimer.mode !== 'off' && (
-              <p className="mb-3 rounded-lg bg-accent/15 px-3 py-2 text-xs text-accent">
+              <p className="mb-3 rounded-lg border border-line px-3 py-2 text-xs text-fg-2">
                 {sleepTimer.mode === 'endOfTrack'
                   ? 'Playback will pause at the end of the current track.'
                   : typeof sleepTimer.remainingSeconds === 'number'
@@ -827,8 +831,8 @@ export function NowPlayingSheet() {
                     }}
                     className={`rounded-lg border px-3 py-2.5 text-sm font-medium transition ${
                       active
-                        ? 'border-accent/50 bg-accent text-page'
-                        : 'border-line bg-raised text-fg hover:bg-raised'
+                        ? 'border-line-strong bg-raised text-fg'
+                        : 'border-line text-fg-2 hover:bg-hover'
                     }`}
                   >
                     {option.label}

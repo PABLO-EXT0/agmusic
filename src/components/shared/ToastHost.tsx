@@ -30,13 +30,13 @@ export function ToastHost() {
         isMobileLayout ? 'inset-x-0 bottom-36' : 'right-6 bottom-24'
       }`}
     >
-      <div className="pointer-events-auto flex max-w-md items-center gap-3 rounded-lg border border-line bg-panel px-4 py-2.5 text-sm text-fg">
+      <div className="pointer-events-auto flex max-w-md items-center gap-3 rounded-xl border border-line bg-panel px-4 py-2.5 text-sm text-fg">
         <span className="truncate">{toast.message}</span>
         {toast.actionLabel && toast.onAction && (
           <button
             type="button"
             onClick={handleAction}
-            className="shrink-0 rounded-lg bg-accent/15 px-2.5 py-1 text-xs font-semibold text-accent transition/15"
+            className="shrink-0 rounded-lg bg-accent/15 px-2.5 py-1 text-xs font-semibold text-accent transition"
           >
             {toast.actionLabel}
           </button>

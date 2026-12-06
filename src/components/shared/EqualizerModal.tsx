@@ -37,15 +37,15 @@ export function EqualizerModal({ open, onClose }: EqualizerModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-      <div className="w-full max-w-lg rounded-lg border border-line bg-panel p-5">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-page/80 p-4">
+      <div className="w-full max-w-lg rounded-xl border border-line bg-panel p-5">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent/15 text-accent">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-raised text-fg">
               <Sliders className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-fg">
+              <h2 className="t-title text-base text-fg">
                 Desktop Equalizer
               </h2>
               <p className="text-xs text-muted">
@@ -88,7 +88,7 @@ export function EqualizerModal({ open, onClose }: EqualizerModalProps) {
             const gain = bands[idx] ?? 0;
             return (
               <div key={label} className="flex flex-col items-center gap-2">
-                <span className="font-mono text-[11px] font-medium text-accent">
+                <span className="num text-[11px] font-medium text-accent">
                   {gain > 0 ? `+${gain}` : `${gain}`} dB
                 </span>
                 <input

@@ -169,7 +169,7 @@ export function TrackContextMenu() {
       role="dialog"
       aria-modal="true"
       aria-label={`Track options for ${track.title}`}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 md:items-center md:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-page/80 md:items-center md:p-4"
       onClick={closeContextMenu}
     >
       <div
@@ -249,7 +249,7 @@ export function TrackContextMenu() {
               icon={
                 <Heart
                   className={`h-4 w-4 ${
-                    isLiked ? 'fill-rose-400 text-rose-400' : 'text-muted'
+                    isLiked ? 'fill-accent text-accent' : 'text-muted'
                   }`}
                 />
               }
@@ -298,7 +298,7 @@ export function TrackContextMenu() {
               </button>
 
               {playlistMenuOpen && (
-                <div className="mx-2 mb-2 mt-1 space-y-2 rounded-lg border border-line bg-panel p-2.5">
+                <div className="mx-2 mb-2 mt-1 space-y-2 rounded-xl border border-line bg-panel p-2.5">
                   <form
                     onSubmit={(e) => void handleCreateAndAdd(e)}
                     className="flex items-center gap-2"
@@ -308,7 +308,7 @@ export function TrackContextMenu() {
                       value={newPlaylistTitle}
                       onChange={(e) => setNewPlaylistTitle(e.target.value)}
                       placeholder="New playlist name..."
-                      className="min-h-[40px] min-w-0 flex-1 rounded-lg border border-line bg-page px-3 py-1.5 text-xs text-fg placeholder:text-muted outline-none focus:border-accent/60"
+                      className="min-h-[40px] min-w-0 flex-1 rounded-lg border border-line bg-page px-3 py-1.5 text-xs text-fg placeholder:text-muted outline-none focus:border-line-strong"
                     />
                     <button
                       type="submit"

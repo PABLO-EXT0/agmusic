@@ -5,19 +5,19 @@ import type { PluginCapability } from '../../types';
 const CAPABILITY_LABELS: Record<PluginCapability, { label: string; style: string }> = {
   catalog: {
     label: 'Catalog',
-    style: 'bg-accent/15 text-accent border-accent/30',
+    style: 'bg-raised text-fg-2 border-line',
   },
   stream_resolver: {
     label: 'Stream Resolver',
-    style: 'bg-accent/15 text-accent border-accent/30',
+    style: 'bg-raised text-fg-2 border-line',
   },
   lyrics: {
     label: 'Lyrics',
-    style: 'bg-accent/15 text-accent border-accent/30',
+    style: 'bg-raised text-fg-2 border-line',
   },
   scrobbler: {
     label: 'Scrobbler',
-    style: 'bg-accent/15 text-accent border-accent/30',
+    style: 'bg-raised text-fg-2 border-line',
   },
 };
 
@@ -44,7 +44,7 @@ export function PluginsView() {
           type="button"
           onClick={() => void fetchPlugins()}
           disabled={loading}
-          className="inline-flex items-center gap-2 rounded-lg border border-line bg-panel px-3.5 py-2 text-sm font-medium text-fg transition hover:bg-raised disabled:opacity-50"
+          className="inline-flex items-center gap-2 rounded-xl border border-line bg-panel px-3.5 py-2 text-sm font-medium text-fg transition hover:bg-raised disabled:opacity-50"
         >
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
           <span>Refresh</span>
@@ -69,24 +69,24 @@ export function PluginsView() {
             return (
               <div
                 key={manifest.id}
-                className="flex flex-col justify-between gap-4 rounded-lg border border-line bg-panel p-4 transition hover:border-line sm:flex-row sm:items-center"
+                className="flex flex-col justify-between gap-4 rounded-xl border border-line bg-panel p-4 transition hover:border-line sm:flex-row sm:items-center"
               >
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-base font-semibold text-fg">
+                    <h3 className="t-title text-base text-fg">
                       {manifest.name}
                     </h3>
-                    <span className="rounded-md bg-raised px-2 py-0.5 font-mono text-xs text-muted">
+                    <span className="rounded-md bg-raised px-2 py-0.5 num text-xs text-muted">
                       {manifest.id} · v{manifest.version}
                     </span>
                     {isDefaultResolver && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-2.5 py-0.5 text-xs font-medium text-accent">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-raised px-2.5 py-0.5 text-xs font-medium text-fg-2">
                         <Sparkles className="h-3 w-3" />
                         Default Resolver
                       </span>
                     )}
                     {isActiveCatalog && enabled && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-2.5 py-0.5 text-xs font-medium text-accent">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-raised px-2.5 py-0.5 text-xs font-medium text-fg-2">
                         <CheckCircle2 className="h-3 w-3" />
                         Active Catalog
                       </span>
@@ -116,7 +116,7 @@ export function PluginsView() {
                     <button
                       type="button"
                       onClick={() => setActiveCatalogPlugin(manifest.id)}
-                      className="rounded-lg border border-accent/30 bg-accent/15 px-3 py-2 text-xs font-medium text-accent transition/15"
+                      className="rounded-lg border border-line-strong bg-raised px-3 py-2 text-xs font-medium text-accent transition"
                     >
                       Use Catalog
                     </button>
@@ -127,7 +127,7 @@ export function PluginsView() {
                       type="button"
                       disabled={!enabled || loading}
                       onClick={() => void makeDefaultResolver(manifest.id)}
-                      className="rounded-lg border border-accent/30 bg-accent/15 px-3 py-2 text-xs font-medium text-accent transition/15 disabled:cursor-not-allowed disabled:opacity-40"
+                      className="rounded-lg border border-line-strong bg-raised px-3 py-2 text-xs font-medium text-accent transition disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       Set Default Stream Resolver
                     </button>

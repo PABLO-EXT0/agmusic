@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
 import {
-  ArrowLeft,
   Bookmark,
   BookmarkCheck,
   Disc,
@@ -15,7 +14,9 @@ import { usePlayerStore } from '../../stores/usePlayerStore';
 import { useSettingsStore } from '../../stores/useSettingsStore';
 import type { Album } from '../../types';
 import { formatDurationMs } from './format';
+import { BackButton, DetailHeader } from './Media';
 import { TrackRow } from './TrackRow';
+import { btnPrimary, btnSecondary, page } from './ui';
 
 export interface AlbumDetailViewProps {
   pluginId: string;
@@ -62,85 +63,55 @@ export function AlbumDetailView({
   const totalDurationMs = tracks.reduce((sum, t) => sum + t.durationMs, 0);
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6 p-4 md:p-6">
-      <button
-        type="button"
-        onClick={onBack}
-        className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-line bg-panel px-3.5 py-2 text-sm font-medium text-fg transition hover:bg-raised"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        <span>Back</span>
-      </button>
+    <div className={`${page} space-y-8`}>
+      <BackButton onClick={onBack} />
 
-      {/* Album header */}
-      <div className="flex flex-col gap-5 rounded-lg border border-line bg-panel p-4 sm:flex-row sm:items-end sm:p-6">
-        <div className="mx-auto flex h-44 w-44 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-raised sm:mx-0 sm:h-48 sm:w-48">
-          {album?.artworkUrl ? (
-            <img
-              src={album.artworkUrl}
-              alt={album.title}
-              className="h-full w-full object-cover"
-            />
+      <DetailHeader
+        eyebrow="Album"
+        title={album?.title ?? 'Loading album'}
+        meta={[
+          album?.artists.join(', '),
+          album?.releaseYear ? String(album.releaseYear) : null,
+          `${tracks.length || album?.trackCount || 0} tracks`,
+          totalDurationMs > 0 ? formatDurationMs(totalDurationMs) : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+        art={
+          album?.artworkUrl ? (
+            <img src={album.artworkUrl} alt={album.title} className="object-cover" />
           ) : (
-            <Disc className="h-14 w-14 text-muted" />
-          )}
-        </div>
-
-        <div className="min-w-0 flex-1 space-y-3 text-center sm:text-left">
-          <div className="space-y-1">
-            <p className="text-xs font-semibold text-accent">
-              Album
-            </p>
-            <h1 className="text-2xl font-semibold tracking-tight text-fg md:text-3xl">
-              {album?.title ?? 'Loading album...'}
-            </h1>
-            {album && (
-              <p className="text-sm font-medium text-muted">
-                {album.artists.join(', ')}
-              </p>
-            )}
-            <p className="text-xs text-muted">
-              {[
-                album?.releaseYear ? String(album.releaseYear) : null,
-                `${tracks.length || album?.trackCount || 0} tracks`,
-                totalDurationMs > 0 ? formatDurationMs(totalDurationMs) : null,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-center gap-2.5 sm:justify-start">
+            <span className="flex items-center justify-center text-muted">
+              <Disc className="h-14 w-14" strokeWidth={1.5} />
+            </span>
+          )
+        }
+        actions={
+          <>
             <button
               type="button"
               disabled={tracks.length === 0}
               onClick={() => void play(tracks[0], tracks)}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-accent px-5 py-2.5 text-sm font-semibold text-page transition disabled:opacity-40"
+              className={btnPrimary}
             >
               <Play className="h-4 w-4 fill-current" />
-              <span>Play All</span>
+              <span>Play</span>
             </button>
-
             {album && (
               <button
                 type="button"
                 aria-pressed={isSaved}
                 onClick={() => void toggleSaveAlbum(album)}
-                className={`inline-flex min-h-[44px] items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium transition ${
-                  isSaved
-                    ? 'border-accent/40 bg-accent/15 text-accent'
-                    : 'border-line bg-panel text-fg hover:bg-raised'
-                }`}
+                className={btnSecondary}
               >
                 {isSaved ? (
-                  <BookmarkCheck className="h-4 w-4" />
+                  <BookmarkCheck className="h-4 w-4 text-accent" strokeWidth={1.5} />
                 ) : (
-                  <Bookmark className="h-4 w-4" />
+                  <Bookmark className="h-4 w-4" strokeWidth={1.5} />
                 )}
                 <span>{isSaved ? 'Saved' : 'Save'}</span>
               </button>
             )}
-
             {album && (
               <button
                 type="button"
@@ -159,20 +130,20 @@ export function AlbumDetailView({
                     downloadQuality,
                   )
                 }
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-line bg-panel px-4 py-2.5 text-sm font-medium text-fg transition hover:bg-raised disabled:opacity-40"
+                className={btnSecondary}
               >
-                <Download className="h-4 w-4" />
-                <span>Download Album</span>
+                <Download className="h-4 w-4" strokeWidth={1.5} />
+                <span>Download</span>
               </button>
             )}
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {/* Tracklist */}
       <section className="space-y-2">
         {albumQuery.isLoading ? (
-          <div className="space-y-2 rounded-lg border border-line bg-panel p-4">
+          <div className="space-y-2">
             {Array.from({ length: 5 }).map((_, idx) => (
               <div
                 key={idx}
@@ -185,11 +156,11 @@ export function AlbumDetailView({
             {(albumQuery.error as Error).message}
           </p>
         ) : tracks.length === 0 ? (
-          <p className="rounded-lg border border-line bg-panel px-4 py-8 text-center text-sm text-muted">
+          <p className="rounded-xl border border-line px-4 py-8 text-center text-sm text-muted">
             No tracks returned for this album.
           </p>
         ) : (
-          <div className="rounded-lg border border-line bg-panel p-1.5 sm:p-2">
+          <div className="-mx-2">
             {tracks.map((track, idx) => (
               <TrackRow
                 key={`${track.pluginId}:${track.id}:${idx}`}

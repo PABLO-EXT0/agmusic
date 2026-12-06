@@ -111,7 +111,7 @@ export function QueuePanel() {
 
   if (queue.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-line bg-panel px-4 py-12 text-center">
+      <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-line-strong px-4 py-12 text-center">
         <ListMusic className="mb-2 h-8 w-8 text-muted" />
         <p className="text-sm font-medium text-muted">Queue is empty</p>
         <p className="mt-1 text-xs text-muted">
@@ -130,14 +130,14 @@ export function QueuePanel() {
         <button
           type="button"
           onClick={() => void clearQueue()}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-white/5 px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-hover hover:text-fg active:bg-hover"
+          className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-muted transition hover:bg-hover hover:text-fg active:bg-hover"
         >
           <Trash2 className="h-3.5 w-3.5" />
           Clear Queue
         </button>
       </div>
 
-      <ul className="space-y-1.5" aria-label="Playback queue">
+      <ul className="space-y-0.5" aria-label="Playback queue">
         {queue.map((track, index) => {
           const isActive = index === activeIndex;
           const offsetX = swipeDrag?.index === index ? swipeDrag.offsetX : 0;
@@ -153,10 +153,8 @@ export function QueuePanel() {
                 transform: offsetX !== 0 ? `translateX(${offsetX}px)` : undefined,
                 transition: offsetX !== 0 ? 'none' : 'transform 180ms ease-out',
               }}
-              className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 transition ${
-                isActive
-                  ? 'border-accent/30 bg-accent/15'
-                  : 'border-transparent bg-panel hover:bg-raised'
+              className={`flex items-center justify-between gap-2 rounded-md px-2 py-1.5 transition-colors ${
+                isActive ? 'bg-hover' : 'hover:bg-hover'
               }`}
             >
               <button
@@ -171,7 +169,7 @@ export function QueuePanel() {
                 aria-current={isActive ? 'true' : undefined}
                 className="flex min-w-0 flex-1 items-center gap-3 text-left"
               >
-                <span className="flex w-5 shrink-0 items-center justify-center font-mono text-xs text-muted">
+                <span className="flex w-5 shrink-0 items-center justify-center num text-xs text-muted">
                   {isActive ? (
                     <Volume2 className="h-4 w-4 text-accent" />
                   ) : (
@@ -179,7 +177,7 @@ export function QueuePanel() {
                   )}
                 </span>
 
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-raised">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-raised">
                   {track.artworkUrl ? (
                     <img
                       src={track.artworkUrl}
@@ -206,7 +204,7 @@ export function QueuePanel() {
               </button>
 
               <div className="flex shrink-0 items-center gap-1" data-queue-action="true">
-                <span className="mr-1 hidden font-mono text-xs text-muted sm:inline">
+                <span className="mr-1 hidden num text-xs text-muted sm:inline">
                   {formatDurationMs(track.durationMs)}
                 </span>
 
@@ -234,7 +232,7 @@ export function QueuePanel() {
                   type="button"
                   aria-label={`Remove ${track.title} from queue`}
                   onClick={() => void removeFromQueue(index)}
-                  className="flex h-7 w-7 items-center justify-center rounded-lg text-muted transition hover:bg-rose-500/20 hover:text-rose-300"
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-muted transition hover:text-fg"
                 >
                   <X className="h-4 w-4" />
                 </button>

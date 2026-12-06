@@ -117,23 +117,22 @@ export const TrackRow = memo(function TrackRow({
       onTouchMove={clearLongPress}
       onTouchEnd={clearLongPress}
       onTouchCancel={clearLongPress}
-      className={`group flex min-h-[44px] items-center justify-between gap-2 rounded-lg border px-2 transition ${
-        compact ? 'py-1.5' : 'py-2'
-      } ${
-        isActive
-          ? 'border-accent/30 bg-accent/15'
-          : 'border-transparent hover:bg-raised active:bg-raised'
-      }`}
+      className={`group relative flex min-h-[52px] items-center justify-between gap-2 rounded-md px-2 transition-colors ${
+        compact ? 'py-1' : 'py-1.5'
+      } ${isActive ? 'bg-hover' : 'hover:bg-hover active:bg-hover'}`}
     >
+      {isActive && (
+        <span className="absolute inset-y-3 left-0 w-0.5 rounded-full bg-accent" />
+      )}
       <button
         type="button"
         onClick={handleRowPlay}
         className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left"
       >
         {index !== undefined && (
-          <span className="flex w-6 shrink-0 items-center justify-center font-mono text-xs text-muted">
+          <span className="flex w-6 shrink-0 items-center justify-center num text-xs text-muted">
             {isActive ? (
-              <Volume2 className="h-4 w-4 text-accent" />
+              <Volume2 className="h-4 w-4 text-accent" strokeWidth={1.5} />
             ) : (
               index + 1
             )}
@@ -142,7 +141,7 @@ export const TrackRow = memo(function TrackRow({
 
         {showArtwork && (
           <div
-            className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-lg bg-raised ${
+            className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-md bg-raised ${
               compact ? 'h-10 w-10' : 'h-11 w-11'
             }`}
           >
@@ -157,7 +156,7 @@ export const TrackRow = memo(function TrackRow({
               <Music2 className="h-4 w-4 text-muted" />
             )}
             {isActive && index === undefined && (
-              <span className="absolute inset-0 flex items-center justify-center bg-black/50">
+              <span className="absolute inset-0 flex items-center justify-center bg-page/70">
                 <Volume2 className="h-4 w-4 text-accent" />
               </span>
             )}
@@ -174,7 +173,7 @@ export const TrackRow = memo(function TrackRow({
               {track.title}
             </p>
             {track.explicit && (
-              <span className="shrink-0 rounded bg-raised px-1 py-0.5 text-[10px] font-medium leading-none text-fg">
+              <span className="shrink-0 rounded-sm border border-line px-1 py-0.5 text-[10px] leading-none text-muted">
                 E
               </span>
             )}
@@ -186,7 +185,7 @@ export const TrackRow = memo(function TrackRow({
       </button>
 
       <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
-        <span className="hidden pr-1.5 font-mono text-xs text-muted sm:inline">
+        <span className="num hidden w-10 pr-1.5 text-right text-xs text-muted sm:inline">
           {formatDurationMs(track.durationMs)}
         </span>
 
@@ -195,8 +194,8 @@ export const TrackRow = memo(function TrackRow({
           aria-label={isLiked ? `Unlike ${track.title}` : `Like ${track.title}`}
           aria-pressed={isLiked}
           onClick={() => void toggleLike(track)}
-          className={`flex min-h-[44px] min-w-[40px] items-center justify-center rounded-lg transition hover:bg-raised ${
-            isLiked ? 'text-rose-400' : 'text-muted hover:text-fg'
+          className={`flex min-h-[44px] min-w-[40px] items-center justify-center rounded-md transition hover:bg-hover ${
+            isLiked ? 'text-accent' : 'text-muted hover:text-fg md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100'
           }`}
         >
           <Heart className={`h-4 w-4 ${isLiked ? 'fill-current' : ''}`} />
@@ -219,19 +218,19 @@ export const TrackRow = memo(function TrackRow({
                 : 'Download track'
           }
           onClick={handleDownloadClick}
-          className={`flex min-h-[44px] min-w-[40px] items-center justify-center gap-1 rounded-lg px-1.5 transition hover:bg-raised ${
+          className={`flex min-h-[44px] min-w-[40px] items-center justify-center gap-1 rounded-md px-1.5 transition hover:bg-hover ${
             isCompleted
               ? 'text-accent'
               : isDownloading
                 ? 'text-accent'
-                : 'text-muted hover:text-fg'
+                : 'text-muted hover:text-fg md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100'
           }`}
         >
           {isDownloading ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
               {downloadPercent !== null && (
-                <span className="font-mono text-[10px]">{downloadPercent}%</span>
+                <span className="num text-[10px]">{downloadPercent}%</span>
               )}
             </>
           ) : isCompleted ? (
@@ -246,7 +245,7 @@ export const TrackRow = memo(function TrackRow({
             type="button"
             aria-label={`Remove ${track.title}`}
             onClick={onRemove}
-            className="flex min-h-[44px] min-w-[40px] items-center justify-center rounded-lg text-muted transition hover:bg-red-500/15 hover:text-red-300"
+            className="flex min-h-[44px] min-w-[40px] items-center justify-center rounded-md text-muted transition hover:text-red-300"
           >
             <Trash2 className="h-4 w-4" />
           </button>
@@ -256,7 +255,7 @@ export const TrackRow = memo(function TrackRow({
           type="button"
           aria-label={`More actions for ${track.title}`}
           onClick={() => useNavigationStore.getState().openContextMenu(track)}
-          className="flex min-h-[44px] min-w-[40px] items-center justify-center rounded-lg text-muted transition hover:bg-raised hover:text-fg"
+          className="flex min-h-[44px] min-w-[40px] items-center justify-center rounded-md text-muted transition hover:bg-hover hover:text-fg md:opacity-60 md:group-hover:opacity-100"
         >
           <MoreVertical className="h-4 w-4" />
         </button>

@@ -32,7 +32,7 @@ declare global {
 
 /** Root adaptive application shell switching cleanly between Desktop and Mobile layouts. */
 export function App() {
-  const { isMobileLayout, isAndroid, isLinuxDesktop } = usePlatform();
+  const { isMobileLayout, isAndroid } = usePlatform();
 
   const activeTab = useNavigationStore((s) => s.activeTab);
   const detailRoute = useNavigationStore((s) => s.detailRoute);
@@ -291,13 +291,8 @@ export function App() {
 
         <main className="min-w-0 flex-1 overflow-y-auto">
           {isMobileLayout && (
-            <header className="flex items-center justify-between border-b border-line px-4 py-3">
-              <span className="text-base font-semibold tracking-tight text-fg">
-                AGMusic
-              </span>
-              <span className="rounded-full bg-panel px-2.5 py-0.5 text-[11px] text-muted">
-                {isAndroid ? 'Android' : isLinuxDesktop ? 'Linux' : 'Desktop'}
-              </span>
+            <header className="pt-1 px-4 pb-1">
+              <span className="t-title text-lg text-fg">AGMusic</span>
             </header>
           )}
 
@@ -306,13 +301,13 @@ export function App() {
               <span className="flex items-center gap-2 truncate">
                 <WifiOff className="h-3.5 w-3.5 shrink-0 text-accent" />
                 <span className="truncate">
-                  Offline-Only Mode — playing downloaded tracks only
+                  Offline mode: playing downloaded tracks only
                 </span>
               </span>
               <button
                 type="button"
                 onClick={() => void setOfflineMode(false)}
-                className="shrink-0 rounded-lg bg-accent/15 px-2.5 py-1 text-[11px] font-semibold text-accent transition/15"
+                className="shrink-0 rounded-md border border-line px-2.5 py-1 text-xs font-medium text-fg hover:bg-hover"
               >
                 Go Online
               </button>
@@ -333,18 +328,18 @@ export function App() {
                   type="button"
                   disabled={updateInstalling}
                   onClick={() => void installUpdate()}
-                  className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-page transition disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-page transition disabled:opacity-50"
                 >
                   {updateInstalling && (
                     <Loader2 className="h-3 w-3 animate-spin" />
                   )}
-                  <span>{updateInstalling ? 'Updating...' : 'Update Now'}</span>
+                  <span>{updateInstalling ? 'Updating' : 'Update now'}</span>
                 </button>
                 <button
                   type="button"
                   aria-label="Dismiss update banner"
                   onClick={dismissUpdateBanner}
-                  className="rounded p-1 text-accent/15"
+                  className="rounded-md p-1 text-muted hover:text-fg"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>

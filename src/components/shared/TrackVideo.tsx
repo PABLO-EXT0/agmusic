@@ -36,7 +36,7 @@ export function SongVideoToggle({
     <div
       role="group"
       aria-label="Playback view"
-      className="mx-auto flex w-fit gap-0.5 rounded-lg border border-line bg-black/30 p-0.5"
+      className="mx-auto flex w-fit gap-0.5 rounded-xl border border-line bg-panel p-0.5"
     >
       {(['song', 'video'] as const).map((m) => (
         <button
@@ -44,8 +44,8 @@ export function SongVideoToggle({
           type="button"
           aria-pressed={mode === m}
           onClick={() => onChange(m)}
-          className={`rounded-md px-4 py-1 text-xs font-semibold capitalize transition ${
-            mode === m ? 'bg-accent text-page' : 'text-muted hover:text-fg'
+          className={`rounded-md px-4 py-1 text-xs font-medium capitalize transition-colors ${
+            mode === m ? 'bg-raised text-fg' : 'text-muted hover:text-fg'
           }`}
         >
           {m}
