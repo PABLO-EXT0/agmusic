@@ -713,8 +713,31 @@ fn pick_audio_stream(
     Ok(build_stream(selected.url.clone(), selected.mime_type.clone(), selected.bitrate_bps, profile, video_id))
 }
 
-/// Picks the best muxed (audio+video in one URL) MP4 from `streamingData.formats`.
+/// Picks the video for the muted Song/Video view. Prefers adaptive video-only H.264 MP4 <= 480p
+/// (itag 134/135): the muxed itag 18/22 URLs return 403 without a PO token, adaptive ones do not.
+/// Falls back to muxed MP4 from `streamingData.formats`.
 pub(crate) fn pick_muxed_video_format(payload: &Value) -> Option<(String, String, u32)> {
+    let adaptive = payload
+        .pointer("/streamingData/adaptiveFormats")
+        .and_then(Value::as_array)
+        .and_then(|fs| {
+            fs.iter()
+                .filter_map(|f| {
+                    let mime = f.get("mimeType").and_then(Value::as_str)?;
+                    let url = f.get("url").and_then(Value::as_str).filter(|u| !u.is_empty())?;
+                    let height = f.get("height").and_then(Value::as_u64).unwrap_or(0);
+                    if !mime.starts_with("video/mp4") || !mime.contains("avc1") || mime.contains("mp4a") || height > 480 {
+                        return None;
+                    }
+                    let bitrate = f.get("bitrate").and_then(Value::as_u64).unwrap_or(0) as u32;
+                    Some((height, url.to_string(), mime.to_string(), bitrate))
+                })
+                .max_by_key(|(height, ..)| *height)
+                .map(|(_, url, mime, bitrate)| (url, mime, bitrate))
+        });
+    if adaptive.is_some() {
+        return adaptive;
+    }
     payload
         .pointer("/streamingData/formats")
         .and_then(Value::as_array)?
@@ -2708,6 +2731,14 @@ mod tests {
             {"mimeType": "video/webm; codecs=\"vp9, opus\"", "url": "webm", "height": 1080}
         ]}});
         assert_eq!(pick_muxed_video_format(&payload).map(|f| f.0), Some("u22".to_string()));
+        let adaptive = json!({"streamingData": {"formats": [
+            {"mimeType": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"", "url": "u18", "height": 360}
+        ], "adaptiveFormats": [
+            {"mimeType": "video/mp4; codecs=\"avc1.4d401e\"", "url": "a480", "height": 480},
+            {"mimeType": "video/mp4; codecs=\"avc1.64001F\"", "url": "a720", "height": 720},
+            {"mimeType": "video/webm; codecs=\"vp9\"", "url": "w", "height": 360}
+        ]}});
+        assert_eq!(pick_muxed_video_format(&adaptive).map(|f| f.0), Some("a480".to_string()));
         assert!(pick_muxed_video_format(&json!({})).is_none());
     }
 

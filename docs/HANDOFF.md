@@ -48,6 +48,10 @@ Tokens live in `src/styles/index.css` (`@theme`). Always use these Tailwind util
 ## Known limits
 - Anonymous YouTube tops out ~130-160 kbps; 256 kbps (itag 141/774) needs a Premium cookie. Not spoofed on purpose.
 - Video: 360p/720p only (muxed formats); needs H.264 in the WebView (WebKitGTK needs gst-libav); lip-sync can be off on Bluetooth.
+  **ROOT CAUSE of Video failing on ALL platforms (verified with curl, 2026-12-06):** muxed itag 18/22 googlevideo URLs return 403 even with
+  the right UA/Range (need a PO token); adaptive URLs (itag 134 avc1 mp4 video-only, 243 vp9) return 206. `pick_muxed_video_format`
+  (`innertube.rs`) now prefers adaptive video-only avc1 mp4 <= 480p (video is muted, so no audio track needed), muxed only as fallback.
+  Proxy/CSP/cleartext were fine. Resolve/playback errors now toast.
   **Linux (v0.1.17 attempt, UNTESTED on a built AppImage):** v0.1.16 crashed on Video click (`WebKitWebProcess` SIGABRT inside the
   AppImage-bundled libwebkit2gtk, probably missing/mismatched GStreamer H.264/AAC plugins; not catchable from JS). Fix: `tauri.conf.json`
   `bundle.linux.appimage.bundleMediaFramework=true` + CI installs gst plugins-good/bad/libav (`release.yml`), and the toggle is visible again
