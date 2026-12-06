@@ -30,8 +30,8 @@ import { triggerHaptic } from '../../utils/haptics';
 import { extractDominantColors, type ExtractedPalette } from '../../utils/palette';
 import { formatDurationMs } from '../shared/format';
 import { QueuePanel } from '../shared/QueuePanel';
-import { SongVideoToggle, VideoSurface } from '../shared/TrackVideo';
-import { usePlatform } from '../../hooks/usePlatform';
+import { useToastStore } from '../../stores/useToastStore';
+import { canPlayMuxedVideo, SongVideoToggle, VideoSurface } from '../shared/TrackVideo';
 
 type NowPlayingTab = 'player' | 'lyrics' | 'queue';
 
@@ -138,9 +138,15 @@ export function NowPlayingSheet() {
   const [palette, setPalette] = useState<ExtractedPalette>(DEFAULT_PALETTE);
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const [viewMode, setViewMode] = useState<'song' | 'video'>('song');
-  // Linux WebKitGTK aborts the whole WebKitWebProcess when a <video> is created (see docs/HANDOFF.md).
-  const { isLinuxDesktop } = usePlatform();
-  const canShowVideo = track?.pluginId === 'ytmusic' && !isLinuxDesktop;
+  const canShowVideo = track?.pluginId === 'ytmusic';
+  const showToast = useToastStore((s) => s.showToast);
+  const changeViewMode = (m: 'song' | 'video') => {
+    if (m === 'video' && !canPlayMuxedVideo()) {
+      showToast('Video is not supported by this system (missing H.264 codec). Audio keeps playing.');
+      return;
+    }
+    setViewMode(m);
+  };
 
   const lastRequestedTrackIdRef = useRef<string | null>(null);
   const bodyScrollRef = useRef<HTMLDivElement>(null);
@@ -448,7 +454,7 @@ export function NowPlayingSheet() {
               onTouchCancel={handleSwipeCancel}
               className="space-y-4"
             >
-              {canShowVideo && <SongVideoToggle mode={viewMode} onChange={setViewMode} />}
+              {canShowVideo && <SongVideoToggle mode={viewMode} onChange={changeViewMode} />}
 
               {/* Artwork, or the muted music video slaved to the audio clock */}
               {canShowVideo && viewMode === 'video' ? (

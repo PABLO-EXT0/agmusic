@@ -48,11 +48,15 @@ Tokens live in `src/styles/index.css` (`@theme`). Always use these Tailwind util
 ## Known limits
 - Anonymous YouTube tops out ~130-160 kbps; 256 kbps (itag 141/774) needs a Premium cookie. Not spoofed on purpose.
 - Video: 360p/720p only (muxed formats); needs H.264 in the WebView (WebKitGTK needs gst-libav); lip-sync can be off on Bluetooth.
-  **Linux: Video is disabled (toggle hidden).** v0.1.16 crashed the app on Video click: coredumpctl shows `WebKitWebProcess`
-  SIGABRT (abort() inside the AppImage-bundled libwebkit2gtk, GStreamer libs bundled too) the moment a `<video>` is created; the
-  Rust proxy/commands are not involved and a JS try/catch cannot intercept a native abort. Gate is `!isLinuxDesktop` in
-  `NowPlayingSheet.tsx` (`canShowVideo`). To re-enable: bundle gst-libav/H.264 plugins in the AppImage and test, or use system webkit.
-  Unverified on a real device: Android cleartext-to-loopback and desktop playback of the proxied URL.
+  **Linux (v0.1.17 attempt, UNTESTED on a built AppImage):** v0.1.16 crashed on Video click (`WebKitWebProcess` SIGABRT inside the
+  AppImage-bundled libwebkit2gtk, probably missing/mismatched GStreamer H.264/AAC plugins; not catchable from JS). Fix: `tauri.conf.json`
+  `bundle.linux.appimage.bundleMediaFramework=true` + CI installs gst plugins-good/bad/libav (`release.yml`), and the toggle is visible again
+  but `canPlayMuxedVideo()` (`TrackVideo.tsx`, `canPlayType` avc1+mp4a) gates it: unsupported -> toast, no `<video>` created.
+  If a built AppImage still aborts: re-hide with `!isLinuxDesktop` in `NowPlayingSheet.tsx` `canShowVideo`, or switch to a video-only WebM/VP9
+  adaptive itag (243/247) slaved to audio (not implemented).
+  **Android (UNTESTED, no device):** network_security_config already allows cleartext to 127.0.0.1; added in `MainActivity.onWebViewCreate`
+  `mixedContentMode=ALWAYS_ALLOW` and `mediaPlaybackRequiresUserGesture=false`. Failure text now shows the `<video>` MediaError code
+  (1 aborted, 2 network, 3 decode, 4 src not supported) - ask the tester for it; 4 = codec/URL (proxy/403), 2 = loopback blocked.
 - Untested: Android Opus path, live streams, Opus seek/gapless.
 
 ## Backlog (ported from Echo Music README; order = proposed priority, owner may reorder)

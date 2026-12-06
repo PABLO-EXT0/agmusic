@@ -6,6 +6,15 @@ import { useSettingsStore } from '../../stores/useSettingsStore';
 
 const SYNC_INTERVAL_MS = 250;
 
+/** Asks the engine (without loading a source) whether it can decode the muxed H.264+AAC MP4 we serve. */
+export function canPlayMuxedVideo(): boolean {
+  try {
+    return document.createElement('video').canPlayType('video/mp4; codecs="avc1.42E01E, mp4a.40.2"') !== '';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Keeps a muted video slaved to the native audio clock: hard seek when far off, gentle
  * playback-rate nudge when slightly off. Audio never pauses, so switching is gapless.
@@ -61,6 +70,7 @@ export function VideoSurface({ videoId }: { videoId: string }) {
   const [src, setSrc] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [errCode, setErrCode] = useState<number | null>(null);
 
   // Latest native clock sample, read by the sync loop without re-subscribing.
   const clock = useRef({ posMs: 0, at: 0, playing: false, speed: 1 });
@@ -125,7 +135,10 @@ export function VideoSurface({ videoId }: { videoId: string }) {
           muted
           playsInline
           onLoadedData={() => setReady(true)}
-          onError={() => setFailed(true)}
+          onError={(e) => {
+            setErrCode(e.currentTarget.error?.code ?? null);
+            setFailed(true);
+          }}
           className="h-full w-full object-contain"
         />
       )}
@@ -136,7 +149,7 @@ export function VideoSurface({ videoId }: { videoId: string }) {
       )}
       {failed && (
         <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-muted">
-          No video available for this track. Audio keeps playing.
+          No video available for this track{errCode ? ` (media error ${errCode})` : ''}. Audio keeps playing.
         </p>
       )}
     </div>
