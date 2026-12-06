@@ -1,0 +1,14 @@
+[package]
+name = "agmusic-plugin-mock"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[dependencies]
+agmusic-plugin-api = { path = "../../crates/plugin-api" }
+async-trait.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros"] }

@@ -1,0 +1,144 @@
+pub mod error;
+pub mod manifest;
+pub mod models;
+pub mod traits;
+
+pub use error::{PluginError, PluginResult};
+pub use manifest::{PluginCapability, PluginInfo, PluginManifest};
+pub use models::{
+    Album, AlbumDetail, Artist, ArtistDetail, AudioStream, FeedSection, LyricLine, Lyrics,
+    PlaybackState, PlaybackStatus, Playlist, RepeatMode, SearchResult, SearchType,
+    StreamQuality, Track,
+};
+pub use traits::{CatalogPlugin, LyricsPlugin, Plugin, ScrobblerPlugin, StreamResolverPlugin};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_parses_and_validates_camel_case() {
+        let json = r#"{
+            "id": "demo",
+            "name": "Demo Provider",
+            "version": "1.0.0",
+            "description": "Test plugin",
+            "author": "AGMusic",
+            "capabilities": ["catalog", "stream_resolver"]
+        }"#;
+        let manifest = PluginManifest::from_json_str(json).expect("valid manifest");
+        assert_eq!(manifest.id, "demo");
+        assert!(manifest.has_capability(PluginCapability::Catalog));
+        assert!(manifest.has_capability(PluginCapability::StreamResolver));
+        assert!(!manifest.has_capability(PluginCapability::Lyrics));
+    }
+
+    #[test]
+    fn manifest_rejects_empty_id_or_capabilities() {
+        let empty_id = r#"{
+            "id": "   ",
+            "name": "Demo",
+            "version": "1.0.0",
+            "description": "Test",
+            "author": "AGMusic",
+            "capabilities": ["catalog"]
+        }"#;
+        assert!(matches!(
+            PluginManifest::from_json_str(empty_id),
+            Err(PluginError::InvalidManifest(_))
+        ));
+
+        let empty_caps = r#"{
+            "id": "demo",
+            "name": "Demo",
+            "version": "1.0.0",
+            "description": "Test",
+            "author": "AGMusic",
+            "capabilities": []
+        }"#;
+        assert!(matches!(
+            PluginManifest::from_json_str(empty_caps),
+            Err(PluginError::InvalidManifest(_))
+        ));
+    }
+
+    #[test]
+    fn track_and_playback_state_serialize_to_camel_case() {
+        let track = Track {
+            id: "t1".into(),
+            plugin_id: "mock".into(),
+            title: "Midnight Signal".into(),
+            artists: vec!["Signal Runner".into()],
+            album: Some("Neon Horizon".into()),
+            album_id: Some("a1".into()),
+            duration_ms: 215_000,
+            isrc: Some("USRC17607839".into()),
+            artwork_url: None,
+            explicit: Some(false),
+        };
+        let state = PlaybackState {
+            status: PlaybackStatus::Playing,
+            current_track: Some(track.clone()),
+            current_stream: Some(AudioStream {
+                url: "https://example.invalid/stream.opus".into(),
+                mime_type: "audio/webm; codecs=opus".into(),
+                bitrate: 320,
+                expires_at: Some(1_800_000_000),
+                headers: None,
+                resolver_plugin_id: "mock".into(),
+                resolved_track_id: Some("t1".into()),
+            }),
+            position_ms: 12_000,
+            duration_ms: 215_000,
+            volume: 0.8,
+            shuffle: true,
+            repeat_mode: RepeatMode::All,
+            queue: vec![track],
+            queue_index: Some(0),
+            error: None,
+        };
+
+        let value = serde_json::to_value(&state).expect("serialize state");
+        assert_eq!(value["status"], "playing");
+        assert_eq!(value["positionMs"], 12_000);
+        assert_eq!(value["repeatMode"], "all");
+        assert_eq!(value["currentTrack"]["pluginId"], "mock");
+        assert_eq!(value["currentStream"]["resolverPluginId"], "mock");
+
+        let round_trip: PlaybackState =
+            serde_json::from_value(value).expect("deserialize playback state");
+        assert_eq!(round_trip.status, PlaybackStatus::Playing);
+        assert_eq!(round_trip.queue.len(), 1);
+    }
+
+    #[test]
+    fn search_type_and_detail_structs_serialize_as_expected() {
+        let all_json = serde_json::to_string(&SearchType::All).unwrap();
+        let video_json = serde_json::to_string(&SearchType::Video).unwrap();
+        assert_eq!(all_json, "\"all\"");
+        assert_eq!(video_json, "\"video\"");
+        assert_eq!(
+            serde_json::from_str::<SearchType>("\"all\"").unwrap(),
+            SearchType::All
+        );
+        assert_eq!(
+            serde_json::from_str::<SearchType>("\"video\"").unwrap(),
+            SearchType::Video
+        );
+
+        let artist_detail = ArtistDetail {
+            artist: Artist {
+                id: "ar1".into(),
+                plugin_id: "ytmusic".into(),
+                name: "Artist".into(),
+                artwork_url: None,
+                followers: None,
+            },
+            top_tracks: Vec::new(),
+            albums: Vec::new(),
+            singles: Vec::new(),
+        };
+        let value = serde_json::to_value(&artist_detail).unwrap();
+        assert!(value.get("topTracks").is_some());
+    }
+}

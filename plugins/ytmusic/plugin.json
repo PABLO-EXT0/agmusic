@@ -1,0 +1,8 @@
+{
+  "id": "ytmusic",
+  "name": "YouTube Music",
+  "version": "0.1.0",
+  "description": "YouTube Music catalog and ad-free direct audio stream resolver via InnerTube.",
+  "author": "AGMusic",
+  "capabilities": ["catalog", "stream_resolver"]
+}

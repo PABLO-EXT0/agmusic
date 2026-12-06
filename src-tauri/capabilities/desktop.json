@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "desktop-updater",
+  "description": "Updater and process restart permissions for desktop platforms",
+  "windows": ["main"],
+  "platforms": ["linux", "windows", "macOS"],
+  "permissions": ["updater:default", "process:default"]
+}

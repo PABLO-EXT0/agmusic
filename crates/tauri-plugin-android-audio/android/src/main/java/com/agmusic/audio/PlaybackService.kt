@@ -1,0 +1,439 @@
+package com.agmusic.audio
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.media.audiofx.LoudnessEnhancer
+import android.net.Uri
+import android.util.Log
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+
+private const val TAG = "AGMusicPlayback"
+private const val YOUTUBE_CHUNK_BYTES = 524_288L
+private const val LOUDNESS_TARGET_GAIN_MB = 400
+
+/**
+ * Thread-safe store holding custom HTTP request headers for the active media stream.
+ */
+object StreamHeadersStore {
+    private val headers = ConcurrentHashMap<String, String>()
+
+    /** Replaces the active header map atomically relative to concurrent readers. */
+    @Synchronized
+    fun setHeaders(newHeaders: Map<String, String>?) {
+        headers.clear()
+        if (!newHeaders.isNullOrEmpty()) {
+            headers.putAll(newHeaders)
+        }
+    }
+
+    /** Returns an immutable snapshot of the current HTTP headers. */
+    @Synchronized
+    fun snapshot(): Map<String, String> = HashMap(headers)
+}
+
+/**
+ * Shared playback state bridged between [PlaybackService] and [AudioPlugin].
+ */
+object PlaybackBridgeState {
+    val audioSessionId = AtomicInteger(C.AUDIO_SESSION_ID_UNSET)
+    val pendingAction = AtomicReference<String?>(null)
+    val normalizationEnabled = AtomicBoolean(false)
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+
+    /** Updates the active audio session ID and re-attaches [LoudnessEnhancer] if needed. */
+    @Synchronized
+    fun updateAudioSessionId(sessionId: Int) {
+        audioSessionId.set(sessionId)
+        try {
+            loudnessEnhancer?.release()
+        } catch (_: Exception) {
+        }
+        loudnessEnhancer = null
+
+        if (sessionId != C.AUDIO_SESSION_ID_UNSET && sessionId > 0 && normalizationEnabled.get()) {
+            try {
+                val enhancer = LoudnessEnhancer(sessionId)
+                enhancer.setTargetGain(LOUDNESS_TARGET_GAIN_MB)
+                enhancer.enabled = true
+                loudnessEnhancer = enhancer
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** Enables or disables loudness normalization on the active audio session. */
+    @Synchronized
+    fun setNormalization(enabled: Boolean) {
+        normalizationEnabled.set(enabled)
+        if (enabled) {
+            val sessionId = audioSessionId.get()
+            if (sessionId != C.AUDIO_SESSION_ID_UNSET && sessionId > 0) {
+                try {
+                    val enhancer = loudnessEnhancer ?: LoudnessEnhancer(sessionId).also {
+                        loudnessEnhancer = it
+                    }
+                    enhancer.setTargetGain(LOUDNESS_TARGET_GAIN_MB)
+                    enhancer.enabled = true
+                } catch (_: Exception) {
+                }
+            }
+        } else {
+            try {
+                loudnessEnhancer?.enabled = false
+            } catch (_: Exception) {
+            }
+        }
+    }
+}
+
+/**
+ * [BaseDataSource] wrapper that fetches `googlevideo.com` streams in 512 KiB `&range=`
+ * chunks when `clen` is present and no `range=` parameter is already set, delegating
+ * all other HTTP requests straight through to [upstream].
+ */
+@OptIn(UnstableApi::class)
+private class YouTubeRangeDataSource(
+    private val upstream: DefaultHttpDataSource
+) : BaseDataSource(true) {
+
+    private var isRangeMode = false
+    private var opened = false
+    private var isChunkOpen = false
+    private var baseUri: Uri? = null
+    private var clen: Long = 0L
+    private var currentPos: Long = 0L
+    private var endPos: Long = 0L
+    private var chunkRemaining: Long = 0L
+    private var chunkBytesRead: Long = 0L
+    private var requestHeaders: Map<String, String> = emptyMap()
+
+    override fun open(dataSpec: DataSpec): Long {
+        isRangeMode = false
+        isChunkOpen = false
+        opened = false
+
+        val uri = dataSpec.uri
+        val host = uri.host?.lowercase().orEmpty()
+        val parsedClen = uri.getQueryParameter("clen")?.toLongOrNull()
+        val uriString = uri.toString()
+        val hasRange = uriString.contains("&range=") || uriString.contains("?range=")
+
+        if (!host.contains("googlevideo.com") || parsedClen == null || parsedClen <= 0L || hasRange) {
+            transferInitializing(dataSpec)
+            val length = upstream.open(dataSpec)
+            opened = true
+            transferStarted(dataSpec)
+            return length
+        }
+
+        isRangeMode = true
+        baseUri = uri
+        clen = parsedClen
+        currentPos = dataSpec.position.coerceAtLeast(0L)
+        endPos = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+            minOf(clen, currentPos + dataSpec.length)
+        } else {
+            clen
+        }
+        requestHeaders = dataSpec.httpRequestHeaders
+
+        transferInitializing(dataSpec)
+        if (currentPos < endPos) {
+            openNextChunk()
+        }
+        opened = true
+        transferStarted(dataSpec)
+        return (endPos - currentPos).coerceAtLeast(0L)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, readLength: Int): Int {
+        if (!isRangeMode) {
+            val bytesRead = upstream.read(buffer, offset, readLength)
+            if (bytesRead > 0) {
+                bytesTransferred(bytesRead)
+            }
+            return bytesRead
+        }
+
+        if (readLength == 0) {
+            return 0
+        }
+
+        while (true) {
+            if (currentPos >= endPos) {
+                return C.RESULT_END_OF_INPUT
+            }
+
+            if (!isChunkOpen || chunkRemaining <= 0L) {
+                openNextChunk()
+            }
+
+            val toRead = minOf(readLength.toLong(), chunkRemaining).toInt()
+            val bytesRead = upstream.read(buffer, offset, toRead)
+            if (bytesRead == C.RESULT_END_OF_INPUT) {
+                val readFromChunk = chunkBytesRead
+                closeChunk()
+                if (readFromChunk > 0L && currentPos < endPos) {
+                    openNextChunk()
+                    continue
+                }
+                return C.RESULT_END_OF_INPUT
+            }
+
+            if (bytesRead > 0) {
+                currentPos += bytesRead
+                chunkRemaining -= bytesRead
+                chunkBytesRead += bytesRead
+                bytesTransferred(bytesRead)
+                if (chunkRemaining <= 0L) {
+                    closeChunk()
+                }
+            }
+            return bytesRead
+        }
+    }
+
+    override fun getUri(): Uri? {
+        return if (isRangeMode) {
+            upstream.uri ?: baseUri
+        } else {
+            upstream.uri
+        }
+    }
+
+    override fun getResponseHeaders(): Map<String, List<String>> {
+        return upstream.responseHeaders
+    }
+
+    override fun close() {
+        try {
+            if (isRangeMode) {
+                closeChunk()
+            } else {
+                upstream.close()
+            }
+        } finally {
+            baseUri = null
+            requestHeaders = emptyMap()
+            isRangeMode = false
+            if (opened) {
+                opened = false
+                transferEnded()
+            }
+        }
+    }
+
+    private fun openNextChunk() {
+        closeChunk()
+        val uriStr = baseUri?.toString() ?: throw IOException("Missing base URI for chunked read")
+        val chunkStart = currentPos
+        val chunkEnd = minOf(chunkStart + YOUTUBE_CHUNK_BYTES - 1L, endPos - 1L)
+        val separator = if (uriStr.contains("?")) "&" else "?"
+        val chunkUri = Uri.parse("${uriStr}${separator}range=${chunkStart}-${chunkEnd}")
+        val chunkSpec = DataSpec.Builder()
+            .setUri(chunkUri)
+            .setPosition(0L)
+            .setLength(C.LENGTH_UNSET.toLong())
+            .setHttpMethod(DataSpec.HTTP_METHOD_GET)
+            .setHttpRequestHeaders(requestHeaders)
+            .build()
+
+        try {
+            upstream.open(chunkSpec)
+            chunkRemaining = (chunkEnd - chunkStart) + 1L
+            chunkBytesRead = 0L
+            isChunkOpen = true
+        } catch (e: IOException) {
+            isChunkOpen = false
+            chunkRemaining = 0L
+            chunkBytesRead = 0L
+            throw e
+        }
+    }
+
+    private fun closeChunk() {
+        if (isChunkOpen) {
+            isChunkOpen = false
+            chunkRemaining = 0L
+            chunkBytesRead = 0L
+            upstream.close()
+        }
+    }
+}
+
+/**
+ * [DataSource.Factory] that applies the latest [StreamHeadersStore] headers and wraps HTTP
+ * streams with [YouTubeRangeDataSource] while supporting local URIs via [DefaultDataSource].
+ */
+@OptIn(UnstableApi::class)
+private class HeaderAwareDataSourceFactory(
+    private val context: Context
+) : DataSource.Factory {
+    override fun createDataSource(): DataSource {
+        val currentHeaders = StreamHeadersStore.snapshot()
+        var userAgent: String? = null
+        val requestProperties = LinkedHashMap<String, String>(currentHeaders.size)
+
+        for ((key, value) in currentHeaders) {
+            if (key.equals("User-Agent", ignoreCase = true)) {
+                userAgent = value
+            } else {
+                requestProperties[key] = value
+            }
+        }
+
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setUserAgent(userAgent)
+            .setDefaultRequestProperties(requestProperties)
+
+        val rangeAwareHttpFactory = DataSource.Factory {
+            YouTubeRangeDataSource(httpFactory.createDataSource())
+        }
+
+        return DefaultDataSource.Factory(context, rangeAwareHttpFactory).createDataSource()
+    }
+}
+
+/**
+ * Background Media3 [MediaSessionService] hosting [ExoPlayer] and exposing a [MediaSession]
+ * for lock-screen, notification, and Bluetooth media controls.
+ */
+class PlaybackService : MediaSessionService() {
+    private var mediaSession: MediaSession? = null
+
+    @OptIn(UnstableApi::class)
+    override fun onCreate() {
+        super.onCreate()
+
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+
+        val dataSourceFactory = HeaderAwareDataSourceFactory(applicationContext)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(30_000, 120_000, 250, 1_500)
+            .build()
+
+        val player = ExoPlayer.Builder(this)
+            .setAudioAttributes(audioAttributes, true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setLoadControl(loadControl)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .build()
+
+        PlaybackBridgeState.updateAudioSessionId(player.audioSessionId)
+
+        player.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                Log.e(TAG, "ExoPlayer error: ${error.errorCodeName} - ${error.message}", error)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                Log.i(TAG, "Playback state changed: $playbackState, isPlaying=${player.isPlaying}")
+            }
+
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                PlaybackBridgeState.updateAudioSessionId(audioSessionId)
+            }
+        })
+
+        val forwardingPlayer = object : ForwardingPlayer(player) {
+            override fun getAvailableCommands(): Player.Commands {
+                return super.getAvailableCommands()
+                    .buildUpon()
+                    .addAll(
+                        Player.COMMAND_SEEK_TO_NEXT,
+                        Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                        Player.COMMAND_SEEK_TO_PREVIOUS,
+                        Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
+                    )
+                    .build()
+            }
+
+            override fun isCommandAvailable(command: Int): Boolean {
+                return when (command) {
+                    Player.COMMAND_SEEK_TO_NEXT,
+                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_PREVIOUS,
+                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> true
+                    else -> super.isCommandAvailable(command)
+                }
+            }
+
+            override fun seekToNext() {
+                PlaybackBridgeState.pendingAction.set("next")
+            }
+
+            override fun seekToNextMediaItem() {
+                PlaybackBridgeState.pendingAction.set("next")
+            }
+
+            override fun seekToPrevious() {
+                PlaybackBridgeState.pendingAction.set("prev")
+            }
+
+            override fun seekToPreviousMediaItem() {
+                PlaybackBridgeState.pendingAction.set("prev")
+            }
+        }
+
+        val sessionBuilder = MediaSession.Builder(this, forwardingPlayer)
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+        if (launchIntent != null) {
+            val launchPendingIntent = PendingIntent.getActivity(
+                this,
+                0,
+                launchIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            sessionBuilder.setSessionActivity(launchPendingIntent)
+        }
+        mediaSession = sessionBuilder.build()
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
+        return mediaSession
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val player = mediaSession?.player
+        if (player == null || (!player.playWhenReady && !player.isPlaying) || player.mediaItemCount == 0) {
+            stopSelf()
+        }
+    }
+
+    override fun onDestroy() {
+        PlaybackBridgeState.updateAudioSessionId(C.AUDIO_SESSION_ID_UNSET)
+        mediaSession?.run {
+            player.release()
+            release()
+            mediaSession = null
+        }
+        super.onDestroy()
+    }
+}

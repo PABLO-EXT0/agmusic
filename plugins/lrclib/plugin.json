@@ -1,0 +1,8 @@
+{
+  "id": "lrclib",
+  "name": "LRCLIB Lyrics",
+  "version": "0.1.0",
+  "description": "Time-synced and plain-text lyrics provider powered by LRCLIB.",
+  "author": "AGMusic",
+  "capabilities": ["lyrics"]
+}

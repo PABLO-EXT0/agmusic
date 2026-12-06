@@ -1,0 +1,1724 @@
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
+
+use agmusic_plugin_api::{
+    AudioStream, PlaybackState, PlaybackStatus, RepeatMode, StreamQuality, Track,
+};
+use async_trait::async_trait;
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use tracing::warn;
+use uuid::Uuid;
+
+use crate::core::{Database, PlaybackSession};
+use crate::error::{AppError, AppResult};
+use crate::plugins::host::StreamResolvePriority;
+use crate::plugins::PluginHost;
+
+const PREV_TRACK_RESTART_THRESHOLD_MS: u64 = 3_000;
+const SESSION_SAVE_INTERVAL: Duration = Duration::from_secs(5);
+const BACKEND_SYNC_CACHE_MS: Duration = Duration::from_millis(1_500);
+const SETTING_AUTOPLAY: &str = "autoplay";
+
+/// Live playback state snapshot returned by [`AudioBackend::get_snapshot`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BackendPlaybackSnapshot {
+    pub position_ms: u64,
+    pub duration_ms: u64,
+    pub is_playing: bool,
+    pub ended: bool,
+    pub pending_action: Option<String>,
+}
+
+/// Sleep timer scheduling mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SleepTimerMode {
+    #[default]
+    Off,
+    Minutes(u32),
+    EndOfTrack,
+}
+
+/// Current sleep timer configuration and remaining countdown seconds (when timed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SleepTimerState {
+    pub mode: SleepTimerMode,
+    pub remaining_seconds: Option<u64>,
+}
+
+#[derive(Debug, Default, Clone)]
+struct SleepTimerInner {
+    mode: SleepTimerMode,
+    deadline: Option<Instant>,
+}
+
+/// Platform audio engine abstraction.
+#[async_trait]
+pub trait AudioBackend: Send + Sync {
+    async fn load_and_play(&self, track: &Track, stream: &AudioStream) -> AppResult<()>;
+    async fn pause(&self) -> AppResult<()>;
+    async fn resume(&self) -> AppResult<()>;
+    async fn seek(&self, position_ms: u64) -> AppResult<()>;
+    async fn set_volume(&self, volume: f32) -> AppResult<()>;
+    async fn stop(&self) -> AppResult<()>;
+
+    async fn get_snapshot(&self) -> Option<BackendPlaybackSnapshot> {
+        None
+    }
+
+    async fn set_playback_speed(&self, _speed: f32) -> AppResult<()> {
+        Ok(())
+    }
+
+    async fn set_normalization(&self, _enabled: bool) -> AppResult<()> {
+        Ok(())
+    }
+}
+
+#[derive(Debug, Default, Clone)]
+struct SimulatedBackendState {
+    current_url: Option<String>,
+    playing: bool,
+    position_ms: u64,
+    volume: f32,
+    speed: f32,
+    normalization: bool,
+}
+
+/// In-memory [`AudioBackend`] for deterministic state machine testing and desktop bring-up.
+#[derive(Debug)]
+pub struct SimulatedAudioBackend {
+    inner: RwLock<SimulatedBackendState>,
+}
+
+impl Default for SimulatedAudioBackend {
+    fn default() -> Self {
+        Self {
+            inner: RwLock::new(SimulatedBackendState {
+                current_url: None,
+                playing: false,
+                position_ms: 0,
+                volume: 1.0,
+                speed: 1.0,
+                normalization: false,
+            }),
+        }
+    }
+}
+
+#[async_trait]
+impl AudioBackend for SimulatedAudioBackend {
+    async fn load_and_play(&self, _track: &Track, stream: &AudioStream) -> AppResult<()> {
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| AppError::Audio("audio backend lock poisoned".into()))?;
+        guard.current_url = Some(stream.url.clone());
+        guard.playing = true;
+        guard.position_ms = 0;
+        Ok(())
+    }
+
+    async fn pause(&self) -> AppResult<()> {
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| AppError::Audio("audio backend lock poisoned".into()))?;
+        guard.playing = false;
+        Ok(())
+    }
+
+    async fn resume(&self) -> AppResult<()> {
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| AppError::Audio("audio backend lock poisoned".into()))?;
+        if guard.current_url.is_none() {
+            return Err(AppError::Audio("no stream loaded".into()));
+        }
+        guard.playing = true;
+        Ok(())
+    }
+
+    async fn seek(&self, position_ms: u64) -> AppResult<()> {
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| AppError::Audio("audio backend lock poisoned".into()))?;
+        guard.position_ms = position_ms;
+        Ok(())
+    }
+
+    async fn set_volume(&self, volume: f32) -> AppResult<()> {
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| AppError::Audio("audio backend lock poisoned".into()))?;
+        guard.volume = volume;
+        Ok(())
+    }
+
+    async fn stop(&self) -> AppResult<()> {
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| AppError::Audio("audio backend lock poisoned".into()))?;
+        guard.playing = false;
+        guard.position_ms = 0;
+        Ok(())
+    }
+
+    async fn set_playback_speed(&self, speed: f32) -> AppResult<()> {
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| AppError::Audio("audio backend lock poisoned".into()))?;
+        guard.speed = speed;
+        Ok(())
+    }
+
+    async fn set_normalization(&self, enabled: bool) -> AppResult<()> {
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| AppError::Audio("audio backend lock poisoned".into()))?;
+        guard.normalization = enabled;
+        Ok(())
+    }
+}
+
+/// Coordinates playback state, queue mutations, offline playback, session restore, sleep timer, and the [`AudioBackend`].
+pub struct PlaybackController {
+    plugin_host: Arc<PluginHost>,
+    backend: Arc<dyn AudioBackend>,
+    db: Arc<Database>,
+    state: RwLock<PlaybackState>,
+    sleep_timer: RwLock<SleepTimerInner>,
+    last_session_save: RwLock<Option<Instant>>,
+    last_backend_sync: RwLock<Option<Instant>>,
+    play_generation: AtomicU64,
+}
+
+impl PlaybackController {
+    pub fn new(
+        plugin_host: Arc<PluginHost>,
+        backend: Arc<dyn AudioBackend>,
+        db: Arc<Database>,
+    ) -> Self {
+        Self {
+            plugin_host,
+            backend,
+            db,
+            state: RwLock::new(PlaybackState::default()),
+            sleep_timer: RwLock::new(SleepTimerInner::default()),
+            last_session_save: RwLock::new(None),
+            last_backend_sync: RwLock::new(None),
+            play_generation: AtomicU64::new(0),
+        }
+    }
+
+    /// Resolves and starts playing `track`, optionally replacing the active queue.
+    pub async fn play_track(
+        &self,
+        track: Track,
+        queue: Option<Vec<Track>>,
+        quality: Option<StreamQuality>,
+    ) -> AppResult<PlaybackState> {
+        let target_index = {
+            let mut guard = self
+                .state
+                .write()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+
+            if let Some(mut new_queue) = queue {
+                let idx = new_queue
+                    .iter()
+                    .position(|t| t.id == track.id && t.plugin_id == track.plugin_id)
+                    .unwrap_or_else(|| {
+                        new_queue.push(track.clone());
+                        new_queue.len() - 1
+                    });
+                guard.queue = new_queue;
+                idx
+            } else if let Some(idx) = guard
+                .queue
+                .iter()
+                .position(|t| t.id == track.id && t.plugin_id == track.plugin_id)
+            {
+                idx
+            } else {
+                guard.queue.push(track.clone());
+                guard.queue.len() - 1
+            }
+        };
+
+        self.play_at_index(target_index, quality).await
+    }
+
+    /// Toggles between `Playing` and `Paused` for the active track.
+    ///
+    /// If playback is `Idle` or `Paused` without a loaded stream (such as after restoring
+    /// a session on startup or a transient resolution failure), resolves and loads the track
+    /// first, seeking back to any restored position.
+    pub async fn toggle_play_pause(&self) -> AppResult<PlaybackState> {
+        let (current_status, has_stream, queue_index, saved_position_ms) = {
+            let guard = self
+                .state
+                .read()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            if guard.current_track.is_none() {
+                return Err(AppError::Audio("no active track".into()));
+            }
+            (
+                guard.status,
+                guard.current_stream.is_some(),
+                guard.queue_index,
+                guard.position_ms,
+            )
+        };
+
+        if matches!(current_status, PlaybackStatus::Idle | PlaybackStatus::Paused) && !has_stream {
+            let mut state = match queue_index {
+                Some(idx) => self.play_at_index(idx, None).await?,
+                None => return Err(AppError::Audio("no active track".into())),
+            };
+            if saved_position_ms > 0 {
+                state = self.seek_to(saved_position_ms).await?;
+            }
+            return Ok(state);
+        }
+
+        let next_status = match current_status {
+            PlaybackStatus::Playing => {
+                self.backend.pause().await?;
+                PlaybackStatus::Paused
+            }
+            PlaybackStatus::Paused | PlaybackStatus::Idle => {
+                self.backend.resume().await?;
+                PlaybackStatus::Playing
+            }
+            PlaybackStatus::Loading => {
+                return Err(AppError::Audio("track is still loading".into()));
+            }
+        };
+
+        let snapshot = {
+            let mut guard = self
+                .state
+                .write()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            guard.status = next_status;
+            guard.clone()
+        };
+        self.persist_session_from_state(&snapshot);
+        Ok(snapshot)
+    }
+
+    /// Seeks the active track to `position_ms` (clamped to track duration when known).
+    pub async fn seek_to(&self, position_ms: u64) -> AppResult<PlaybackState> {
+        let clamped = {
+            let guard = self
+                .state
+                .read()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            if guard.current_track.is_none() {
+                return Err(AppError::Audio("no active track".into()));
+            }
+            if guard.duration_ms > 0 {
+                position_ms.min(guard.duration_ms)
+            } else {
+                position_ms
+            }
+        };
+
+        self.backend.seek(clamped).await?;
+
+        let snapshot = {
+            let mut guard = self
+                .state
+                .write()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            guard.position_ms = clamped;
+            guard.clone()
+        };
+        self.persist_session_from_state(&snapshot);
+        Ok(snapshot)
+    }
+
+    /// Advances to the next track according to `repeat_mode` and `shuffle`.
+    pub async fn next_track(&self) -> AppResult<PlaybackState> {
+        let next_index = {
+            let guard = self
+                .state
+                .read()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+
+            if guard.queue.is_empty() {
+                return Err(AppError::Audio("queue is empty".into()));
+            }
+
+            let current_idx = guard.queue_index.unwrap_or(0).min(guard.queue.len() - 1);
+            match guard.repeat_mode {
+                RepeatMode::One => Some(current_idx),
+                _ if guard.shuffle && guard.queue.len() > 1 => {
+                    Some(pick_random_other_index(guard.queue.len(), current_idx))
+                }
+                RepeatMode::All => Some((current_idx + 1) % guard.queue.len()),
+                RepeatMode::Off => {
+                    if current_idx + 1 < guard.queue.len() {
+                        Some(current_idx + 1)
+                    } else {
+                        None
+                    }
+                }
+            }
+        };
+
+        match next_index {
+            Some(idx) => self.play_at_index(idx, None).await,
+            None => {
+                self.backend.stop().await?;
+                let snapshot = {
+                    let mut guard = self
+                        .state
+                        .write()
+                        .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+                    guard.status = PlaybackStatus::Idle;
+                    guard.position_ms = 0;
+                    guard.clone()
+                };
+                self.persist_session_from_state(&snapshot);
+                Ok(snapshot)
+            }
+        }
+    }
+
+    /// Restarts the current track if past 3 seconds, or navigates to the previous queued track.
+    pub async fn prev_track(&self) -> AppResult<PlaybackState> {
+        let (should_restart, prev_index) = {
+            let guard = self
+                .state
+                .read()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+
+            if guard.queue.is_empty() {
+                return Err(AppError::Audio("queue is empty".into()));
+            }
+
+            if guard.position_ms > PREV_TRACK_RESTART_THRESHOLD_MS {
+                (true, 0)
+            } else {
+                let current_idx = guard.queue_index.unwrap_or(0).min(guard.queue.len() - 1);
+                let prev = if current_idx > 0 {
+                    current_idx - 1
+                } else if guard.repeat_mode == RepeatMode::All {
+                    guard.queue.len() - 1
+                } else {
+                    0
+                };
+                (false, prev)
+            }
+        };
+
+        if should_restart {
+            return self.seek_to(0).await;
+        }
+
+        self.play_at_index(prev_index, None).await
+    }
+
+    /// Sets output volume in `[0.0, 1.0]`.
+    pub async fn set_volume(&self, volume: f32) -> AppResult<PlaybackState> {
+        if !volume.is_finite() {
+            return Err(AppError::InvalidInput("volume must be finite".into()));
+        }
+        let clamped = volume.clamp(0.0, 1.0);
+        self.backend.set_volume(clamped).await?;
+
+        let mut guard = self
+            .state
+            .write()
+            .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+        guard.volume = clamped;
+        Ok(guard.clone())
+    }
+
+    /// Updates queue repeat mode (`off`, `all`, or `one`).
+    pub fn set_repeat_mode(&self, repeat_mode: RepeatMode) -> AppResult<PlaybackState> {
+        let snapshot = {
+            let mut guard = self
+                .state
+                .write()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            guard.repeat_mode = repeat_mode;
+            guard.clone()
+        };
+        self.persist_session_from_state(&snapshot);
+        Ok(snapshot)
+    }
+
+    /// Toggles shuffle mode.
+    pub fn toggle_shuffle(&self) -> AppResult<PlaybackState> {
+        let snapshot = {
+            let mut guard = self
+                .state
+                .write()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            guard.shuffle = !guard.shuffle;
+            guard.clone()
+        };
+        self.persist_session_from_state(&snapshot);
+        Ok(snapshot)
+    }
+
+    /// Appends a track to the end of the playback queue.
+    pub fn enqueue_track(&self, track: Track) -> AppResult<PlaybackState> {
+        let snapshot = {
+            let mut guard = self
+                .state
+                .write()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            guard.queue.push(track);
+            guard.clone()
+        };
+        self.persist_session_from_state(&snapshot);
+        Ok(snapshot)
+    }
+
+    /// Inserts `track` immediately after the currently active track (or at index 0 if idle).
+    pub fn play_next(&self, track: Track) -> AppResult<PlaybackState> {
+        let snapshot = {
+            let mut guard = self
+                .state
+                .write()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            let insert_idx = match guard.queue_index {
+                Some(idx) => (idx + 1).min(guard.queue.len()),
+                None => 0,
+            };
+            guard.queue.insert(insert_idx, track);
+            guard.clone()
+        };
+        self.persist_session_from_state(&snapshot);
+        Ok(snapshot)
+    }
+
+    /// Removes the track at `index` from the queue while keeping `queue_index` valid.
+    pub fn remove_from_queue(&self, index: usize) -> AppResult<PlaybackState> {
+        let snapshot = {
+            let mut guard = self
+                .state
+                .write()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            if index >= guard.queue.len() {
+                return Err(AppError::InvalidInput(
+                    "queue index out of bounds".to_string(),
+                ));
+            }
+            guard.queue.remove(index);
+            guard.queue_index = match guard.queue_index {
+                Some(cur) if index < cur => Some(cur - 1),
+                Some(cur) if index == cur => {
+                    if guard.queue.is_empty() {
+                        None
+                    } else {
+                        Some(cur.min(guard.queue.len() - 1))
+                    }
+                }
+                other => other,
+            };
+            guard.clone()
+        };
+        self.persist_session_from_state(&snapshot);
+        Ok(snapshot)
+    }
+
+    /// Moves a queued item from `from_index` to `to_index` and keeps `queue_index` aligned.
+    pub fn reorder_queue(&self, from_index: usize, to_index: usize) -> AppResult<PlaybackState> {
+        let snapshot = {
+            let mut guard = self
+                .state
+                .write()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            let len = guard.queue.len();
+            if from_index >= len || to_index >= len {
+                return Err(AppError::InvalidInput(
+                    "queue reorder index out of bounds".to_string(),
+                ));
+            }
+            if from_index != to_index {
+                let item = guard.queue.remove(from_index);
+                guard.queue.insert(to_index, item);
+                guard.queue_index = match guard.queue_index {
+                    Some(cur) if cur == from_index => Some(to_index),
+                    Some(cur) if from_index < cur && cur <= to_index => Some(cur - 1),
+                    Some(cur) if to_index <= cur && cur < from_index => Some(cur + 1),
+                    other => other,
+                };
+            }
+            guard.clone()
+        };
+        self.persist_session_from_state(&snapshot);
+        Ok(snapshot)
+    }
+
+    /// Stops playback and clears the queue and current track.
+    pub async fn clear_queue(&self) -> AppResult<PlaybackState> {
+        self.backend.stop().await?;
+        let snapshot = {
+            let mut guard = self
+                .state
+                .write()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            guard.status = PlaybackStatus::Idle;
+            guard.current_track = None;
+            guard.current_stream = None;
+            guard.position_ms = 0;
+            guard.duration_ms = 0;
+            guard.queue.clear();
+            guard.queue_index = None;
+            guard.error = None;
+            guard.clone()
+        };
+        self.persist_session_from_state(&snapshot);
+        Ok(snapshot)
+    }
+
+    /// Sets playback speed (`0.5`..=`2.0`) on the active [`AudioBackend`].
+    pub async fn set_playback_speed(&self, speed: f32) -> AppResult<()> {
+        if !speed.is_finite() || speed <= 0.0 {
+            return Err(AppError::InvalidInput(
+                "playback speed must be positive and finite".to_string(),
+            ));
+        }
+        let clamped = speed.clamp(0.5, 2.0);
+        self.backend.set_playback_speed(clamped).await
+    }
+
+    /// Enables or disables loudness normalization on the active [`AudioBackend`].
+    pub async fn set_normalization(&self, enabled: bool) -> AppResult<()> {
+        self.backend.set_normalization(enabled).await
+    }
+
+    /// Configures or cancels the sleep timer.
+    pub fn set_sleep_timer(&self, mode: SleepTimerMode) -> AppResult<SleepTimerState> {
+        let mut guard = self
+            .sleep_timer
+            .write()
+            .map_err(|_| AppError::Audio("sleep timer lock poisoned".into()))?;
+        match mode {
+            SleepTimerMode::Off => {
+                guard.mode = SleepTimerMode::Off;
+                guard.deadline = None;
+            }
+            SleepTimerMode::Minutes(0) => {
+                guard.mode = SleepTimerMode::Off;
+                guard.deadline = None;
+            }
+            SleepTimerMode::Minutes(mins) => {
+                guard.mode = SleepTimerMode::Minutes(mins);
+                guard.deadline = Some(Instant::now() + Duration::from_secs(u64::from(mins) * 60));
+            }
+            SleepTimerMode::EndOfTrack => {
+                guard.mode = SleepTimerMode::EndOfTrack;
+                guard.deadline = None;
+            }
+        }
+        Ok(sleep_timer_snapshot(&guard))
+    }
+
+    /// Returns the current sleep timer mode and remaining seconds.
+    pub fn get_sleep_timer(&self) -> SleepTimerState {
+        match self.sleep_timer.read() {
+            Ok(guard) => sleep_timer_snapshot(&guard),
+            Err(_) => SleepTimerState {
+                mode: SleepTimerMode::Off,
+                remaining_seconds: None,
+            },
+        }
+    }
+
+    /// Restores the persisted playback session from SQLite in a paused state.
+    pub fn restore_session(&self) -> AppResult<PlaybackState> {
+        let Some(session) = self.db.load_playback_session()? else {
+            return self.get_state();
+        };
+
+        if session.queue.is_empty() {
+            return self.get_state();
+        }
+
+        let mut guard = self
+            .state
+            .write()
+            .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+        let idx = session
+            .queue_index
+            .map(|i| i.min(session.queue.len() - 1))
+            .or(Some(0));
+        let current_track = idx.and_then(|i| session.queue.get(i).cloned());
+        let duration_ms = current_track.as_ref().map(|t| t.duration_ms).unwrap_or(0);
+
+        guard.queue = session.queue;
+        guard.queue_index = idx;
+        guard.current_track = current_track;
+        guard.current_stream = None;
+        guard.status = PlaybackStatus::Paused;
+        guard.position_ms = if duration_ms > 0 {
+            session.position_ms.min(duration_ms)
+        } else {
+            session.position_ms
+        };
+        guard.duration_ms = duration_ms;
+        guard.shuffle = session.shuffle;
+        guard.repeat_mode = session.repeat_mode;
+        guard.error = None;
+
+        Ok(guard.clone())
+    }
+
+    /// Returns a snapshot of the current [`PlaybackState`].
+    pub fn get_state(&self) -> AppResult<PlaybackState> {
+        let guard = self
+            .state
+            .read()
+            .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+        Ok(guard.clone())
+    }
+
+    /// Synchronizes playback position and duration from the [`AudioBackend`] while playing,
+    /// returning a snapshot of the current [`PlaybackState`] and skipping redundant JNI calls
+    /// when `tick_monitor` synced recently.
+    pub async fn sync_state(&self) -> AppResult<PlaybackState> {
+        let is_playing = {
+            let guard = self
+                .state
+                .read()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            guard.status == PlaybackStatus::Playing
+        };
+
+        if is_playing {
+            let recently_synced = self
+                .last_backend_sync
+                .read()
+                .ok()
+                .and_then(|g| *g)
+                .is_some_and(|ts| ts.elapsed() < BACKEND_SYNC_CACHE_MS);
+
+            if !recently_synced {
+                if let Some(snap) = self.backend.get_snapshot().await {
+                    if let Ok(mut sync_guard) = self.last_backend_sync.write() {
+                        *sync_guard = Some(Instant::now());
+                    }
+                    let mut guard = self
+                        .state
+                        .write()
+                        .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+                    if guard.status == PlaybackStatus::Playing {
+                        if snap.duration_ms > 0 {
+                            guard.duration_ms = snap.duration_ms;
+                        }
+                        guard.position_ms = if guard.duration_ms > 0 {
+                            snap.position_ms.min(guard.duration_ms)
+                        } else {
+                            snap.position_ms
+                        };
+                    }
+                    return Ok(guard.clone());
+                }
+            }
+        }
+
+        self.get_state()
+    }
+
+    /// Periodic 1-second monitor tick handling backend snapshots, media notification actions,
+    /// sleep timer expiration, repeat/advance/autoplay, and throttled session persistence.
+    pub async fn tick_monitor(&self) {
+        let (status, has_track) = {
+            let Ok(guard) = self.state.read() else {
+                return;
+            };
+            (guard.status, guard.current_track.is_some())
+        };
+
+        if status == PlaybackStatus::Loading || !has_track {
+            return;
+        }
+
+        if self.check_and_expire_minute_sleep_timer() {
+            let _ = self.backend.pause().await;
+            let snapshot = {
+                let Ok(mut guard) = self.state.write() else {
+                    return;
+                };
+                guard.status = PlaybackStatus::Paused;
+                guard.clone()
+            };
+            self.persist_session_from_state(&snapshot);
+            return;
+        }
+
+        if let Some(snap) = self.backend.get_snapshot().await {
+            if let Ok(mut sync_guard) = self.last_backend_sync.write() {
+                *sync_guard = Some(Instant::now());
+            }
+            match snap.pending_action.as_deref() {
+                Some("next") => {
+                    let _ = self.next_track().await;
+                    return;
+                }
+                Some("prev") => {
+                    let _ = self.prev_track().await;
+                    return;
+                }
+                _ => {}
+            }
+
+            {
+                let Ok(mut guard) = self.state.write() else {
+                    return;
+                };
+                if guard.status == PlaybackStatus::Loading {
+                    return;
+                }
+                if snap.duration_ms > 0 {
+                    guard.duration_ms = snap.duration_ms;
+                }
+                guard.position_ms = if guard.duration_ms > 0 {
+                    snap.position_ms.min(guard.duration_ms)
+                } else {
+                    snap.position_ms
+                };
+                if !snap.ended {
+                    if snap.is_playing {
+                        guard.status = PlaybackStatus::Playing;
+                    } else if guard.status == PlaybackStatus::Playing {
+                        guard.status = PlaybackStatus::Paused;
+                    }
+                }
+            }
+
+            if snap.ended {
+                if self.check_and_expire_end_of_track_sleep_timer() {
+                    let _ = self.backend.pause().await;
+                    let snapshot = {
+                        let Ok(mut guard) = self.state.write() else {
+                            return;
+                        };
+                        guard.status = PlaybackStatus::Paused;
+                        guard.clone()
+                    };
+                    self.persist_session_from_state(&snapshot);
+                    return;
+                }
+
+                let (repeat_mode, has_next, current_track, queue_snapshot) = {
+                    let Ok(guard) = self.state.read() else {
+                        return;
+                    };
+                    let len = guard.queue.len();
+                    let cur = guard.queue_index.unwrap_or(0);
+                    let has_next = match guard.repeat_mode {
+                        RepeatMode::All => len > 0,
+                        RepeatMode::Off => len > 0 && cur + 1 < len,
+                        RepeatMode::One => true,
+                    } || (guard.shuffle && len > 1);
+                    (
+                        guard.repeat_mode,
+                        has_next,
+                        guard.current_track.clone(),
+                        guard.queue.clone(),
+                    )
+                };
+
+                if repeat_mode == RepeatMode::One {
+                    let _ = self.backend.seek(0).await;
+                    let _ = self.backend.resume().await;
+                    let Ok(mut guard) = self.state.write() else {
+                        return;
+                    };
+                    guard.position_ms = 0;
+                    guard.status = PlaybackStatus::Playing;
+                    return;
+                }
+
+                if has_next {
+                    let _ = self.next_track().await;
+                    return;
+                }
+
+                let autoplay_enabled = self
+                    .db
+                    .get_setting(SETTING_AUTOPLAY)
+                    .ok()
+                    .flatten()
+                    .map(|v| v != "false")
+                    .unwrap_or(true);
+
+                if autoplay_enabled {
+                    if let Some(track) = current_track {
+                        if let Ok(related) = self
+                            .plugin_host
+                            .get_related_tracks(&track.plugin_id, &track.id)
+                            .await
+                        {
+                            if let Some(next_item) = related.into_iter().find(|cand| {
+                                !queue_snapshot
+                                    .iter()
+                                    .any(|q| q.plugin_id == cand.plugin_id && q.id == cand.id)
+                            }) {
+                                let new_idx = {
+                                    let Ok(mut guard) = self.state.write() else {
+                                        return;
+                                    };
+                                    guard.queue.push(next_item);
+                                    guard.queue.len() - 1
+                                };
+                                let _ = self.play_at_index(new_idx, None).await;
+                                return;
+                            }
+                        }
+                    }
+                }
+
+                let snapshot = {
+                    let Ok(mut guard) = self.state.write() else {
+                        return;
+                    };
+                    guard.status = PlaybackStatus::Idle;
+                    guard.position_ms = 0;
+                    guard.clone()
+                };
+                self.persist_session_from_state(&snapshot);
+                return;
+            }
+        }
+
+        self.maybe_persist_playing_session();
+    }
+
+    async fn play_at_index(
+        &self,
+        index: usize,
+        quality: Option<StreamQuality>,
+    ) -> AppResult<PlaybackState> {
+        let my_gen = self.play_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let track = {
+            let mut guard = self
+                .state
+                .write()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            let track = guard
+                .queue
+                .get(index)
+                .cloned()
+                .ok_or_else(|| AppError::Audio("queue index out of bounds".into()))?;
+            guard.status = PlaybackStatus::Loading;
+            guard.queue_index = Some(index);
+            guard.current_track = Some(track.clone());
+            guard.current_stream = None;
+            guard.position_ms = 0;
+            guard.duration_ms = track.duration_ms;
+            guard.error = None;
+            track
+        };
+
+        let offline_stream = match self.db.get_completed_download(&track.plugin_id, &track.id) {
+            Ok(Some(dl)) if !dl.file_path.is_empty() && Path::new(&dl.file_path).exists() => {
+                Some(AudioStream {
+                    url: format!("file://{}", dl.file_path),
+                    mime_type: dl.mime_type,
+                    bitrate: dl.bitrate,
+                    expires_at: None,
+                    headers: None,
+                    resolver_plugin_id: "offline".to_string(),
+                    resolved_track_id: Some(track.id.clone()),
+                })
+            }
+            _ => None,
+        };
+
+        let offline_only = self
+            .db
+            .get_setting("offline_mode")
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("true");
+
+        let effective_quality = quality.unwrap_or_default();
+        let stream = if let Some(local) = offline_stream {
+            local
+        } else if offline_only {
+            let msg = "Offline mode is enabled — this track is not downloaded".to_string();
+            if self.play_generation.load(Ordering::SeqCst) == my_gen {
+                self.record_error(msg.clone());
+            }
+            return Err(AppError::Audio(msg));
+        } else {
+            match self
+                .plugin_host
+                .resolve_stream(&track, effective_quality)
+                .await
+            {
+                Ok(stream) => stream,
+                Err(err) => {
+                    if self.play_generation.load(Ordering::SeqCst) == my_gen {
+                        self.record_error(err.to_string());
+                    }
+                    return Err(err);
+                }
+            }
+        };
+
+        if self.play_generation.load(Ordering::SeqCst) != my_gen {
+            return self.get_state();
+        }
+
+        if let Err(err) = self.backend.load_and_play(&track, &stream).await {
+            if self.play_generation.load(Ordering::SeqCst) == my_gen {
+                self.record_error(err.to_string());
+            }
+            return Err(err);
+        }
+
+        if let Err(err) = self.db.add_history_entry(&track) {
+            warn!(track_id = %track.id, error = %err, "failed to record listening history");
+        }
+
+        let snapshot = {
+            let mut guard = self
+                .state
+                .write()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            if self.play_generation.load(Ordering::SeqCst) != my_gen {
+                return Ok(guard.clone());
+            }
+            guard.status = PlaybackStatus::Playing;
+            guard.current_stream = Some(stream);
+            guard.position_ms = 0;
+            guard.duration_ms = track.duration_ms;
+            guard.error = None;
+            guard.clone()
+        };
+        self.persist_session_from_state(&snapshot);
+        self.prefetch_next_track(index, effective_quality);
+        Ok(snapshot)
+    }
+
+    fn prefetch_next_track(&self, current_index: usize, quality: StreamQuality) {
+        if self
+            .db
+            .get_setting("offline_mode")
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("true")
+        {
+            return;
+        }
+
+        let upcoming_tracks: Vec<Track> = {
+            let Ok(guard) = self.state.read() else {
+                return;
+            };
+            let len = guard.queue.len();
+            if len == 0 {
+                return;
+            }
+            let mut candidates = Vec::with_capacity(2);
+            for offset in 1..=2 {
+                let raw_idx = current_index + offset;
+                let idx = if raw_idx < len {
+                    Some(raw_idx)
+                } else if guard.repeat_mode == RepeatMode::All {
+                    let wrapped = raw_idx % len;
+                    if wrapped != current_index {
+                        Some(wrapped)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some(i) = idx {
+                    if let Some(t) = guard.queue.get(i) {
+                        if !candidates
+                            .iter()
+                            .any(|seen: &Track| seen.plugin_id == t.plugin_id && seen.id == t.id)
+                        {
+                            candidates.push(t.clone());
+                        }
+                    }
+                }
+            }
+            candidates
+        };
+
+        let to_prefetch: Vec<Track> = upcoming_tracks
+            .into_iter()
+            .filter(|track| {
+                if let Ok(Some(dl)) = self.db.get_completed_download(&track.plugin_id, &track.id) {
+                    if !dl.file_path.is_empty() && Path::new(&dl.file_path).exists() {
+                        return false;
+                    }
+                }
+                !self
+                    .plugin_host
+                    .has_cached_stream(&track.plugin_id, &track.id, quality)
+            })
+            .collect();
+
+        if to_prefetch.is_empty() {
+            return;
+        }
+
+        let host = Arc::clone(&self.plugin_host);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                for track in to_prefetch {
+                    let _ = host
+                        .resolve_stream_with_priority(
+                            &track,
+                            quality,
+                            StreamResolvePriority::Background,
+                        )
+                        .await;
+                }
+            });
+        }
+    }
+
+    fn record_error(&self, message: String) {
+        if let Ok(mut guard) = self.state.write() {
+            guard.status = PlaybackStatus::Idle;
+            guard.error = Some(message);
+        }
+    }
+
+    fn check_and_expire_minute_sleep_timer(&self) -> bool {
+        let Ok(mut guard) = self.sleep_timer.write() else {
+            return false;
+        };
+        if let SleepTimerMode::Minutes(_) = guard.mode {
+            if let Some(deadline) = guard.deadline {
+                if Instant::now() >= deadline {
+                    guard.mode = SleepTimerMode::Off;
+                    guard.deadline = None;
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn check_and_expire_end_of_track_sleep_timer(&self) -> bool {
+        let Ok(mut guard) = self.sleep_timer.write() else {
+            return false;
+        };
+        if guard.mode == SleepTimerMode::EndOfTrack {
+            guard.mode = SleepTimerMode::Off;
+            guard.deadline = None;
+            return true;
+        }
+        false
+    }
+
+    fn persist_session_from_state(&self, state: &PlaybackState) {
+        let session = PlaybackSession {
+            queue: state.queue.clone(),
+            queue_index: state.queue_index,
+            position_ms: state.position_ms,
+            shuffle: state.shuffle,
+            repeat_mode: state.repeat_mode,
+            updated_at: Utc::now().timestamp(),
+        };
+        if let Err(err) = self.db.save_playback_session(&session) {
+            warn!(error = %err, "failed to persist playback session");
+        } else if let Ok(mut saved_guard) = self.last_session_save.write() {
+            *saved_guard = Some(Instant::now());
+        }
+    }
+
+    fn maybe_persist_playing_session(&self) {
+        let should_save = {
+            let Ok(state_guard) = self.state.read() else {
+                return;
+            };
+            if state_guard.status != PlaybackStatus::Playing {
+                return;
+            }
+            let Ok(saved_guard) = self.last_session_save.read() else {
+                return;
+            };
+            saved_guard
+                .map(|last| last.elapsed() >= SESSION_SAVE_INTERVAL)
+                .unwrap_or(true)
+        };
+
+        if should_save {
+            if let Ok(state) = self.get_state() {
+                self.persist_session_from_state(&state);
+            }
+        }
+    }
+}
+
+/// Spawns the 1-second background monitor task driving snapshots, sleep timer, and autoplay.
+pub fn start_background_monitor(controller: Arc<PlaybackController>) {
+    let fut = async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(1));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            controller.tick_monitor().await;
+        }
+    };
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn(fut);
+    } else {
+        tauri::async_runtime::spawn(fut);
+    }
+}
+
+fn sleep_timer_snapshot(inner: &SleepTimerInner) -> SleepTimerState {
+    let remaining_seconds = match (inner.mode, inner.deadline) {
+        (SleepTimerMode::Minutes(_), Some(deadline)) => {
+            Some(deadline.saturating_duration_since(Instant::now()).as_secs())
+        }
+        _ => None,
+    };
+    SleepTimerState {
+        mode: inner.mode,
+        remaining_seconds,
+    }
+}
+
+fn pick_random_other_index(len: usize, current: usize) -> usize {
+    let bytes = Uuid::new_v4().into_bytes();
+    let raw = u64::from_le_bytes(bytes[..8].try_into().unwrap_or([0; 8])) as usize;
+    let offset = 1 + (raw % (len - 1));
+    (current + offset) % len
+}
+
+#[cfg(test)]
+mod tests {
+    use agmusic_plugin_api::{
+        CatalogPlugin, Plugin, PluginCapability, PluginManifest, PluginResult, SearchResult,
+        SearchType, StreamResolverPlugin,
+    };
+
+    use super::*;
+
+    struct DummyResolver {
+        manifest: PluginManifest,
+        related: Vec<Track>,
+    }
+
+    #[async_trait]
+    impl Plugin for DummyResolver {
+        fn manifest(&self) -> &PluginManifest {
+            &self.manifest
+        }
+
+        fn as_catalog(&self) -> Option<&dyn CatalogPlugin> {
+            Some(self)
+        }
+
+        fn as_stream_resolver(&self) -> Option<&dyn StreamResolverPlugin> {
+            Some(self)
+        }
+    }
+
+    #[async_trait]
+    impl CatalogPlugin for DummyResolver {
+        async fn search(&self, _query: &str, _search_type: SearchType) -> PluginResult<SearchResult> {
+            Ok(SearchResult::default())
+        }
+
+        async fn get_playlist_tracks(&self, _playlist_id: &str) -> PluginResult<Vec<Track>> {
+            Ok(Vec::new())
+        }
+
+        async fn get_related_tracks(&self, _track_id: &str) -> PluginResult<Vec<Track>> {
+            Ok(self.related.clone())
+        }
+    }
+
+    #[async_trait]
+    impl StreamResolverPlugin for DummyResolver {
+        async fn resolve_stream(
+            &self,
+            track: &Track,
+            _quality: StreamQuality,
+        ) -> PluginResult<AudioStream> {
+            Ok(AudioStream {
+                url: format!("https://stream.invalid/{}.opus", track.id),
+                mime_type: "audio/webm; codecs=opus".into(),
+                bitrate: 320,
+                expires_at: None,
+                headers: None,
+                resolver_plugin_id: self.manifest.id.clone(),
+                resolved_track_id: Some(track.id.clone()),
+            })
+        }
+    }
+
+    fn sample_track(id: &str, duration_ms: u64) -> Track {
+        Track {
+            id: id.into(),
+            plugin_id: "dummy".into(),
+            title: format!("Track {id}"),
+            artists: vec!["Artist".into()],
+            album: None,
+            album_id: None,
+            duration_ms,
+            isrc: None,
+            artwork_url: None,
+            explicit: None,
+        }
+    }
+
+    fn dummy_manifest() -> PluginManifest {
+        PluginManifest {
+            id: "dummy".into(),
+            name: "Dummy".into(),
+            version: "1.0.0".into(),
+            description: "Dummy resolver".into(),
+            author: "AGMusic".into(),
+            capabilities: vec![PluginCapability::Catalog, PluginCapability::StreamResolver],
+            icon: None,
+            homepage: None,
+        }
+    }
+
+    fn setup_controller() -> (PlaybackController, Arc<Database>) {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let host = Arc::new(PluginHost::new(Arc::clone(&db)));
+        host.register(Arc::new(DummyResolver {
+            manifest: dummy_manifest(),
+            related: Vec::new(),
+        }))
+        .unwrap();
+        let backend = Arc::new(SimulatedAudioBackend::default());
+        (PlaybackController::new(host, backend, Arc::clone(&db)), db)
+    }
+
+    #[tokio::test]
+    async fn play_pause_seek_volume_and_queue_navigation() {
+        let (ctrl, db) = setup_controller();
+        let t1 = sample_track("1", 180_000);
+        let t2 = sample_track("2", 200_000);
+        let t3 = sample_track("3", 220_000);
+
+        let state = ctrl
+            .play_track(t1.clone(), Some(vec![t1.clone(), t2.clone()]), None)
+            .await
+            .unwrap();
+        assert_eq!(state.status, PlaybackStatus::Playing);
+        assert_eq!(state.queue.len(), 2);
+        assert_eq!(state.queue_index, Some(0));
+        assert_eq!(
+            state.current_stream.as_ref().unwrap().url,
+            "https://stream.invalid/1.opus"
+        );
+        assert_eq!(db.list_history(10).unwrap().len(), 1);
+
+        let paused = ctrl.toggle_play_pause().await.unwrap();
+        assert_eq!(paused.status, PlaybackStatus::Paused);
+
+        let resumed = ctrl.toggle_play_pause().await.unwrap();
+        assert_eq!(resumed.status, PlaybackStatus::Playing);
+
+        let seeked = ctrl.seek_to(999_999).await.unwrap();
+        assert_eq!(seeked.position_ms, 180_000);
+
+        // With position > 3000ms, prev_track restarts current track
+        let restarted = ctrl.prev_track().await.unwrap();
+        assert_eq!(restarted.position_ms, 0);
+        assert_eq!(restarted.current_track.as_ref().unwrap().id, "1");
+
+        let vol = ctrl.set_volume(0.45).await.unwrap();
+        assert!((vol.volume - 0.45).abs() < 1e-6);
+
+        let enqueued = ctrl.enqueue_track(t3.clone()).unwrap();
+        assert_eq!(enqueued.queue.len(), 3);
+
+        let next = ctrl.next_track().await.unwrap();
+        assert_eq!(next.queue_index, Some(1));
+        assert_eq!(next.current_track.as_ref().unwrap().id, "2");
+
+        let back = ctrl.prev_track().await.unwrap();
+        assert_eq!(back.queue_index, Some(0));
+        assert_eq!(back.current_track.as_ref().unwrap().id, "1");
+
+        ctrl.set_repeat_mode(RepeatMode::All).unwrap();
+        let wrapped = ctrl.prev_track().await.unwrap();
+        assert_eq!(wrapped.queue_index, Some(2));
+        assert_eq!(wrapped.current_track.as_ref().unwrap().id, "3");
+
+        let shuffled = ctrl.toggle_shuffle().unwrap();
+        assert!(shuffled.shuffle);
+        let after_shuffle = ctrl.next_track().await.unwrap();
+        assert_ne!(after_shuffle.queue_index, Some(2));
+    }
+
+    #[tokio::test]
+    async fn repeat_off_stops_at_end_of_queue() {
+        let (ctrl, _) = setup_controller();
+        let t1 = sample_track("1", 100_000);
+        ctrl.play_track(t1.clone(), Some(vec![t1]), None)
+            .await
+            .unwrap();
+
+        let stopped = ctrl.next_track().await.unwrap();
+        assert_eq!(stopped.status, PlaybackStatus::Idle);
+        assert_eq!(stopped.position_ms, 0);
+    }
+
+    struct SnapshotReportingBackend {
+        snapshot: RwLock<BackendPlaybackSnapshot>,
+    }
+
+    impl SnapshotReportingBackend {
+        fn new(snapshot: BackendPlaybackSnapshot) -> Self {
+            Self {
+                snapshot: RwLock::new(snapshot),
+            }
+        }
+
+        fn set_snapshot(&self, snapshot: BackendPlaybackSnapshot) {
+            *self.snapshot.write().unwrap() = snapshot;
+        }
+    }
+
+    #[async_trait]
+    impl AudioBackend for SnapshotReportingBackend {
+        async fn load_and_play(&self, _track: &Track, _stream: &AudioStream) -> AppResult<()> {
+            Ok(())
+        }
+        async fn pause(&self) -> AppResult<()> {
+            self.snapshot.write().unwrap().is_playing = false;
+            Ok(())
+        }
+        async fn resume(&self) -> AppResult<()> {
+            self.snapshot.write().unwrap().is_playing = true;
+            Ok(())
+        }
+        async fn seek(&self, position_ms: u64) -> AppResult<()> {
+            self.snapshot.write().unwrap().position_ms = position_ms;
+            Ok(())
+        }
+        async fn set_volume(&self, _volume: f32) -> AppResult<()> {
+            Ok(())
+        }
+        async fn stop(&self) -> AppResult<()> {
+            self.snapshot.write().unwrap().is_playing = false;
+            Ok(())
+        }
+        async fn get_snapshot(&self) -> Option<BackendPlaybackSnapshot> {
+            Some(self.snapshot.read().unwrap().clone())
+        }
+    }
+
+    #[tokio::test]
+    async fn simulated_backend_and_sync_state_update_position() {
+        let backend = SimulatedAudioBackend::default();
+        let track = sample_track("1", 10_000);
+        let stream = AudioStream {
+            url: "https://stream.invalid/1.opus".into(),
+            mime_type: "audio/webm; codecs=opus".into(),
+            bitrate: 160,
+            expires_at: None,
+            headers: None,
+            resolver_plugin_id: "dummy".into(),
+            resolved_track_id: Some("1".into()),
+        };
+        backend.load_and_play(&track, &stream).await.unwrap();
+
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let host = Arc::new(PluginHost::new(Arc::clone(&db)));
+        host.register(Arc::new(DummyResolver {
+            manifest: dummy_manifest(),
+            related: Vec::new(),
+        }))
+        .unwrap();
+
+        let ctrl = PlaybackController::new(
+            host,
+            Arc::new(SnapshotReportingBackend::new(BackendPlaybackSnapshot {
+                position_ms: 25_000,
+                duration_ms: 0,
+                is_playing: true,
+                ended: false,
+                pending_action: None,
+            })),
+            db,
+        );
+        ctrl.play_track(track, None, None).await.unwrap();
+
+        let synced = ctrl.sync_state().await.unwrap();
+        assert_eq!(synced.position_ms, 10_000);
+    }
+
+    struct FlakyResolver {
+        manifest: PluginManifest,
+        attempts: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl Plugin for FlakyResolver {
+        fn manifest(&self) -> &PluginManifest {
+            &self.manifest
+        }
+
+        fn as_stream_resolver(&self) -> Option<&dyn StreamResolverPlugin> {
+            Some(self)
+        }
+    }
+
+    #[async_trait]
+    impl StreamResolverPlugin for FlakyResolver {
+        async fn resolve_stream(
+            &self,
+            track: &Track,
+            _quality: StreamQuality,
+        ) -> PluginResult<AudioStream> {
+            let attempt = self
+                .attempts
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if attempt == 0 {
+                return Err(agmusic_plugin_api::PluginError::Network(
+                    "transient failure".into(),
+                ));
+            }
+            Ok(AudioStream {
+                url: format!("https://stream.invalid/{}.opus", track.id),
+                mime_type: "audio/webm; codecs=opus".into(),
+                bitrate: 320,
+                expires_at: None,
+                headers: None,
+                resolver_plugin_id: self.manifest.id.clone(),
+                resolved_track_id: Some(track.id.clone()),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn toggle_play_pause_reresolves_when_idle_without_stream() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let host = Arc::new(PluginHost::new(Arc::clone(&db)));
+        let manifest = PluginManifest {
+            id: "dummy".into(),
+            name: "Dummy".into(),
+            version: "1.0.0".into(),
+            description: "Flaky resolver".into(),
+            author: "AGMusic".into(),
+            capabilities: vec![PluginCapability::StreamResolver],
+            icon: None,
+            homepage: None,
+        };
+        let resolver = Arc::new(FlakyResolver {
+            manifest,
+            attempts: std::sync::atomic::AtomicUsize::new(0),
+        });
+        host.register(resolver.clone()).unwrap();
+
+        let backend = Arc::new(SimulatedAudioBackend::default());
+        let ctrl = PlaybackController::new(host, backend, db);
+        let t1 = sample_track("1", 180_000);
+
+        let err = ctrl
+            .play_track(t1.clone(), Some(vec![t1]), None)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("transient failure"));
+
+        let failed_state = ctrl.get_state().unwrap();
+        assert_eq!(failed_state.status, PlaybackStatus::Idle);
+        assert!(failed_state.current_track.is_some());
+        assert!(failed_state.current_stream.is_none());
+        assert_eq!(failed_state.queue_index, Some(0));
+        assert!(failed_state.error.is_some());
+
+        let recovered = ctrl.toggle_play_pause().await.unwrap();
+        assert_eq!(recovered.status, PlaybackStatus::Playing);
+        assert!(recovered.current_stream.is_some());
+        assert!(recovered.error.is_none());
+        assert_eq!(
+            resolver.attempts.load(std::sync::atomic::Ordering::SeqCst),
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn offline_short_circuit_queue_mutations_and_session_restore() {
+        let temp_file =
+            std::env::temp_dir().join(format!("agmusic-offline-{}.webm", Uuid::new_v4()));
+        std::fs::write(&temp_file, b"audio-bytes").unwrap();
+
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let host = Arc::new(PluginHost::new(Arc::clone(&db)));
+        host.register(Arc::new(DummyResolver {
+            manifest: dummy_manifest(),
+            related: Vec::new(),
+        }))
+        .unwrap();
+
+        let t1 = sample_track("1", 180_000);
+        let t2 = sample_track("2", 200_000);
+        let t3 = sample_track("3", 220_000);
+
+        db.upsert_download(
+            &t1,
+            &temp_file.to_string_lossy(),
+            "audio/webm",
+            192,
+            11,
+            11,
+            "completed",
+            None,
+        )
+        .unwrap();
+
+        let backend = Arc::new(SimulatedAudioBackend::default());
+        let ctrl = PlaybackController::new(Arc::clone(&host), Arc::clone(&backend) as _, Arc::clone(&db));
+
+        let playing = ctrl
+            .play_track(t1.clone(), Some(vec![t1.clone(), t2.clone()]), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            playing.current_stream.as_ref().unwrap().resolver_plugin_id,
+            "offline"
+        );
+        assert!(playing
+            .current_stream
+            .as_ref()
+            .unwrap()
+            .url
+            .starts_with("file://"));
+
+        // play_next inserts t3 right after index 0
+        let after_next = ctrl.play_next(t3.clone()).unwrap();
+        assert_eq!(
+            after_next.queue.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            vec!["1", "3", "2"]
+        );
+
+        // reorder moves index 2 ("2") to index 0, keeping active track ("1") at index 1
+        let reordered = ctrl.reorder_queue(2, 0).unwrap();
+        assert_eq!(
+            reordered.queue.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            vec!["2", "1", "3"]
+        );
+        assert_eq!(reordered.queue_index, Some(1));
+
+        // remove index 0 ("2"), active track ("1") shifts to index 0
+        let removed = ctrl.remove_from_queue(0).unwrap();
+        assert_eq!(removed.queue_index, Some(0));
+
+        ctrl.seek_to(45_000).await.unwrap();
+
+        // Restore into a fresh controller
+        let ctrl2 = PlaybackController::new(host, Arc::new(SimulatedAudioBackend::default()), db);
+        let restored = ctrl2.restore_session().unwrap();
+        assert_eq!(restored.status, PlaybackStatus::Paused);
+        assert_eq!(restored.position_ms, 45_000);
+        assert_eq!(restored.queue.len(), 2);
+        assert!(restored.current_stream.is_none());
+
+        // First toggle_play_pause resolves stream and preserves restored position
+        let resumed = ctrl2.toggle_play_pause().await.unwrap();
+        assert_eq!(resumed.status, PlaybackStatus::Playing);
+        assert_eq!(resumed.position_ms, 45_000);
+
+        let cleared = ctrl2.clear_queue().await.unwrap();
+        assert!(cleared.queue.is_empty());
+        assert_eq!(cleared.status, PlaybackStatus::Idle);
+
+        let _ = std::fs::remove_file(&temp_file);
+    }
+
+    #[tokio::test]
+    async fn monitor_handles_sleep_timer_pending_action_and_autoplay() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let host = Arc::new(PluginHost::new(Arc::clone(&db)));
+        let t1 = sample_track("1", 100_000);
+        let related = sample_track("rel-1", 150_000);
+
+        host.register(Arc::new(DummyResolver {
+            manifest: dummy_manifest(),
+            related: vec![related.clone()],
+        }))
+        .unwrap();
+
+        let backend = Arc::new(SnapshotReportingBackend::new(BackendPlaybackSnapshot {
+            position_ms: 10_000,
+            duration_ms: 100_000,
+            is_playing: true,
+            ended: false,
+            pending_action: None,
+        }));
+        let ctrl = PlaybackController::new(host, backend.clone(), db);
+        ctrl.play_track(t1.clone(), Some(vec![t1]), None)
+            .await
+            .unwrap();
+
+        // EndOfTrack sleep timer pauses on ended instead of advancing
+        let timer = ctrl.set_sleep_timer(SleepTimerMode::EndOfTrack).unwrap();
+        assert_eq!(timer.mode, SleepTimerMode::EndOfTrack);
+        backend.set_snapshot(BackendPlaybackSnapshot {
+            position_ms: 100_000,
+            duration_ms: 100_000,
+            is_playing: false,
+            ended: true,
+            pending_action: None,
+        });
+        ctrl.tick_monitor().await;
+        assert_eq!(ctrl.get_state().unwrap().status, PlaybackStatus::Paused);
+        assert_eq!(ctrl.get_sleep_timer().mode, SleepTimerMode::Off);
+
+        // Now with timer off and ended=true at end of queue, autoplay enqueues related track
+        ctrl.toggle_play_pause().await.unwrap();
+        backend.set_snapshot(BackendPlaybackSnapshot {
+            position_ms: 100_000,
+            duration_ms: 100_000,
+            is_playing: false,
+            ended: true,
+            pending_action: None,
+        });
+        ctrl.tick_monitor().await;
+        let after_autoplay = ctrl.get_state().unwrap();
+        assert_eq!(after_autoplay.status, PlaybackStatus::Playing);
+        assert_eq!(after_autoplay.current_track.as_ref().unwrap().id, "rel-1");
+        assert_eq!(after_autoplay.queue.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn offline_mode_blocks_uncached_network_resolution() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        db.set_setting("offline_mode", "true").unwrap();
+
+        let host = Arc::new(PluginHost::new(Arc::clone(&db)));
+        host.register(Arc::new(DummyResolver {
+            manifest: dummy_manifest(),
+            related: vec![],
+        }))
+        .unwrap();
+
+        let ctrl = PlaybackController::new(host, Arc::new(SimulatedAudioBackend::default()), db);
+        let t1 = sample_track("not-downloaded", 90_000);
+        let err = ctrl
+            .play_track(t1.clone(), Some(vec![t1]), None)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("Offline mode is enabled"));
+    }
+}

@@ -1,0 +1,187 @@
+pub mod audio;
+pub mod commands;
+pub mod core;
+pub mod error;
+pub mod plugins;
+
+use std::sync::Arc;
+
+use agmusic_plugin_ytmusic::YtMusicPlugin;
+use tauri::Manager;
+use tracing::warn;
+
+use crate::audio::{start_background_monitor, AudioBackend, PlaybackController};
+#[cfg(target_os = "android")]
+use crate::audio::AndroidAudioBackend;
+#[cfg(not(target_os = "android"))]
+use crate::audio::SimulatedAudioBackend;
+use crate::core::{Database, DownloadManager, SecretStore};
+use crate::plugins::PluginHost;
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use crate::core::FileSecretStore;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use crate::core::OsKeyringSecretStore;
+
+/// Shared application state managed by Tauri and injected into IPC command handlers.
+pub struct AppState {
+    pub db: Arc<Database>,
+    pub secrets: Arc<dyn SecretStore>,
+    pub plugin_host: Arc<PluginHost>,
+    pub playback: Arc<PlaybackController>,
+    pub downloads: Arc<DownloadManager>,
+    pub ytmusic: Arc<YtMusicPlugin>,
+}
+
+/// Initializes logging, SQLite storage, secret storage, built-in plugins, download manager,
+/// playback session recovery, background monitor, and Tauri IPC.
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let _ = tracing_subscriber::fmt().try_init();
+
+    #[allow(unused_mut)]
+    let mut builder = tauri::Builder::default()
+        .plugin(tauri_plugin_android_audio::init());
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        builder = builder
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .plugin(tauri_plugin_process::init());
+    }
+
+    builder
+        .setup(|app| {
+            let app_data_dir = app.path().app_data_dir()?;
+            let db = Arc::new(Database::open(&app_data_dir.join("agmusic.db"))?);
+
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            let secrets: Arc<dyn SecretStore> = Arc::new(OsKeyringSecretStore);
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            let secrets: Arc<dyn SecretStore> =
+                Arc::new(FileSecretStore::open(app_data_dir.join(".secrets.json"))?);
+
+            let plugin_host = Arc::new(PluginHost::new(Arc::clone(&db)));
+            let ytmusic = plugins::bootstrap::register_builtin_plugins(
+                &plugin_host,
+                Some(app.handle()),
+                Some(Arc::clone(&secrets)),
+            )?;
+
+            let downloads = Arc::new(
+                DownloadManager::new(
+                    Arc::clone(&db),
+                    Arc::clone(&plugin_host),
+                    app_data_dir.join("downloads"),
+                )?
+                .with_app_handle(app.handle().clone()),
+            );
+
+            #[cfg(target_os = "android")]
+            let backend: Arc<dyn AudioBackend> =
+                Arc::new(AndroidAudioBackend::new(app.handle().clone()));
+            #[cfg(not(target_os = "android"))]
+            let backend: Arc<dyn AudioBackend> = Arc::new(SimulatedAudioBackend::default());
+
+            let playback = Arc::new(PlaybackController::new(
+                Arc::clone(&plugin_host),
+                backend,
+                Arc::clone(&db),
+            ));
+            if let Err(err) = playback.restore_session() {
+                warn!(error = %err, "failed to restore saved playback session");
+            }
+            start_background_monitor(Arc::clone(&playback));
+
+            app.manage(AppState {
+                db,
+                secrets,
+                plugin_host,
+                playback,
+                downloads,
+                ytmusic,
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::plugins::list_plugins,
+            commands::plugins::set_plugin_enabled,
+            commands::plugins::set_default_resolver,
+            commands::plugins::search_catalog,
+            commands::plugins::get_home_feed,
+            commands::plugins::get_user_playlists,
+            commands::plugins::get_playlist_tracks,
+            commands::plugins::get_album,
+            commands::plugins::get_artist,
+            commands::plugins::get_search_suggestions,
+            commands::plugins::get_related_tracks,
+            commands::plugins::set_ytmusic_cookie,
+            commands::plugins::has_ytmusic_cookie,
+            commands::plugins::sign_in_ytmusic,
+            commands::plugins::resolve_track_stream,
+            commands::plugins::get_track_lyrics,
+            commands::playback::play_track,
+            commands::playback::toggle_play_pause,
+            commands::playback::seek_to,
+            commands::playback::next_track,
+            commands::playback::prev_track,
+            commands::playback::set_volume,
+            commands::playback::set_repeat_mode,
+            commands::playback::toggle_shuffle,
+            commands::playback::enqueue_track,
+            commands::playback::play_next,
+            commands::playback::remove_from_queue,
+            commands::playback::reorder_queue,
+            commands::playback::clear_queue,
+            commands::playback::set_playback_speed,
+            commands::playback::set_normalization,
+            commands::playback::set_sleep_timer,
+            commands::playback::get_sleep_timer,
+            commands::playback::open_equalizer,
+            commands::playback::open_battery_optimization_settings,
+            commands::playback::update_ytdlp,
+            commands::playback::get_playback_state,
+            commands::library::toggle_like_track,
+            commands::library::list_liked_tracks,
+            commands::library::list_history,
+            commands::library::toggle_save_album,
+            commands::library::list_saved_albums,
+            commands::library::toggle_save_artist,
+            commands::library::list_saved_artists,
+            commands::library::add_search_history,
+            commands::library::list_search_history,
+            commands::library::clear_search_history,
+            commands::library::create_user_playlist,
+            commands::library::rename_user_playlist,
+            commands::library::delete_user_playlist,
+            commands::library::list_user_playlists_local,
+            commands::library::get_user_playlist_tracks,
+            commands::library::add_track_to_user_playlist,
+            commands::library::remove_track_from_user_playlist,
+            commands::library::import_playlist_to_local,
+            commands::library::merge_playlist_into_local,
+            commands::library::deduplicate_user_playlist,
+            commands::library::export_library_json,
+            commands::library::import_library_json,
+            commands::library::import_local_folder,
+            commands::downloads::download_track,
+            commands::downloads::download_playlist,
+            commands::downloads::cancel_download,
+            commands::downloads::delete_download,
+            commands::downloads::list_downloads,
+            commands::downloads::list_offline_playlists,
+            commands::downloads::get_storage_stats,
+            commands::downloads::clear_all_downloads,
+            commands::downloads::pause_all_downloads,
+            commands::downloads::resume_all_downloads,
+            commands::settings::get_setting,
+            commands::settings::set_setting,
+            commands::settings::store_secret,
+            commands::settings::has_secret,
+            commands::settings::delete_secret,
+            commands::updater::check_for_update,
+            commands::updater::install_update,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

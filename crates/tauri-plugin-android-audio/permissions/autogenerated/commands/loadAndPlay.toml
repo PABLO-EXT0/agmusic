@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-loadAndPlay"
+description = "Enables the loadAndPlay command without any pre-configured scope."
+commands.allow = ["loadAndPlay"]
+
+[[permission]]
+identifier = "deny-loadAndPlay"
+description = "Denies the loadAndPlay command without any pre-configured scope."
+commands.deny = ["loadAndPlay"]

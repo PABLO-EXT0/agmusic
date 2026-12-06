@@ -1,0 +1,856 @@
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  ArrowUpCircle,
+  BatteryCharging,
+  CheckCircle2,
+  Download,
+  Eye,
+  EyeOff,
+  FileJson,
+  FolderPlus,
+  HardDrive,
+  KeyRound,
+  ListMusic,
+  Loader2,
+  LogIn,
+  LogOut,
+  RefreshCw,
+  Sliders,
+  Trash2,
+  Upload,
+  Volume2,
+  WifiOff,
+} from 'lucide-react';
+import { useRef, useState } from 'react';
+import { usePlatform } from '../../hooks/usePlatform';
+import { isTauriRuntime } from '../../services/tauri';
+import { useDownloadStore } from '../../stores/useDownloadStore';
+import { useLibraryStore } from '../../stores/useLibraryStore';
+import { useNavigationStore } from '../../stores/useNavigationStore';
+import { useSettingsStore } from '../../stores/useSettingsStore';
+import { useToastStore } from '../../stores/useToastStore';
+import { useUpdateStore } from '../../stores/useUpdateStore';
+import type { StreamQuality } from '../../types';
+import { formatBytes } from './LibraryView';
+import { PluginsView } from './PluginsView';
+
+const QUALITY_OPTIONS: { value: StreamQuality; label: string }[] = [
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'high', label: 'High' },
+];
+
+const SPEED_OPTIONS: { value: number; label: string }[] = [
+  { value: 0.75, label: '0.75x' },
+  { value: 1.0, label: '1x' },
+  { value: 1.25, label: '1.25x' },
+  { value: 1.5, label: '1.5x' },
+  { value: 2.0, label: '2x' },
+];
+
+function QualitySelector({
+  label,
+  description,
+  value,
+  onChange,
+}: {
+  label: string;
+  description: string;
+  value: StreamQuality;
+  onChange: (quality: StreamQuality) => void;
+}) {
+  return (
+    <div className="flex flex-col justify-between gap-3 py-3 sm:flex-row sm:items-center">
+      <div>
+        <p className="text-sm font-medium text-zinc-100">{label}</p>
+        <p className="text-xs text-zinc-400">{description}</p>
+      </div>
+      <div className="inline-flex rounded-xl border border-white/10 bg-zinc-950 p-1">
+        {QUALITY_OPTIONS.map((option) => {
+          const active = value === option.value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onChange(option.value)}
+              className={`min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                active
+                  ? 'bg-emerald-500 text-zinc-950'
+                  : 'text-zinc-300 hover:bg-zinc-900'
+              }`}
+            >
+              {option.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function ToggleRow({
+  label,
+  description,
+  checked,
+  onChange,
+}: {
+  label: string;
+  description: string;
+  checked: boolean;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4 py-3">
+      <div>
+        <p className="text-sm font-medium text-zinc-100">{label}</p>
+        <p className="text-xs text-zinc-400">{description}</p>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={() => onChange(!checked)}
+        className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition ${
+          checked ? 'bg-emerald-500' : 'bg-zinc-700'
+        }`}
+      >
+        <span
+          className={`h-6 w-6 rounded-full bg-white shadow transition-transform ${
+            checked ? 'translate-x-5' : 'translate-x-0'
+          }`}
+        />
+      </button>
+    </div>
+  );
+}
+
+/** Application settings view for audio quality, Android tools, YT Music cookie, storage, and plugins. */
+export function SettingsView() {
+  const queryClient = useQueryClient();
+  const { isAndroid } = usePlatform();
+  const inTauri = isTauriRuntime();
+  const setActiveTab = useNavigationStore((s) => s.setActiveTab);
+
+  const wifiQuality = useSettingsStore((s) => s.wifiQuality);
+  const cellularQuality = useSettingsStore((s) => s.cellularQuality);
+  const downloadQuality = useSettingsStore((s) => s.downloadQuality);
+  const autoplay = useSettingsStore((s) => s.autoplay);
+  const normalization = useSettingsStore((s) => s.normalization);
+  const playbackSpeed = useSettingsStore((s) => s.playbackSpeed);
+  const offlineMode = useSettingsStore((s) => s.offlineMode);
+  const hasYtmusicCookie = useSettingsStore((s) => s.hasYtmusicCookie);
+  const ytdlpStatus = useSettingsStore((s) => s.ytdlpStatus);
+  const busy = useSettingsStore((s) => s.busy);
+
+  const setWifiQuality = useSettingsStore((s) => s.setWifiQuality);
+  const setCellularQuality = useSettingsStore((s) => s.setCellularQuality);
+  const setDownloadQuality = useSettingsStore((s) => s.setDownloadQuality);
+  const setAutoplay = useSettingsStore((s) => s.setAutoplay);
+  const setNormalization = useSettingsStore((s) => s.setNormalization);
+  const setPlaybackSpeed = useSettingsStore((s) => s.setPlaybackSpeed);
+  const setOfflineMode = useSettingsStore((s) => s.setOfflineMode);
+  const signInYtmusic = useSettingsStore((s) => s.signInYtmusic);
+  const saveYtmusicCookie = useSettingsStore((s) => s.saveYtmusicCookie);
+  const clearYtmusicCookie = useSettingsStore((s) => s.clearYtmusicCookie);
+  const openEqualizer = useSettingsStore((s) => s.openEqualizer);
+  const openBatteryOptimization = useSettingsStore(
+    (s) => s.openBatteryOptimization,
+  );
+  const updateYtDlp = useSettingsStore((s) => s.updateYtDlp);
+
+  const loadDownloads = useDownloadStore((s) => s.loadDownloads);
+  const storageStats = useDownloadStore((s) => s.storageStats);
+  const clearAllDownloads = useDownloadStore((s) => s.clearAll);
+
+  const exportLibraryBackup = useLibraryStore((s) => s.exportLibraryBackup);
+  const importLibraryBackup = useLibraryStore((s) => s.importLibraryBackup);
+  const importLocalFolder = useLibraryStore((s) => s.importLocalFolder);
+  const showToast = useToastStore((s) => s.showToast);
+
+  const updateChecking = useUpdateStore((s) => s.checking);
+  const updateInstalling = useUpdateStore((s) => s.installing);
+  const updateInfo = useUpdateStore((s) => s.updateInfo);
+  const updateStatusMessage = useUpdateStore((s) => s.statusMessage);
+  const checkForUpdates = useUpdateStore((s) => s.checkForUpdates);
+  const installUpdate = useUpdateStore((s) => s.installUpdate);
+
+  const [cookieInput, setCookieInput] = useState('');
+  const [showCookie, setShowCookie] = useState(false);
+  const [confirmClearStorage, setConfirmClearStorage] = useState(false);
+  const [backupJsonPreview, setBackupJsonPreview] = useState<string | null>(null);
+  const [showImportPaste, setShowImportPaste] = useState(false);
+  const [importJsonInput, setImportJsonInput] = useState('');
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [importingFolder, setImportingFolder] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const invalidateYtQueries = () => {
+    void queryClient.invalidateQueries({ queryKey: ['ytmusicUserPlaylists'] });
+    void queryClient.invalidateQueries({ queryKey: ['homeFeed'] });
+  };
+
+  const handleSignIn = async () => {
+    const ok = await signInYtmusic();
+    if (ok) {
+      invalidateYtQueries();
+    }
+  };
+
+  const handleClearCookie = async () => {
+    await clearYtmusicCookie();
+    invalidateYtQueries();
+  };
+
+  const handleSaveCookie = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!cookieInput.trim()) {
+      return;
+    }
+    await saveYtmusicCookie(cookieInput);
+    setCookieInput('');
+    invalidateYtQueries();
+  };
+
+  const handleExportBackup = async () => {
+    setBackupBusy(true);
+    try {
+      const json = await exportLibraryBackup();
+      if (!json) {
+        return;
+      }
+      setBackupJsonPreview(json);
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(json).catch(() => {});
+      }
+      try {
+        const blob = new Blob([json], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = `agmusic-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        URL.revokeObjectURL(url);
+      } catch {
+        // Fallback preview box below remains accessible on WebViews without blob download support.
+      }
+      showToast('Backup exported (copied & saved)');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const runImportBackup = async (rawJson: string) => {
+    const trimmed = rawJson.trim();
+    if (!trimmed) {
+      return;
+    }
+    setBackupBusy(true);
+    try {
+      const summary = await importLibraryBackup(trimmed);
+      if (summary) {
+        setImportJsonInput('');
+        setShowImportPaste(false);
+        showToast(
+          `Imported ${summary.playlistsImported} playlist(s), ${summary.likedAdded} liked & ${summary.tracksImported} playlist track(s)`,
+        );
+      }
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleImportFile = async (
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) {
+      return;
+    }
+    const text = await file.text();
+    await runImportBackup(text);
+  };
+
+  const handleImportAudioFolder = async () => {
+    if (importingFolder) {
+      return;
+    }
+    setImportingFolder(true);
+    try {
+      const result = await importLocalFolder();
+      if (result) {
+        await Promise.all([
+          loadDownloads(),
+          queryClient.invalidateQueries({
+            queryKey: ['userPlaylistTracks', result.playlist.id],
+          }),
+        ]);
+        showToast(
+          result.addedCount > 0
+            ? `Imported ${result.addedCount} track${result.addedCount === 1 ? '' : 's'} into "${result.playlist.title}"`
+            : `Updated "${result.playlist.title}" (${result.skippedCount} already present)`,
+        );
+      } else {
+        const err = useLibraryStore.getState().error;
+        if (err) {
+          showToast(err);
+        }
+      }
+    } finally {
+      setImportingFolder(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-6 p-4 md:p-6">
+      <div>
+        <h1 className="text-xl font-bold tracking-tight text-zinc-100">
+          Settings
+        </h1>
+        <p className="text-xs text-zinc-400">
+          Configure streaming quality, playback behavior, system tools, account
+          cookies, and plugins.
+        </p>
+      </div>
+
+      {/* Audio Quality & Playback */}
+      <section className="rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
+        <div className="mb-2 flex items-center gap-2">
+          <Volume2 className="h-4 w-4 text-emerald-400" />
+          <h2 className="text-base font-semibold text-zinc-100">
+            Audio Quality &amp; Playback
+          </h2>
+        </div>
+
+        <div className="divide-y divide-white/10">
+          <QualitySelector
+            label="Wi-Fi Streaming Quality"
+            description="Preferred bitrate when connected to Wi-Fi or Ethernet."
+            value={wifiQuality}
+            onChange={(q) => void setWifiQuality(q)}
+          />
+
+          <QualitySelector
+            label="Cellular Streaming Quality"
+            description="Preferred bitrate on mobile data connections."
+            value={cellularQuality}
+            onChange={(q) => void setCellularQuality(q)}
+          />
+
+          <QualitySelector
+            label="Offline Download Quality"
+            description="Bitrate saved when downloading tracks and playlists."
+            value={downloadQuality}
+            onChange={(q) => void setDownloadQuality(q)}
+          />
+
+          <ToggleRow
+            label="Auto-Play Similar Tracks"
+            description="Automatically queue related songs when the queue finishes."
+            checked={autoplay}
+            onChange={(next) => void setAutoplay(next)}
+          />
+
+          <ToggleRow
+            label="Volume Normalization"
+            description="Balance loudness levels consistently across tracks."
+            checked={normalization}
+            onChange={(next) => void setNormalization(next)}
+          />
+
+          <ToggleRow
+            label="Offline-Only Mode"
+            description="Only play downloaded local files and prevent network streaming requests."
+            checked={offlineMode}
+            onChange={(next) => {
+              void setOfflineMode(next);
+              showToast(
+                next
+                  ? 'Offline-Only Mode enabled'
+                  : 'Offline-Only Mode disabled',
+              );
+            }}
+          />
+
+          <div className="flex flex-col justify-between gap-3 py-3 sm:flex-row sm:items-center">
+            <div>
+              <p className="text-sm font-medium text-zinc-100">Playback Speed</p>
+              <p className="text-xs text-zinc-400">
+                Adjust audio tempo without changing pitch.
+              </p>
+            </div>
+            <div className="inline-flex flex-wrap gap-1 rounded-xl border border-white/10 bg-zinc-950 p-1">
+              {SPEED_OPTIONS.map((option) => {
+                const active = Math.abs(playbackSpeed - option.value) < 0.01;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => void setPlaybackSpeed(option.value)}
+                    className={`min-h-[38px] rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                      active
+                        ? 'bg-emerald-500 text-zinc-950'
+                        : 'text-zinc-300 hover:bg-zinc-900'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Android & Platform System Tools */}
+      <section className="space-y-4 rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Sliders className="h-4 w-4 text-emerald-400" />
+            <h2 className="text-base font-semibold text-zinc-100">
+              Android &amp; System Tools
+            </h2>
+          </div>
+          {!isAndroid && (
+            <span className="rounded-full bg-zinc-800 px-2.5 py-0.5 text-[11px] text-zinc-400">
+              Desktop Mode
+            </span>
+          )}
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="flex flex-col justify-between gap-3 rounded-xl border border-white/10 bg-zinc-950/60 p-3.5">
+            <div>
+              <p className="text-sm font-medium text-zinc-100">
+                System Equalizer
+              </p>
+              <p className="mt-0.5 text-xs text-zinc-400">
+                {isAndroid
+                  ? 'Launch Android system audio effects and equalizer.'
+                  : 'Available on Android devices using the native audio session.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={!inTauri || !isAndroid || busy}
+              onClick={() => void openEqualizer()}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/10 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <Sliders className="h-4 w-4 text-emerald-400" />
+              <span>Open System Equalizer</span>
+            </button>
+          </div>
+
+          <div className="flex flex-col justify-between gap-3 rounded-xl border border-white/10 bg-zinc-950/60 p-3.5">
+            <div>
+              <p className="text-sm font-medium text-zinc-100">
+                Battery Optimization
+              </p>
+              <p className="mt-0.5 text-xs text-zinc-400">
+                Allow unrestricted background usage to prevent Vivo/FuntouchOS
+                or OEM battery savers from stopping playback when the screen
+                turns off.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={!inTauri || !isAndroid || busy}
+              onClick={() => void openBatteryOptimization()}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/10 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <BatteryCharging className="h-4 w-4 text-emerald-400" />
+              <span>Disable Battery Optimization</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-col justify-between gap-3 rounded-xl border border-white/10 bg-zinc-950/60 p-3.5 sm:flex-row sm:items-center">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-zinc-100">
+              yt-dlp Fallback Engine
+            </p>
+            <p className="text-xs text-zinc-400">
+              {isAndroid
+                ? 'Update the embedded Android yt-dlp extractor for reliable stream resolution.'
+                : 'Built-in Android yt-dlp updater is available on Android devices.'}
+            </p>
+            {ytdlpStatus && (
+              <p className="mt-1 font-mono text-xs text-emerald-300">
+                {ytdlpStatus}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={!inTauri || !isAndroid || busy}
+            onClick={() => void updateYtDlp()}
+            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl border border-white/10 bg-zinc-900 px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <RefreshCw className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} />
+            <span>Update yt-dlp</span>
+          </button>
+        </div>
+      </section>
+
+      {/* YouTube Music Account */}
+      <section className="space-y-4 rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <KeyRound className="h-4 w-4 text-emerald-400" />
+            <h2 className="text-base font-semibold text-zinc-100">
+              YouTube Music Account
+            </h2>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
+              hasYtmusicCookie
+                ? 'bg-emerald-500/20 text-emerald-300'
+                : 'bg-zinc-800 text-zinc-400'
+            }`}
+          >
+            {hasYtmusicCookie && <CheckCircle2 className="h-3.5 w-3.5" />}
+            <span>{hasYtmusicCookie ? 'Signed in' : 'Anonymous mode'}</span>
+          </span>
+        </div>
+
+        <p className="text-xs text-zinc-400">
+          Sign in to fetch your personal YouTube Music playlists for offline
+          download and reduce YouTube bot-check interruptions during playback.
+        </p>
+
+        {isAndroid && (
+          <div className="flex flex-wrap gap-2.5">
+            {!hasYtmusicCookie ? (
+              <button
+                type="button"
+                disabled={!inTauri || busy}
+                onClick={() => void handleSignIn()}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-45"
+              >
+                <LogIn className="h-4 w-4" />
+                <span>Sign in to YouTube Music</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('library')}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400"
+                >
+                  <ListMusic className="h-4 w-4" />
+                  <span>Browse YouTube Playlists</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!inTauri || busy}
+                  onClick={() => void handleClearCookie()}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 transition hover:bg-red-500/20 disabled:opacity-40"
+                >
+                  <LogOut className="h-4 w-4" />
+                  <span>Sign Out</span>
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
+        <form
+          onSubmit={(e) => void handleSaveCookie(e)}
+          className="space-y-2"
+        >
+          {isAndroid && (
+            <p className="text-[11px] font-medium text-zinc-500">
+              Or paste Cookie header manually
+            </p>
+          )}
+          <div className="flex flex-col gap-2.5 sm:flex-row">
+            <div className="relative flex-1">
+              <input
+                type={showCookie ? 'text' : 'password'}
+                value={cookieInput}
+                onChange={(e) => setCookieInput(e.target.value)}
+                placeholder="Paste YouTube Music Cookie header..."
+                className="min-h-[44px] w-full rounded-xl border border-white/10 bg-zinc-950 py-2 pl-3.5 pr-11 text-sm text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-emerald-500/60"
+              />
+              <button
+                type="button"
+                aria-label={showCookie ? 'Hide cookie' : 'Show cookie'}
+                onClick={() => setShowCookie((prev) => !prev)}
+                className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+              >
+                {showCookie ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+
+            <button
+              type="submit"
+              disabled={!inTauri || !cookieInput.trim() || busy}
+              className="min-h-[44px] rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
+            >
+              Save Cookie
+            </button>
+
+            {hasYtmusicCookie && (
+              <button
+                type="button"
+                disabled={!inTauri || busy}
+                onClick={() => void handleClearCookie()}
+                className="min-h-[44px] rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 transition hover:bg-red-500/20 disabled:opacity-40"
+              >
+                Clear Cookie
+              </button>
+            )}
+          </div>
+        </form>
+      </section>
+
+      {/* Storage */}
+      <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
+        <div className="flex items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+            <HardDrive className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-semibold text-zinc-100">Storage</h2>
+            <p className="text-xs text-zinc-400">
+              {storageStats.downloadedTracks} downloaded ·{' '}
+              {storageStats.cachedTracks} cached ·{' '}
+              {formatBytes(storageStats.totalBytes)} used
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {confirmClearStorage ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  void clearAllDownloads();
+                  setConfirmClearStorage(false);
+                }}
+                className="min-h-[44px] rounded-xl bg-red-500 px-4 py-2 text-xs font-semibold text-white transition hover:bg-red-400"
+              >
+                Confirm Delete All
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmClearStorage(false)}
+                className="min-h-[44px] rounded-xl border border-white/10 bg-zinc-800 px-3.5 py-2 text-xs text-zinc-200"
+              >
+                Cancel
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={storageStats.totalBytes === 0 && storageStats.downloadedTracks === 0}
+              onClick={() => setConfirmClearStorage(true)}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 transition hover:bg-red-500/20 disabled:opacity-40"
+            >
+              <Trash2 className="h-4 w-4" />
+              <span>Clear All Downloads</span>
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* Library Backup & Restore (JSON) */}
+      <section className="space-y-4 rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+              {offlineMode ? (
+                <WifiOff className="h-5 w-5" />
+              ) : (
+                <FileJson className="h-5 w-5" />
+              )}
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-zinc-100">
+                Playlists &amp; Likes Backup
+              </h2>
+              <p className="text-xs text-zinc-400">
+                Export or restore local playlists and liked songs as JSON across devices or fresh installs.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {isAndroid && (
+              <button
+                type="button"
+                disabled={!inTauri || backupBusy || importingFolder}
+                onClick={() => void handleImportAudioFolder()}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-40"
+              >
+                <FolderPlus className="h-4 w-4" />
+                <span>
+                  {importingFolder ? 'Importing Folder...' : 'Import Audio Folder'}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={!inTauri || backupBusy}
+              onClick={() => void handleExportBackup()}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
+            >
+              <Download className="h-4 w-4" />
+              <span>Export JSON</span>
+            </button>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={(e) => void handleImportFile(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={!inTauri || backupBusy}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-zinc-950 px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-40"
+            >
+              <Upload className="h-4 w-4" />
+              <span>Import File</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowImportPaste((prev) => !prev)}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-zinc-950 px-3.5 py-2 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800"
+            >
+              <span>{showImportPaste ? 'Hide Paste' : 'Paste JSON'}</span>
+            </button>
+          </div>
+        </div>
+
+        {showImportPaste && (
+          <div className="space-y-2 rounded-xl border border-white/10 bg-zinc-950 p-3">
+            <textarea
+              value={importJsonInput}
+              onChange={(e) => setImportJsonInput(e.target.value)}
+              rows={5}
+              placeholder="Paste exported AGMusic backup JSON here..."
+              className="w-full rounded-lg border border-white/10 bg-zinc-900 p-2.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-emerald-500/60"
+            />
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={!inTauri || backupBusy || !importJsonInput.trim()}
+                onClick={() => void runImportBackup(importJsonInput)}
+                className="min-h-[40px] rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
+              >
+                Import Pasted Backup
+              </button>
+            </div>
+          </div>
+        )}
+
+        {backupJsonPreview && (
+          <div className="space-y-2 rounded-xl border border-white/10 bg-zinc-950 p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-zinc-300">
+                Exported Backup JSON (copied to clipboard)
+              </span>
+              <button
+                type="button"
+                onClick={() => setBackupJsonPreview(null)}
+                className="text-xs text-zinc-400 hover:text-zinc-200"
+              >
+                Close
+              </button>
+            </div>
+            <textarea
+              readOnly
+              value={backupJsonPreview}
+              rows={4}
+              onFocus={(e) => e.currentTarget.select()}
+              className="w-full rounded-lg border border-white/10 bg-zinc-900 p-2 font-mono text-[11px] text-zinc-300 outline-none"
+            />
+          </div>
+        )}
+      </section>
+
+      {/* App Updates */}
+      <section className="space-y-3 rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+              <ArrowUpCircle className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-zinc-100">
+                App Updates
+              </h2>
+              <p className="text-xs text-zinc-400">
+                Current: v{updateInfo?.currentVersion ?? '0.1.0'} ·{' '}
+                {updateStatusMessage ??
+                  'Automatic updates across Android, Linux, and Windows'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={!inTauri || updateChecking || updateInstalling}
+              onClick={() => void checkForUpdates(false)}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-zinc-950 px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-45"
+            >
+              {updateChecking ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <RefreshCw className="h-4 w-4" />
+              )}
+              <span>
+                {updateChecking ? 'Checking...' : 'Check for Updates'}
+              </span>
+            </button>
+
+            {updateInfo?.available && (
+              <button
+                type="button"
+                disabled={!inTauri || updateInstalling}
+                onClick={() => void installUpdate()}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-45"
+              >
+                {updateInstalling ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Download className="h-4 w-4" />
+                )}
+                <span>
+                  {updateInstalling
+                    ? 'Installing...'
+                    : `Install v${updateInfo.latestVersion ?? 'latest'}`}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {updateInfo?.available && updateInfo.notes && (
+          <div className="rounded-xl border border-emerald-500/20 bg-zinc-950/70 p-3 text-xs text-zinc-300 whitespace-pre-wrap">
+            {updateInfo.notes}
+          </div>
+        )}
+      </section>
+
+      {/* Embedded Plugins Manager */}
+      <section className="rounded-2xl border border-white/10 bg-zinc-900/40">
+        <PluginsView />
+      </section>
+    </div>
+  );
+}
