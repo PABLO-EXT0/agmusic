@@ -72,10 +72,10 @@ function QualitySelector({
   return (
     <div className="flex flex-col justify-between gap-3 py-3 sm:flex-row sm:items-center">
       <div>
-        <p className="text-sm font-medium text-zinc-100">{label}</p>
-        <p className="text-xs text-zinc-400">{description}</p>
+        <p className="text-sm font-medium text-fg">{label}</p>
+        <p className="text-xs text-muted">{description}</p>
       </div>
-      <div className="inline-flex rounded-xl border border-white/10 bg-zinc-950 p-1">
+      <div className="inline-flex rounded-lg border border-line bg-page p-1">
         {QUALITY_OPTIONS.map((option) => {
           const active = value === option.value;
           return (
@@ -86,8 +86,8 @@ function QualitySelector({
               onClick={() => onChange(option.value)}
               className={`min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                 active
-                  ? 'bg-emerald-500 text-zinc-950'
-                  : 'text-zinc-300 hover:bg-zinc-900'
+                  ? 'bg-accent text-page'
+                  : 'text-muted hover:bg-panel'
               }`}
             >
               {option.label}
@@ -128,8 +128,8 @@ function ExtensionSourceSection() {
   };
 
   return (
-    <section className="space-y-3 rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
-      <h2 className="text-base font-semibold text-zinc-100">
+    <section className="space-y-3 rounded-lg border border-line bg-panel p-4 md:p-5">
+      <h2 className="text-base font-semibold text-fg">
         High-bitrate source (extension)
       </h2>
       <ToggleRow
@@ -145,13 +145,13 @@ function ExtensionSourceSection() {
         {servers.map((url) => (
           <li
             key={url}
-            className="flex items-center justify-between gap-2 rounded-lg bg-zinc-800/60 px-3 py-2 text-xs text-zinc-200"
+            className="flex items-center justify-between gap-2 rounded-lg bg-raised px-3 py-2 text-xs text-fg"
           >
             <span className="truncate">{url}</span>
             <button
               type="button"
               onClick={() => saveServers(servers.filter((u) => u !== url))}
-              className="shrink-0 text-zinc-400 hover:text-red-400"
+              className="shrink-0 text-muted hover:text-red-400"
             >
               Remove
             </button>
@@ -165,12 +165,12 @@ function ExtensionSourceSection() {
           onKeyDown={(e) => e.key === 'Enter' && add()}
           aria-label="Extension server URL"
           placeholder="https://your-worker.workers.dev"
-          className="min-w-0 flex-1 rounded-lg border border-white/10 bg-zinc-950 px-3 py-2 text-sm text-zinc-100"
+          className="min-w-0 flex-1 rounded-lg border border-line bg-page px-3 py-2 text-sm text-fg"
         />
         <button
           type="button"
           onClick={add}
-          className="rounded-lg bg-emerald-500 px-3 py-2 text-sm font-medium text-black"
+          className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-black"
         >
           Add server
         </button>
@@ -193,8 +193,8 @@ function ToggleRow({
   return (
     <div className="flex items-center justify-between gap-4 py-3">
       <div>
-        <p className="text-sm font-medium text-zinc-100">{label}</p>
-        <p className="text-xs text-zinc-400">{description}</p>
+        <p className="text-sm font-medium text-fg">{label}</p>
+        <p className="text-xs text-muted">{description}</p>
       </div>
       <button
         type="button"
@@ -202,7 +202,7 @@ function ToggleRow({
         aria-checked={checked}
         onClick={() => onChange(!checked)}
         className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition ${
-          checked ? 'bg-emerald-500' : 'bg-zinc-700'
+          checked ? 'bg-accent' : 'bg-raised'
         }`}
       >
         <span
@@ -407,20 +407,20 @@ export function SettingsView() {
   return (
     <div className="mx-auto max-w-4xl space-y-6 p-4 md:p-6">
       <div>
-        <h1 className="text-xl font-bold tracking-tight text-zinc-100">
+        <h1 className="text-xl font-semibold tracking-tight text-fg">
           Settings
         </h1>
-        <p className="text-xs text-zinc-400">
+        <p className="text-xs text-muted">
           Configure streaming quality, playback behavior, system tools, account
           cookies, and plugins.
         </p>
       </div>
 
       {/* Audio Quality & Playback */}
-      <section className="rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
+      <section className="rounded-lg border border-line bg-panel p-4 md:p-5">
         <div className="mb-2 flex items-center gap-2">
-          <Volume2 className="h-4 w-4 text-emerald-400" />
-          <h2 className="text-base font-semibold text-zinc-100">
+          <Volume2 className="h-4 w-4 text-accent" />
+          <h2 className="text-base font-semibold text-fg">
             Audio Quality &amp; Playback
           </h2>
         </div>
@@ -477,12 +477,12 @@ export function SettingsView() {
 
           <div className="flex flex-col justify-between gap-3 py-3 sm:flex-row sm:items-center">
             <div>
-              <p className="text-sm font-medium text-zinc-100">Playback Speed</p>
-              <p className="text-xs text-zinc-400">
+              <p className="text-sm font-medium text-fg">Playback Speed</p>
+              <p className="text-xs text-muted">
                 Adjust audio tempo without changing pitch.
               </p>
             </div>
-            <div className="inline-flex flex-wrap gap-1 rounded-xl border border-white/10 bg-zinc-950 p-1">
+            <div className="inline-flex flex-wrap gap-1 rounded-lg border border-line bg-page p-1">
               {SPEED_OPTIONS.map((option) => {
                 const active = Math.abs(playbackSpeed - option.value) < 0.01;
                 return (
@@ -493,8 +493,8 @@ export function SettingsView() {
                     onClick={() => void setPlaybackSpeed(option.value)}
                     className={`min-h-[38px] rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
                       active
-                        ? 'bg-emerald-500 text-zinc-950'
-                        : 'text-zinc-300 hover:bg-zinc-900'
+                        ? 'bg-accent text-page'
+                        : 'text-muted hover:bg-panel'
                     }`}
                   >
                     {option.label}
@@ -507,28 +507,28 @@ export function SettingsView() {
       </section>
 
       {/* Android & Platform System Tools */}
-      <section className="space-y-4 rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
+      <section className="space-y-4 rounded-lg border border-line bg-panel p-4 md:p-5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Sliders className="h-4 w-4 text-emerald-400" />
-            <h2 className="text-base font-semibold text-zinc-100">
+            <Sliders className="h-4 w-4 text-accent" />
+            <h2 className="text-base font-semibold text-fg">
               Android &amp; System Tools
             </h2>
           </div>
           {!isAndroid && (
-            <span className="rounded-full bg-zinc-800 px-2.5 py-0.5 text-[11px] text-zinc-400">
+            <span className="rounded-full bg-raised px-2.5 py-0.5 text-[11px] text-muted">
               Desktop Mode
             </span>
           )}
         </div>
 
         <div className={`grid gap-3 ${isAndroid ? 'sm:grid-cols-2' : ''}`}>
-          <div className="flex flex-col justify-between gap-3 rounded-xl border border-white/10 bg-zinc-950/60 p-3.5">
+          <div className="flex flex-col justify-between gap-3 rounded-lg border border-line bg-page p-3.5">
             <div>
-              <p className="text-sm font-medium text-zinc-100">
+              <p className="text-sm font-medium text-fg">
                 {isAndroid ? 'System Equalizer' : 'Desktop Equalizer'}
               </p>
-              <p className="mt-0.5 text-xs text-zinc-400">
+              <p className="mt-0.5 text-xs text-muted">
                 {isAndroid
                   ? 'Launch Android system audio effects and equalizer.'
                   : 'Open the 5-band live WebAudio equalizer and presets.'}
@@ -544,20 +544,20 @@ export function SettingsView() {
                   setEqOpen(true);
                 }
               }}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/10 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-line bg-panel px-3.5 py-2 text-xs font-medium text-fg transition hover:bg-raised disabled:cursor-not-allowed disabled:opacity-45"
             >
-              <Sliders className="h-4 w-4 text-emerald-400" />
+              <Sliders className="h-4 w-4 text-accent" />
               <span>{isAndroid ? 'Open System Equalizer' : 'Open Equalizer'}</span>
             </button>
           </div>
 
           {isAndroid && (
-            <div className="flex flex-col justify-between gap-3 rounded-xl border border-white/10 bg-zinc-950/60 p-3.5">
+            <div className="flex flex-col justify-between gap-3 rounded-lg border border-line bg-page p-3.5">
               <div>
-                <p className="text-sm font-medium text-zinc-100">
+                <p className="text-sm font-medium text-fg">
                   Battery Optimization
                 </p>
-                <p className="mt-0.5 text-xs text-zinc-400">
+                <p className="mt-0.5 text-xs text-muted">
                   Allow unrestricted background usage to prevent Vivo/FuntouchOS
                   or OEM battery savers from stopping playback when the screen
                   turns off.
@@ -567,27 +567,27 @@ export function SettingsView() {
                 type="button"
                 disabled={!inTauri || busy}
                 onClick={() => void openBatteryOptimization()}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/10 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-line bg-panel px-3.5 py-2 text-xs font-medium text-fg transition hover:bg-raised disabled:cursor-not-allowed disabled:opacity-45"
               >
-                <BatteryCharging className="h-4 w-4 text-emerald-400" />
+                <BatteryCharging className="h-4 w-4 text-accent" />
                 <span>Disable Battery Optimization</span>
               </button>
             </div>
           )}
         </div>
 
-        <div className="flex flex-col justify-between gap-3 rounded-xl border border-white/10 bg-zinc-950/60 p-3.5 sm:flex-row sm:items-center">
+        <div className="flex flex-col justify-between gap-3 rounded-lg border border-line bg-page p-3.5 sm:flex-row sm:items-center">
           <div className="min-w-0">
-            <p className="text-sm font-medium text-zinc-100">
+            <p className="text-sm font-medium text-fg">
               yt-dlp Fallback Engine
             </p>
-            <p className="text-xs text-zinc-400">
+            <p className="text-xs text-muted">
               {isAndroid
                 ? 'Update the embedded Android yt-dlp extractor for reliable stream resolution.'
                 : 'Download or update the standalone yt-dlp fallback binary for reliable stream resolution.'}
             </p>
             {ytdlpStatus && (
-              <p className="mt-1 font-mono text-xs text-emerald-300">
+              <p className="mt-1 font-mono text-xs text-accent">
                 {ytdlpStatus}
               </p>
             )}
@@ -596,7 +596,7 @@ export function SettingsView() {
             type="button"
             disabled={!inTauri || busy}
             onClick={() => void updateYtDlp()}
-            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl border border-white/10 bg-zinc-900 px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-lg border border-line bg-panel px-4 py-2 text-xs font-medium text-fg transition hover:bg-raised disabled:cursor-not-allowed disabled:opacity-45"
           >
             <RefreshCw className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} />
             <span>Update yt-dlp</span>
@@ -607,19 +607,19 @@ export function SettingsView() {
       <ExtensionSourceSection />
 
       {/* YouTube Music Account */}
-      <section className="space-y-4 rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
+      <section className="space-y-4 rounded-lg border border-line bg-panel p-4 md:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <KeyRound className="h-4 w-4 text-emerald-400" />
-            <h2 className="text-base font-semibold text-zinc-100">
+            <KeyRound className="h-4 w-4 text-accent" />
+            <h2 className="text-base font-semibold text-fg">
               YouTube Music Account
             </h2>
           </div>
           <span
             className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
               hasYtmusicCookie
-                ? 'bg-emerald-500/20 text-emerald-300'
-                : 'bg-zinc-800 text-zinc-400'
+                ? 'bg-accent/15 text-accent'
+                : 'bg-raised text-muted'
             }`}
           >
             {hasYtmusicCookie && <CheckCircle2 className="h-3.5 w-3.5" />}
@@ -627,7 +627,7 @@ export function SettingsView() {
           </span>
         </div>
 
-        <p className="text-xs text-zinc-400">
+        <p className="text-xs text-muted">
           Sign in to fetch your personal YouTube Music playlists for offline
           download and reduce YouTube bot-check interruptions during playback.
         </p>
@@ -638,7 +638,7 @@ export function SettingsView() {
               type="button"
               disabled={!inTauri || busy}
               onClick={() => void handleSignIn()}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-45"
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-page transition disabled:opacity-45"
             >
               <LogIn className="h-4 w-4" />
               <span>Sign in to YouTube Music</span>
@@ -648,7 +648,7 @@ export function SettingsView() {
               <button
                 type="button"
                 onClick={() => setActiveTab('library')}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400"
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-page transition"
               >
                 <ListMusic className="h-4 w-4" />
                 <span>Browse YouTube Playlists</span>
@@ -657,7 +657,7 @@ export function SettingsView() {
                 type="button"
                 disabled={!inTauri || busy}
                 onClick={() => void handleClearCookie()}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 transition hover:bg-red-500/20 disabled:opacity-40"
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 transition hover:bg-red-500/20 disabled:opacity-40"
               >
                 <LogOut className="h-4 w-4" />
                 <span>Sign Out</span>
@@ -670,7 +670,7 @@ export function SettingsView() {
           onSubmit={(e) => void handleSaveCookie(e)}
           className="space-y-2"
         >
-          <p className="text-[11px] font-medium text-zinc-500">
+          <p className="text-[11px] font-medium text-muted">
             Or paste Cookie header manually
           </p>
           <div className="flex flex-col gap-2.5 sm:flex-row">
@@ -680,13 +680,13 @@ export function SettingsView() {
                 value={cookieInput}
                 onChange={(e) => setCookieInput(e.target.value)}
                 placeholder="Paste YouTube Music Cookie header..."
-                className="min-h-[44px] w-full rounded-xl border border-white/10 bg-zinc-950 py-2 pl-3.5 pr-11 text-sm text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-emerald-500/60"
+                className="min-h-[44px] w-full rounded-lg border border-line bg-page py-2 pl-3.5 pr-11 text-sm text-fg placeholder:text-muted outline-none focus:border-accent/60"
               />
               <button
                 type="button"
                 aria-label={showCookie ? 'Hide cookie' : 'Show cookie'}
                 onClick={() => setShowCookie((prev) => !prev)}
-                className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-muted hover:bg-raised hover:text-fg"
               >
                 {showCookie ? (
                   <EyeOff className="h-4 w-4" />
@@ -699,7 +699,7 @@ export function SettingsView() {
             <button
               type="submit"
               disabled={!inTauri || !cookieInput.trim() || busy}
-              className="min-h-[44px] rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
+              className="min-h-[44px] rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-page transition disabled:opacity-40"
             >
               Save Cookie
             </button>
@@ -709,7 +709,7 @@ export function SettingsView() {
                 type="button"
                 disabled={!inTauri || busy}
                 onClick={() => void handleClearCookie()}
-                className="min-h-[44px] rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 transition hover:bg-red-500/20 disabled:opacity-40"
+                className="min-h-[44px] rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 transition hover:bg-red-500/20 disabled:opacity-40"
               >
                 Clear Cookie
               </button>
@@ -719,14 +719,14 @@ export function SettingsView() {
       </section>
 
       {/* Storage */}
-      <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
+      <section className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-line bg-panel p-4 md:p-5">
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+          <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-accent/15 text-accent">
             <HardDrive className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-base font-semibold text-zinc-100">Storage</h2>
-            <p className="text-xs text-zinc-400">
+            <h2 className="text-base font-semibold text-fg">Storage</h2>
+            <p className="text-xs text-muted">
               {storageStats.downloadedTracks} downloaded ·{' '}
               {storageStats.cachedTracks} cached ·{' '}
               {formatBytes(storageStats.totalBytes)} used
@@ -743,14 +743,14 @@ export function SettingsView() {
                   void clearAllDownloads();
                   setConfirmClearStorage(false);
                 }}
-                className="min-h-[44px] rounded-xl bg-red-500 px-4 py-2 text-xs font-semibold text-white transition hover:bg-red-400"
+                className="min-h-[44px] rounded-lg bg-red-500 px-4 py-2 text-xs font-semibold text-fg transition hover:bg-red-400"
               >
                 Confirm Delete All
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmClearStorage(false)}
-                className="min-h-[44px] rounded-xl border border-white/10 bg-zinc-800 px-3.5 py-2 text-xs text-zinc-200"
+                className="min-h-[44px] rounded-lg border border-line bg-raised px-3.5 py-2 text-xs text-fg"
               >
                 Cancel
               </button>
@@ -760,7 +760,7 @@ export function SettingsView() {
               type="button"
               disabled={storageStats.totalBytes === 0 && storageStats.downloadedTracks === 0}
               onClick={() => setConfirmClearStorage(true)}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 transition hover:bg-red-500/20 disabled:opacity-40"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 transition hover:bg-red-500/20 disabled:opacity-40"
             >
               <Trash2 className="h-4 w-4" />
               <span>Clear All Downloads</span>
@@ -770,10 +770,10 @@ export function SettingsView() {
       </section>
 
       {/* Library Backup & Restore (JSON) */}
-      <section className="space-y-4 rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
+      <section className="space-y-4 rounded-lg border border-line bg-panel p-4 md:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+            <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-accent/15 text-accent">
               {offlineMode ? (
                 <WifiOff className="h-5 w-5" />
               ) : (
@@ -781,10 +781,10 @@ export function SettingsView() {
               )}
             </div>
             <div>
-              <h2 className="text-base font-semibold text-zinc-100">
+              <h2 className="text-base font-semibold text-fg">
                 Playlists &amp; Likes Backup
               </h2>
-              <p className="text-xs text-zinc-400">
+              <p className="text-xs text-muted">
                 Export or restore local playlists and liked songs as JSON across devices or fresh installs.
               </p>
             </div>
@@ -795,7 +795,7 @@ export function SettingsView() {
               type="button"
               disabled={!inTauri || backupBusy || importingFolder}
               onClick={() => void handleImportAudioFolder()}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-40"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-accent/40 bg-accent/15 px-4 py-2 text-xs font-semibold text-accent transition/15 disabled:opacity-40"
             >
               <FolderPlus className="h-4 w-4" />
               <span>
@@ -806,7 +806,7 @@ export function SettingsView() {
               type="button"
               disabled={!inTauri || backupBusy}
               onClick={() => void handleExportBackup()}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-page transition disabled:opacity-40"
             >
               <Download className="h-4 w-4" />
               <span>Export JSON</span>
@@ -823,7 +823,7 @@ export function SettingsView() {
               type="button"
               disabled={!inTauri || backupBusy}
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-zinc-950 px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-40"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-line bg-page px-4 py-2 text-xs font-medium text-fg transition hover:bg-raised disabled:opacity-40"
             >
               <Upload className="h-4 w-4" />
               <span>Import File</span>
@@ -832,7 +832,7 @@ export function SettingsView() {
             <button
               type="button"
               onClick={() => setShowImportPaste((prev) => !prev)}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-zinc-950 px-3.5 py-2 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-line bg-page px-3.5 py-2 text-xs font-medium text-muted transition hover:bg-raised"
             >
               <span>{showImportPaste ? 'Hide Paste' : 'Paste JSON'}</span>
             </button>
@@ -840,20 +840,20 @@ export function SettingsView() {
         </div>
 
         {showImportPaste && (
-          <div className="space-y-2 rounded-xl border border-white/10 bg-zinc-950 p-3">
+          <div className="space-y-2 rounded-lg border border-line bg-page p-3">
             <textarea
               value={importJsonInput}
               onChange={(e) => setImportJsonInput(e.target.value)}
               rows={5}
               placeholder="Paste exported AGMusic backup JSON here..."
-              className="w-full rounded-lg border border-white/10 bg-zinc-900 p-2.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-emerald-500/60"
+              className="w-full rounded-lg border border-line bg-panel p-2.5 font-mono text-xs text-fg placeholder:text-muted outline-none focus:border-accent/60"
             />
             <div className="flex justify-end">
               <button
                 type="button"
                 disabled={!inTauri || backupBusy || !importJsonInput.trim()}
                 onClick={() => void runImportBackup(importJsonInput)}
-                className="min-h-[40px] rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
+                className="min-h-[40px] rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-page transition disabled:opacity-40"
               >
                 Import Pasted Backup
               </button>
@@ -862,15 +862,15 @@ export function SettingsView() {
         )}
 
         {backupJsonPreview && (
-          <div className="space-y-2 rounded-xl border border-white/10 bg-zinc-950 p-3">
+          <div className="space-y-2 rounded-lg border border-line bg-page p-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-zinc-300">
+              <span className="text-xs font-medium text-muted">
                 Exported Backup JSON (copied to clipboard)
               </span>
               <button
                 type="button"
                 onClick={() => setBackupJsonPreview(null)}
-                className="text-xs text-zinc-400 hover:text-zinc-200"
+                className="text-xs text-muted hover:text-fg"
               >
                 Close
               </button>
@@ -880,24 +880,24 @@ export function SettingsView() {
               value={backupJsonPreview}
               rows={4}
               onFocus={(e) => e.currentTarget.select()}
-              className="w-full rounded-lg border border-white/10 bg-zinc-900 p-2 font-mono text-[11px] text-zinc-300 outline-none"
+              className="w-full rounded-lg border border-line bg-panel p-2 font-mono text-[11px] text-muted outline-none"
             />
           </div>
         )}
       </section>
 
       {/* Cloud Sync (Private GitHub Gist) */}
-      <section className="space-y-4 rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
+      <section className="space-y-4 rounded-lg border border-line bg-panel p-4 md:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+            <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-accent/15 text-accent">
               <Cloud className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-zinc-100">
+              <h2 className="text-base font-semibold text-fg">
                 Cloud Sync across Devices
               </h2>
-              <p className="text-xs text-zinc-400">
+              <p className="text-xs text-muted">
                 Sync playlists, liked songs, and downloaded tracks across your phone and laptops using a private GitHub Gist on your own account.
               </p>
             </div>
@@ -906,8 +906,8 @@ export function SettingsView() {
           <span
             className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
               syncStatus.configured
-                ? 'border border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
-                : 'border border-white/10 bg-zinc-950 text-zinc-400'
+                ? 'border border-accent/30 bg-accent/15 text-accent'
+                : 'border border-line bg-page text-muted'
             }`}
           >
             {syncStatus.configured
@@ -918,7 +918,7 @@ export function SettingsView() {
 
         {syncStatus.configured ? (
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-zinc-950/70 px-3.5 py-2.5 text-xs text-zinc-300">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-page px-3.5 py-2.5 text-xs text-muted">
               <span>
                 {syncStatus.syncedPlaylistsCount} playlists ·{' '}
                 {syncStatus.syncedDownloadsCount} synced downloads
@@ -927,12 +927,12 @@ export function SettingsView() {
                   : ''}
               </span>
               {syncStatus.lastError && (
-                <span className="text-amber-300">{syncStatus.lastError}</span>
+                <span className="text-accent">{syncStatus.lastError}</span>
               )}
             </div>
 
             <div className="grid gap-2.5 sm:grid-cols-2">
-              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-zinc-950/50 px-3.5 py-2.5 text-xs text-zinc-200">
+              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-line bg-page px-3.5 py-2.5 text-xs text-fg">
                 <span>Auto-download synced tracks</span>
                 <input
                   type="checkbox"
@@ -943,11 +943,11 @@ export function SettingsView() {
                       syncStatus.wifiOnlyDownloads,
                     )
                   }
-                  className="h-4 w-4 accent-emerald-500"
+                  className="h-4 w-4 accent-accent"
                 />
               </label>
 
-              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-zinc-950/50 px-3.5 py-2.5 text-xs text-zinc-200">
+              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-line bg-page px-3.5 py-2.5 text-xs text-fg">
                 <span>Download over Wi-Fi only</span>
                 <input
                   type="checkbox"
@@ -959,7 +959,7 @@ export function SettingsView() {
                       e.target.checked,
                     )
                   }
-                  className="h-4 w-4 accent-emerald-500 disabled:opacity-40"
+                  className="h-4 w-4 accent-accent disabled:opacity-40"
                 />
               </label>
             </div>
@@ -976,7 +976,7 @@ export function SettingsView() {
                     );
                   }
                 }}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-45"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-page transition disabled:opacity-45"
               >
                 {syncing ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -990,7 +990,7 @@ export function SettingsView() {
                 type="button"
                 disabled={!inTauri || syncing}
                 onClick={() => void disconnectSync()}
-                className="min-h-[44px] rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 transition hover:bg-red-500/20 disabled:opacity-45"
+                className="min-h-[44px] rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 transition hover:bg-red-500/20 disabled:opacity-45"
               >
                 Disconnect
               </button>
@@ -1030,7 +1030,7 @@ export function SettingsView() {
                     }
                     window.open(githubTokenUrl, '_blank', 'noopener,noreferrer');
                   }}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/25"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-accent/35 bg-accent/15 px-3 py-1.5 text-xs font-medium text-accent transition/15"
                 >
                   <span>Open GitHub Token Page (Browser)</span>
                   <ExternalLink className="h-3.5 w-3.5" />
@@ -1046,13 +1046,13 @@ export function SettingsView() {
                       .then(() => showToast('GitHub token URL copied to clipboard'))
                       .catch(() => {});
                   }}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/10 bg-zinc-950 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-line bg-page px-3 py-1.5 text-xs font-medium text-muted transition hover:bg-raised"
                 >
                   <Copy className="h-3.5 w-3.5" />
                   <span>Copy Link</span>
                 </button>
               </div>
-              <span className="text-[11px] text-zinc-500">
+              <span className="text-[11px] text-muted">
                 Opens your default browser (Google Sign-In &amp; Passkeys supported) · paste same token on each device
               </span>
             </div>
@@ -1064,13 +1064,13 @@ export function SettingsView() {
                   value={syncTokenInput}
                   onChange={(e) => setSyncTokenInput(e.target.value)}
                   placeholder="Paste GitHub Personal Access Token (ghp_...)"
-                  className="min-h-[44px] w-full rounded-xl border border-white/10 bg-zinc-950 py-2 pl-3.5 pr-11 text-sm text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-emerald-500/60"
+                  className="min-h-[44px] w-full rounded-lg border border-line bg-page py-2 pl-3.5 pr-11 text-sm text-fg placeholder:text-muted outline-none focus:border-accent/60"
                 />
                 <button
                   type="button"
                   aria-label={showSyncToken ? 'Hide token' : 'Show token'}
                   onClick={() => setShowSyncToken((prev) => !prev)}
-                  className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                  className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-muted hover:bg-raised hover:text-fg"
                 >
                   {showSyncToken ? (
                     <EyeOff className="h-4 w-4" />
@@ -1083,7 +1083,7 @@ export function SettingsView() {
               <button
                 type="submit"
                 disabled={!inTauri || !syncTokenInput.trim() || syncing}
-                className="min-h-[44px] rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
+                className="min-h-[44px] rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-page transition disabled:opacity-40"
               >
                 {syncing ? 'Connecting...' : 'Connect & Sync'}
               </button>
@@ -1093,17 +1093,17 @@ export function SettingsView() {
       </section>
 
       {/* App Updates */}
-      <section className="space-y-3 rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
+      <section className="space-y-3 rounded-lg border border-line bg-panel p-4 md:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+            <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-accent/15 text-accent">
               <ArrowUpCircle className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-zinc-100">
+              <h2 className="text-base font-semibold text-fg">
                 App Updates
               </h2>
-              <p className="text-xs text-zinc-400">
+              <p className="text-xs text-muted">
                 Current: v{updateInfo?.currentVersion ?? '0.1.0'} ·{' '}
                 {updateStatusMessage ??
                   'Automatic updates across Android, Linux, and Windows'}
@@ -1116,7 +1116,7 @@ export function SettingsView() {
               type="button"
               disabled={!inTauri || updateChecking || updateInstalling}
               onClick={() => void checkForUpdates(false)}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-zinc-950 px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-45"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-line bg-page px-4 py-2 text-xs font-medium text-fg transition hover:bg-raised disabled:opacity-45"
             >
               {updateChecking ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -1133,7 +1133,7 @@ export function SettingsView() {
                 type="button"
                 disabled={!inTauri || updateInstalling}
                 onClick={() => void installUpdate()}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-45"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-page transition disabled:opacity-45"
               >
                 {updateInstalling ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -1151,14 +1151,14 @@ export function SettingsView() {
         </div>
 
         {updateInfo?.available && updateInfo.notes && (
-          <div className="rounded-xl border border-emerald-500/20 bg-zinc-950/70 p-3 text-xs text-zinc-300 whitespace-pre-wrap">
+          <div className="rounded-lg border border-accent/20 bg-page p-3 text-xs text-muted whitespace-pre-wrap">
             {updateInfo.notes}
           </div>
         )}
       </section>
 
       {/* Embedded Plugins Manager */}
-      <section className="rounded-2xl border border-white/10 bg-zinc-900/40">
+      <section className="rounded-lg border border-line bg-panel">
         <PluginsView />
       </section>
 

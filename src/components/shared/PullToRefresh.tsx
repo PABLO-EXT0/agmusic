@@ -119,17 +119,17 @@ export function PullToRefresh({
           className="flex items-center justify-center overflow-hidden transition-[height] duration-150"
           style={{ height: refreshing ? 40 : Math.max(24, pullPx) }}
         >
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-900/95 px-3 py-1 text-xs font-medium text-zinc-200 shadow">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-panel px-3 py-1 text-xs font-medium text-fg shadow">
             {refreshing ? (
               <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
                 Refreshing...
               </>
             ) : (
               <>
                 <ArrowDown
                   className={`h-3.5 w-3.5 transition-transform ${
-                    readyToTrigger ? 'rotate-180 text-emerald-400' : 'text-zinc-400'
+                    readyToTrigger ? 'rotate-180 text-accent' : 'text-muted'
                   }`}
                 />
                 {readyToTrigger ? 'Release to refresh' : 'Pull to refresh'}

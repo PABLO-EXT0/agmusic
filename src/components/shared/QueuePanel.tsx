@@ -111,10 +111,10 @@ export function QueuePanel() {
 
   if (queue.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-zinc-900/40 px-4 py-12 text-center">
-        <ListMusic className="mb-2 h-8 w-8 text-zinc-500" />
-        <p className="text-sm font-medium text-zinc-300">Queue is empty</p>
-        <p className="mt-1 text-xs text-zinc-500">
+      <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-line bg-panel px-4 py-12 text-center">
+        <ListMusic className="mb-2 h-8 w-8 text-muted" />
+        <p className="text-sm font-medium text-muted">Queue is empty</p>
+        <p className="mt-1 text-xs text-muted">
           Play or enqueue tracks to build your up-next list.
         </p>
       </div>
@@ -124,13 +124,13 @@ export function QueuePanel() {
   return (
     <div className="space-y-2.5">
       <div className="flex items-center justify-between px-1">
-        <p className="text-xs font-medium text-zinc-400">
+        <p className="text-xs font-medium text-muted">
           {queue.length} {queue.length === 1 ? 'track' : 'tracks'} in queue
         </p>
         <button
           type="button"
           onClick={() => void clearQueue()}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs font-medium text-zinc-300 transition hover:bg-white/10 hover:text-white active:bg-white/15"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-white/5 px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-hover hover:text-fg active:bg-hover"
         >
           <Trash2 className="h-3.5 w-3.5" />
           Clear Queue
@@ -153,10 +153,10 @@ export function QueuePanel() {
                 transform: offsetX !== 0 ? `translateX(${offsetX}px)` : undefined,
                 transition: offsetX !== 0 ? 'none' : 'transform 180ms ease-out',
               }}
-              className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 transition ${
+              className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 transition ${
                 isActive
-                  ? 'border-emerald-500/30 bg-emerald-500/15'
-                  : 'border-transparent bg-zinc-900/60 hover:bg-zinc-800/70'
+                  ? 'border-accent/30 bg-accent/15'
+                  : 'border-transparent bg-panel hover:bg-raised'
               }`}
             >
               <button
@@ -171,15 +171,15 @@ export function QueuePanel() {
                 aria-current={isActive ? 'true' : undefined}
                 className="flex min-w-0 flex-1 items-center gap-3 text-left"
               >
-                <span className="flex w-5 shrink-0 items-center justify-center font-mono text-xs text-zinc-400">
+                <span className="flex w-5 shrink-0 items-center justify-center font-mono text-xs text-muted">
                   {isActive ? (
-                    <Volume2 className="h-4 w-4 text-emerald-400" />
+                    <Volume2 className="h-4 w-4 text-accent" />
                   ) : (
                     index + 1
                   )}
                 </span>
 
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-800">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-raised">
                   {track.artworkUrl ? (
                     <img
                       src={track.artworkUrl}
@@ -187,26 +187,26 @@ export function QueuePanel() {
                       className="h-full w-full object-cover"
                     />
                   ) : (
-                    <Music2 className="h-4 w-4 text-zinc-500" />
+                    <Music2 className="h-4 w-4 text-muted" />
                   )}
                 </div>
 
                 <div className="min-w-0">
                   <p
                     className={`truncate text-sm font-medium ${
-                      isActive ? 'text-emerald-300' : 'text-zinc-100'
+                      isActive ? 'text-accent' : 'text-fg'
                     }`}
                   >
                     {track.title}
                   </p>
-                  <p className="truncate text-xs text-zinc-400">
+                  <p className="truncate text-xs text-muted">
                     {track.artists.join(', ')}
                   </p>
                 </div>
               </button>
 
               <div className="flex shrink-0 items-center gap-1" data-queue-action="true">
-                <span className="mr-1 hidden font-mono text-xs text-zinc-400 sm:inline">
+                <span className="mr-1 hidden font-mono text-xs text-muted sm:inline">
                   {formatDurationMs(track.durationMs)}
                 </span>
 
@@ -215,7 +215,7 @@ export function QueuePanel() {
                   aria-label={`Move ${track.title} up`}
                   disabled={index === 0}
                   onClick={() => void reorderQueue(index, index - 1)}
-                  className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-white/10 hover:text-white disabled:opacity-30"
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-muted transition hover:bg-hover hover:text-fg disabled:opacity-30"
                 >
                   <ChevronUp className="h-4 w-4" />
                 </button>
@@ -225,7 +225,7 @@ export function QueuePanel() {
                   aria-label={`Move ${track.title} down`}
                   disabled={index === queue.length - 1}
                   onClick={() => void reorderQueue(index, index + 1)}
-                  className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-white/10 hover:text-white disabled:opacity-30"
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-muted transition hover:bg-hover hover:text-fg disabled:opacity-30"
                 >
                   <ChevronDown className="h-4 w-4" />
                 </button>
@@ -234,7 +234,7 @@ export function QueuePanel() {
                   type="button"
                   aria-label={`Remove ${track.title} from queue`}
                   onClick={() => void removeFromQueue(index)}
-                  className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-rose-500/20 hover:text-rose-300"
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-muted transition hover:bg-rose-500/20 hover:text-rose-300"
                 >
                   <X className="h-4 w-4" />
                 </button>

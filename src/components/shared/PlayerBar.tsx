@@ -156,7 +156,7 @@ export function PlayerBar() {
 
   const trackInfoContent = (
     <>
-      <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-zinc-800">
+      <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-raised">
         {track?.artworkUrl ? (
           <img
             src={track.artworkUrl}
@@ -164,20 +164,20 @@ export function PlayerBar() {
             className="h-full w-full object-cover"
           />
         ) : (
-          <Music2 className="h-5 w-5 text-zinc-500" />
+          <Music2 className="h-5 w-5 text-muted" />
         )}
       </div>
 
       <div className="min-w-0 flex-1 text-left">
-        <p className="truncate text-sm font-semibold text-zinc-100">
+        <p className="truncate text-sm font-semibold text-fg">
           {track ? track.title : 'Nothing playing'}
         </p>
-        <p className="truncate text-xs text-zinc-400">
+        <p className="truncate text-xs text-muted">
           {track ? track.artists.join(', ') : 'Select a track to start playback'}
         </p>
         {stream && (
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
-            <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-300">
+            <span className="rounded-md bg-accent/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent">
               {stream.resolverPluginId} · {stream.mimeType} · {stream.bitrate} kbps
             </span>
           </div>
@@ -187,7 +187,7 @@ export function PlayerBar() {
   );
 
   return (
-    <footer className="border-t border-white/10 bg-zinc-950/95 px-3 py-2.5 backdrop-blur-md md:px-5 md:py-3">
+    <footer className="border-t border-line bg-page px-3 py-2.5 md:px-5 md:py-3">
       <div className="mx-auto flex max-w-7xl flex-col gap-2.5 md:grid md:grid-cols-[1fr_1.4fr_1fr] md:items-center md:gap-4">
         {/* Track metadata & resolved stream badge */}
         <div className="flex min-w-0 items-center justify-between gap-3">
@@ -211,10 +211,10 @@ export function PlayerBar() {
                   swipeOffsetX !== 0 ? `translateX(${swipeOffsetX}px)` : undefined,
                 transition: swipeOffsetX !== 0 ? 'none' : 'transform 180ms ease-out',
               }}
-              className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-0.5 pr-1 text-left transition active:bg-zinc-900"
+              className="flex min-w-0 flex-1 items-center gap-3 rounded-lg py-0.5 pr-1 text-left transition active:bg-panel"
             >
               {trackInfoContent}
-              <ChevronUp className="h-4 w-4 shrink-0 text-zinc-400" />
+              <ChevronUp className="h-4 w-4 shrink-0 text-muted" />
             </button>
           ) : (
             <div className="flex min-w-0 items-center gap-3">
@@ -227,7 +227,7 @@ export function PlayerBar() {
               type="button"
               aria-label="Open lyrics"
               onClick={() => void fetchLyrics(track)}
-              className="rounded-lg p-2 text-zinc-400 hover:bg-zinc-800 hover:text-emerald-300"
+              className="rounded-lg p-2 text-muted hover:bg-raised hover:text-accent"
             >
               <MicVocal className="h-4 w-4" />
             </button>
@@ -244,8 +244,8 @@ export function PlayerBar() {
               onClick={() => void toggleShuffle()}
               className={`rounded-lg p-2 transition ${
                 playback.shuffle
-                  ? 'text-emerald-400'
-                  : 'text-zinc-400 hover:text-zinc-100'
+                  ? 'text-accent'
+                  : 'text-muted hover:text-fg'
               }`}
             >
               <Shuffle className="h-4 w-4" />
@@ -259,7 +259,7 @@ export function PlayerBar() {
                 void prev();
               }}
               disabled={!track}
-              className="rounded-lg p-2 text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-40"
+              className="rounded-lg p-2 text-fg transition hover:bg-raised disabled:opacity-40"
             >
               <SkipBack className="h-4 w-4 fill-current" />
             </button>
@@ -272,7 +272,7 @@ export function PlayerBar() {
                 void togglePlayPause();
               }}
               disabled={!track && playback.queue.length === 0}
-              className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-500 text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-accent text-page transition disabled:opacity-40"
             >
               {isLoading ? (
                 <Loader2 className="h-5 w-5 animate-spin" />
@@ -291,7 +291,7 @@ export function PlayerBar() {
                 void next();
               }}
               disabled={!track && playback.queue.length === 0}
-              className="rounded-lg p-2 text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-40"
+              className="rounded-lg p-2 text-fg transition hover:bg-raised disabled:opacity-40"
             >
               <SkipForward className="h-4 w-4 fill-current" />
             </button>
@@ -302,8 +302,8 @@ export function PlayerBar() {
               onClick={() => void cycleRepeatMode()}
               className={`rounded-lg p-2 transition ${
                 playback.repeatMode !== 'off'
-                  ? 'text-emerald-400'
-                  : 'text-zinc-400 hover:text-zinc-100'
+                  ? 'text-accent'
+                  : 'text-muted hover:text-fg'
               }`}
             >
               {playback.repeatMode === 'one' ? (
@@ -315,7 +315,7 @@ export function PlayerBar() {
           </div>
 
           <div className="flex w-full items-center gap-2">
-            <span className="w-10 text-right font-mono text-[11px] text-zinc-400">
+            <span className="w-10 text-right font-mono text-[11px] text-muted">
               {formatDurationMs(positionMs)}
             </span>
             <input
@@ -326,9 +326,9 @@ export function PlayerBar() {
               value={durationMs ? positionMs : 0}
               disabled={!track || durationMs === 0}
               onChange={(e) => void seek(Number(e.target.value))}
-              className="h-1.5 w-full cursor-pointer accent-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
+              className="h-1.5 w-full cursor-pointer accent-accent disabled:cursor-not-allowed disabled:opacity-40"
             />
-            <span className="w-10 font-mono text-[11px] text-zinc-400">
+            <span className="w-10 font-mono text-[11px] text-muted">
               {formatDurationMs(durationMs)}
             </span>
           </div>
@@ -344,8 +344,8 @@ export function PlayerBar() {
                   aria-label={isLiked ? 'Unlike track' : 'Like track'}
                   aria-pressed={isLiked}
                   onClick={() => void toggleLike(track)}
-                  className={`rounded-lg p-2 transition hover:bg-zinc-800 ${
-                    isLiked ? 'text-rose-500' : 'text-zinc-400 hover:text-rose-400'
+                  className={`rounded-lg p-2 transition hover:bg-raised ${
+                    isLiked ? 'text-rose-500' : 'text-muted hover:text-rose-400'
                   }`}
                 >
                   <Heart className={`h-4 w-4 ${isLiked ? 'fill-current' : ''}`} />
@@ -355,7 +355,7 @@ export function PlayerBar() {
                   type="button"
                   aria-label="Open lyrics"
                   onClick={() => void fetchLyrics(track)}
-                  className="rounded-lg p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-emerald-300"
+                  className="rounded-lg p-2 text-muted transition hover:bg-raised hover:text-accent"
                 >
                   <MicVocal className="h-4 w-4" />
                 </button>
@@ -366,7 +366,7 @@ export function PlayerBar() {
               type="button"
               aria-label={playback.volume === 0 ? 'Unmute' : 'Mute'}
               onClick={() => void changeVolume(playback.volume === 0 ? 0.8 : 0)}
-              className="rounded-lg p-1.5 text-zinc-400 transition hover:text-zinc-100"
+              className="rounded-lg p-1.5 text-muted transition hover:text-fg"
             >
               {playback.volume === 0 ? (
                 <VolumeX className="h-4 w-4" />
@@ -383,7 +383,7 @@ export function PlayerBar() {
               step={0.01}
               value={playback.volume}
               onChange={(e) => void changeVolume(Number(e.target.value))}
-              className="h-1.5 w-24 cursor-pointer accent-emerald-500"
+              className="h-1.5 w-24 cursor-pointer accent-accent"
             />
           </div>
         )}

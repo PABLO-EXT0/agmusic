@@ -117,12 +117,12 @@ export const TrackRow = memo(function TrackRow({
       onTouchMove={clearLongPress}
       onTouchEnd={clearLongPress}
       onTouchCancel={clearLongPress}
-      className={`group flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-2 transition ${
+      className={`group flex min-h-[44px] items-center justify-between gap-2 rounded-lg border px-2 transition ${
         compact ? 'py-1.5' : 'py-2'
       } ${
         isActive
-          ? 'border-emerald-500/30 bg-emerald-500/10'
-          : 'border-transparent hover:bg-zinc-800/60 active:bg-zinc-800/80'
+          ? 'border-accent/30 bg-accent/15'
+          : 'border-transparent hover:bg-raised active:bg-raised'
       }`}
     >
       <button
@@ -131,9 +131,9 @@ export const TrackRow = memo(function TrackRow({
         className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left"
       >
         {index !== undefined && (
-          <span className="flex w-6 shrink-0 items-center justify-center font-mono text-xs text-zinc-400">
+          <span className="flex w-6 shrink-0 items-center justify-center font-mono text-xs text-muted">
             {isActive ? (
-              <Volume2 className="h-4 w-4 text-emerald-400" />
+              <Volume2 className="h-4 w-4 text-accent" />
             ) : (
               index + 1
             )}
@@ -142,7 +142,7 @@ export const TrackRow = memo(function TrackRow({
 
         {showArtwork && (
           <div
-            className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-800 ${
+            className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-lg bg-raised ${
               compact ? 'h-10 w-10' : 'h-11 w-11'
             }`}
           >
@@ -154,11 +154,11 @@ export const TrackRow = memo(function TrackRow({
                 className="h-full w-full object-cover"
               />
             ) : (
-              <Music2 className="h-4 w-4 text-zinc-500" />
+              <Music2 className="h-4 w-4 text-muted" />
             )}
             {isActive && index === undefined && (
               <span className="absolute inset-0 flex items-center justify-center bg-black/50">
-                <Volume2 className="h-4 w-4 text-emerald-400" />
+                <Volume2 className="h-4 w-4 text-accent" />
               </span>
             )}
           </div>
@@ -168,25 +168,25 @@ export const TrackRow = memo(function TrackRow({
           <div className="flex items-center gap-1.5">
             <p
               className={`truncate text-sm font-medium ${
-                isActive ? 'text-emerald-300' : 'text-zinc-100'
+                isActive ? 'text-accent' : 'text-fg'
               }`}
             >
               {track.title}
             </p>
             {track.explicit && (
-              <span className="shrink-0 rounded bg-zinc-700 px-1 py-0.5 text-[10px] font-bold uppercase leading-none text-zinc-200">
+              <span className="shrink-0 rounded bg-raised px-1 py-0.5 text-[10px] font-medium leading-none text-fg">
                 E
               </span>
             )}
           </div>
-          <p className="truncate text-xs text-zinc-400">
+          <p className="truncate text-xs text-muted">
             {secondaryLine || 'Unknown artist'}
           </p>
         </div>
       </button>
 
       <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
-        <span className="hidden pr-1.5 font-mono text-xs text-zinc-400 sm:inline">
+        <span className="hidden pr-1.5 font-mono text-xs text-muted sm:inline">
           {formatDurationMs(track.durationMs)}
         </span>
 
@@ -195,8 +195,8 @@ export const TrackRow = memo(function TrackRow({
           aria-label={isLiked ? `Unlike ${track.title}` : `Like ${track.title}`}
           aria-pressed={isLiked}
           onClick={() => void toggleLike(track)}
-          className={`flex min-h-[44px] min-w-[40px] items-center justify-center rounded-lg transition hover:bg-zinc-800 ${
-            isLiked ? 'text-rose-400' : 'text-zinc-400 hover:text-zinc-200'
+          className={`flex min-h-[44px] min-w-[40px] items-center justify-center rounded-lg transition hover:bg-raised ${
+            isLiked ? 'text-rose-400' : 'text-muted hover:text-fg'
           }`}
         >
           <Heart className={`h-4 w-4 ${isLiked ? 'fill-current' : ''}`} />
@@ -219,12 +219,12 @@ export const TrackRow = memo(function TrackRow({
                 : 'Download track'
           }
           onClick={handleDownloadClick}
-          className={`flex min-h-[44px] min-w-[40px] items-center justify-center gap-1 rounded-lg px-1.5 transition hover:bg-zinc-800 ${
+          className={`flex min-h-[44px] min-w-[40px] items-center justify-center gap-1 rounded-lg px-1.5 transition hover:bg-raised ${
             isCompleted
-              ? 'text-emerald-400'
+              ? 'text-accent'
               : isDownloading
-                ? 'text-sky-300'
-                : 'text-zinc-400 hover:text-zinc-200'
+                ? 'text-accent'
+                : 'text-muted hover:text-fg'
           }`}
         >
           {isDownloading ? (
@@ -246,7 +246,7 @@ export const TrackRow = memo(function TrackRow({
             type="button"
             aria-label={`Remove ${track.title}`}
             onClick={onRemove}
-            className="flex min-h-[44px] min-w-[40px] items-center justify-center rounded-lg text-zinc-400 transition hover:bg-red-500/15 hover:text-red-300"
+            className="flex min-h-[44px] min-w-[40px] items-center justify-center rounded-lg text-muted transition hover:bg-red-500/15 hover:text-red-300"
           >
             <Trash2 className="h-4 w-4" />
           </button>
@@ -256,7 +256,7 @@ export const TrackRow = memo(function TrackRow({
           type="button"
           aria-label={`More actions for ${track.title}`}
           onClick={() => useNavigationStore.getState().openContextMenu(track)}
-          className="flex min-h-[44px] min-w-[40px] items-center justify-center rounded-lg text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
+          className="flex min-h-[44px] min-w-[40px] items-center justify-center rounded-lg text-muted transition hover:bg-raised hover:text-fg"
         >
           <MoreVertical className="h-4 w-4" />
         </button>

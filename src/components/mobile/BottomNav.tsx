@@ -29,7 +29,7 @@ export function BottomNav({
   return (
     <nav
       aria-label="Mobile navigation"
-      className="pb-safe border-t border-white/10 bg-zinc-950/95 backdrop-blur-md"
+      className="pb-safe border-t border-line bg-page"
     >
       <div className="grid grid-cols-4 gap-1 px-2 py-1.5">
         {NAV_ITEMS.map(({ id, label, Icon }) => {
@@ -46,16 +46,16 @@ export function BottomNav({
               key={id}
               type="button"
               onClick={() => onSelectTab(id)}
-              className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl text-xs font-medium transition ${
+              className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-lg text-xs font-medium transition ${
                 isActive
-                  ? 'bg-emerald-500/15 text-emerald-300'
-                  : 'text-zinc-400 active:bg-zinc-900'
+                  ? 'bg-accent/15 text-accent'
+                  : 'text-muted active:bg-panel'
               }`}
             >
               <div className="relative">
                 <Icon className="h-5 w-5" />
                 {badgeCount > 0 && (
-                  <span className="absolute -right-2.5 -top-1 rounded-full bg-emerald-500 px-1.5 text-[10px] font-bold text-zinc-950">
+                  <span className="absolute -right-2.5 -top-1 rounded-full bg-accent px-1.5 text-[10px] font-semibold text-page">
                     {badgeCount}
                   </span>
                 )}

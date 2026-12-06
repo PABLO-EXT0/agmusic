@@ -66,15 +66,15 @@ export function AlbumDetailView({
       <button
         type="button"
         onClick={onBack}
-        className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-zinc-900 px-3.5 py-2 text-sm font-medium text-zinc-200 transition hover:bg-zinc-800"
+        className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-line bg-panel px-3.5 py-2 text-sm font-medium text-fg transition hover:bg-raised"
       >
         <ArrowLeft className="h-4 w-4" />
         <span>Back</span>
       </button>
 
       {/* Album header */}
-      <div className="flex flex-col gap-5 rounded-3xl border border-white/10 bg-zinc-900/60 p-4 sm:flex-row sm:items-end sm:p-6">
-        <div className="mx-auto flex h-44 w-44 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-zinc-800 shadow-lg sm:mx-0 sm:h-48 sm:w-48">
+      <div className="flex flex-col gap-5 rounded-lg border border-line bg-panel p-4 sm:flex-row sm:items-end sm:p-6">
+        <div className="mx-auto flex h-44 w-44 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-raised sm:mx-0 sm:h-48 sm:w-48">
           {album?.artworkUrl ? (
             <img
               src={album.artworkUrl}
@@ -82,24 +82,24 @@ export function AlbumDetailView({
               className="h-full w-full object-cover"
             />
           ) : (
-            <Disc className="h-14 w-14 text-zinc-500" />
+            <Disc className="h-14 w-14 text-muted" />
           )}
         </div>
 
         <div className="min-w-0 flex-1 space-y-3 text-center sm:text-left">
           <div className="space-y-1">
-            <p className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+            <p className="text-xs font-semibold text-accent">
               Album
             </p>
-            <h1 className="text-2xl font-bold tracking-tight text-zinc-100 md:text-3xl">
+            <h1 className="text-2xl font-semibold tracking-tight text-fg md:text-3xl">
               {album?.title ?? 'Loading album...'}
             </h1>
             {album && (
-              <p className="text-sm font-medium text-zinc-300">
+              <p className="text-sm font-medium text-muted">
                 {album.artists.join(', ')}
               </p>
             )}
-            <p className="text-xs text-zinc-400">
+            <p className="text-xs text-muted">
               {[
                 album?.releaseYear ? String(album.releaseYear) : null,
                 `${tracks.length || album?.trackCount || 0} tracks`,
@@ -115,7 +115,7 @@ export function AlbumDetailView({
               type="button"
               disabled={tracks.length === 0}
               onClick={() => void play(tracks[0], tracks)}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-accent px-5 py-2.5 text-sm font-semibold text-page transition disabled:opacity-40"
             >
               <Play className="h-4 w-4 fill-current" />
               <span>Play All</span>
@@ -126,10 +126,10 @@ export function AlbumDetailView({
                 type="button"
                 aria-pressed={isSaved}
                 onClick={() => void toggleSaveAlbum(album)}
-                className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium transition ${
+                className={`inline-flex min-h-[44px] items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium transition ${
                   isSaved
-                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                    : 'border-white/10 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
+                    ? 'border-accent/40 bg-accent/15 text-accent'
+                    : 'border-line bg-panel text-fg hover:bg-raised'
                 }`}
               >
                 {isSaved ? (
@@ -159,7 +159,7 @@ export function AlbumDetailView({
                     downloadQuality,
                   )
                 }
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-zinc-900 px-4 py-2.5 text-sm font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-40"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-line bg-panel px-4 py-2.5 text-sm font-medium text-fg transition hover:bg-raised disabled:opacity-40"
               >
                 <Download className="h-4 w-4" />
                 <span>Download Album</span>
@@ -172,24 +172,24 @@ export function AlbumDetailView({
       {/* Tracklist */}
       <section className="space-y-2">
         {albumQuery.isLoading ? (
-          <div className="space-y-2 rounded-2xl border border-white/10 bg-zinc-900/40 p-4">
+          <div className="space-y-2 rounded-lg border border-line bg-panel p-4">
             {Array.from({ length: 5 }).map((_, idx) => (
               <div
                 key={idx}
-                className="h-12 animate-pulse rounded-xl bg-zinc-800/60"
+                className="h-12 animate-pulse rounded-lg bg-raised"
               />
             ))}
           </div>
         ) : albumQuery.isError ? (
-          <p className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+          <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
             {(albumQuery.error as Error).message}
           </p>
         ) : tracks.length === 0 ? (
-          <p className="rounded-2xl border border-white/10 bg-zinc-900/40 px-4 py-8 text-center text-sm text-zinc-400">
+          <p className="rounded-lg border border-line bg-panel px-4 py-8 text-center text-sm text-muted">
             No tracks returned for this album.
           </p>
         ) : (
-          <div className="rounded-2xl border border-white/10 bg-zinc-900/40 p-1.5 sm:p-2">
+          <div className="rounded-lg border border-line bg-panel p-1.5 sm:p-2">
             {tracks.map((track, idx) => (
               <TrackRow
                 key={`${track.pluginId}:${track.id}:${idx}`}

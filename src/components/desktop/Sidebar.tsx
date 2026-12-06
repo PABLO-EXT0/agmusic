@@ -55,16 +55,16 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
   ).length;
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r border-white/10 bg-zinc-950/90 p-4">
+    <aside className="flex w-64 shrink-0 flex-col border-r border-line bg-page p-4">
       <div className="mb-6 flex items-center gap-2.5 px-2">
-        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent/15 text-accent">
           <Disc3 className="h-5 w-5" />
         </div>
         <div>
-          <h1 className="text-base font-semibold tracking-tight text-zinc-100">
+          <h1 className="text-base font-semibold tracking-tight text-fg">
             AGMusic
           </h1>
-          <p className="text-xs text-zinc-400">Modular Player</p>
+          <p className="text-xs text-muted">Modular Player</p>
         </div>
       </div>
 
@@ -76,10 +76,10 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
               key={id}
               type="button"
               onClick={() => onSelectTab(id)}
-              className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition ${
                 isActive
-                  ? 'bg-emerald-500/15 text-emerald-300'
-                  : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100'
+                  ? 'bg-accent/15 text-accent'
+                  : 'text-muted hover:bg-panel hover:text-fg'
               }`}
             >
               <span className="flex items-center gap-3">
@@ -92,8 +92,8 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
                   <span
                     className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs ${
                       activeDownloadsCount > 0
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : 'bg-zinc-800 text-zinc-300'
+                        ? 'bg-accent/15 text-accent'
+                        : 'bg-raised text-muted'
                     }`}
                   >
                     <Download className="h-3 w-3" />
@@ -104,7 +104,7 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
                 )}
 
               {id === 'settings' && plugins.length > 0 && (
-                <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-300">
+                <span className="rounded-full bg-raised px-2 py-0.5 text-xs text-muted">
                   {enabledCount}/{plugins.length}
                 </span>
               )}
@@ -117,7 +117,7 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
         <div className="mt-6">
           <label
             htmlFor="catalog-select"
-            className="mb-1.5 block px-2 text-xs font-medium uppercase tracking-wider text-zinc-500"
+            className="mb-1.5 block px-2 text-xs font-medium text-muted"
           >
             Catalog Source
           </label>
@@ -125,7 +125,7 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
             id="catalog-select"
             value={activeCatalogPluginId ?? ''}
             onChange={(e) => setActiveCatalogPlugin(e.target.value || null)}
-            className="w-full appearance-none rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-emerald-500/60"
+            className="w-full appearance-none rounded-lg border border-line bg-panel px-3 py-2 text-sm text-fg outline-none focus:border-accent/60"
           >
             {enabledCatalogs.map((plugin) => (
               <option key={plugin.manifest.id} value={plugin.manifest.id}>
@@ -136,25 +136,25 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
         </div>
       )}
 
-      <div className="mt-auto space-y-3 rounded-2xl border border-white/10 bg-zinc-900/70 p-3.5 text-xs">
+      <div className="mt-auto space-y-3 rounded-lg border border-line bg-panel p-3.5 text-xs">
         <div className="flex items-center justify-between">
-          <span className="text-zinc-400">Catalog</span>
-          <span className="font-medium text-zinc-200">
+          <span className="text-muted">Catalog</span>
+          <span className="font-medium text-fg">
             {activeCatalog ? activeCatalog.manifest.name : 'None'}
           </span>
         </div>
         <div className="flex items-center justify-between">
-          <span className="text-zinc-400">Resolver</span>
-          <span className="font-medium text-emerald-400">
+          <span className="text-muted">Resolver</span>
+          <span className="font-medium text-accent">
             {defaultResolver ? defaultResolver.manifest.name : 'None'}
           </span>
         </div>
-        <div className="flex items-center justify-between border-t border-white/10 pt-2.5 text-zinc-400">
+        <div className="flex items-center justify-between border-t border-line pt-2.5 text-muted">
           <span className="flex items-center gap-1.5">
             <ListMusic className="h-3.5 w-3.5" />
             Queue
           </span>
-          <span className="font-medium text-zinc-200">{queueCount} tracks</span>
+          <span className="font-medium text-fg">{queueCount} tracks</span>
         </div>
       </div>
     </aside>

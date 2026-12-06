@@ -20,6 +20,15 @@
   tried before YouTube when `prefer_extension_audio=true`; servers in `extension_servers` (JSON array). Falls back to YouTube.
 - Fix: Android build failed on missing `OpenUrlRequest` import in `crates/tauri-plugin-android-audio/src/mobile.rs`.
 
+## Design system (Graphite)
+Tokens live in `src/styles/index.css` (`@theme`). Always use these Tailwind utilities, never raw zinc/emerald/etc:
+- Surfaces: `bg-page` #141416, `bg-panel` #1b1b1e, `bg-raised` #2b2b30, `bg-hover` (white 7%).
+- Borders: `border-line` (hairline). Text: `text-fg` #ececee, `text-muted` #8a8a92.
+- Accent: `bg-accent` / `text-accent` amber #e8a45c, ONLY for play button, progress fill, active nav, focus ring (`:focus-visible` is global), selected state.
+- Rules: radii 6-8px (`rounded-md`/`rounded-lg`; circles only for play/avatars), two weights (`font-medium`, `font-semibold`), sentence case (no uppercase), 4/8pt spacing, no gradients/glows/shadows/backdrop-blur/emoji. Segmented controls: small, `bg-raised`, rounded-md, 11-12px. Progress 3px amber. Icons: lucide. Errors may use red; do not add other hues.
+- Album-art palette (`src/utils/palette`) is only a 16% tint on the Now Playing background.
+- Known gaps: native range inputs use `accent-color` (not a custom 3px track); no visual QA pass on device was done.
+
 ## Known limits
 - Anonymous YouTube tops out ~130-160 kbps; 256 kbps (itag 141/774) needs a Premium cookie. Not spoofed on purpose.
 - Untested: Android Opus path, live streams, Opus seek/gapless.
@@ -27,7 +36,7 @@
 ## Backlog (ported from Echo Music README; order = proposed priority, owner may reorder)
 1. Song/Video switch in player
 2. Faster downloads + next-track prefetch
-3. UI redesign (owner picks a reference direction)
+3. ~~UI redesign~~ DONE: Graphite theme (see Design system)
 4. Synced lyrics: word-by-word, animation styles, translation
 5. Crossfade, Data Saver, Pause-on-mute / Resume-on-Bluetooth
 6. Echo Brain (queue auto-fill), smart recommendations, charts/moods/genres browsing
