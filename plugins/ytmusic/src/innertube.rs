@@ -970,7 +970,9 @@ pub(crate) fn extract_adaptive_audio_formats(payload: &Value) -> Vec<AdaptiveAud
 
 fn codec_preference_rank(mime_type: &str) -> u8 {
     let lower = mime_type.to_ascii_lowercase();
-    if lower.starts_with("audio/mp4") || lower.starts_with("audio/webm") {
+    if lower.starts_with("audio/webm") {
+        2 // Opus: better quality per bit than AAC; every platform can decode it
+    } else if lower.starts_with("audio/mp4") {
         1
     } else {
         0
@@ -984,22 +986,6 @@ pub(crate) fn select_best_audio_format(
 ) -> Option<&AdaptiveAudioFormat> {
     if formats.is_empty() {
         return None;
-    }
-
-    #[cfg(all(not(target_os = "android"), not(test)))]
-    {
-        let mp4_formats: Vec<AdaptiveAudioFormat> = formats
-            .iter()
-            .filter(|f| f.mime_type.to_ascii_lowercase().starts_with("audio/mp4"))
-            .cloned()
-            .collect();
-        if !mp4_formats.is_empty() {
-            if let Some(best_mp4) = select_best_audio_format_inner(&mp4_formats, quality) {
-                return formats
-                    .iter()
-                    .find(|f| f.url == best_mp4.url && f.bitrate_bps == best_mp4.bitrate_bps);
-            }
-        }
     }
 
     select_best_audio_format_inner(formats, quality)
@@ -1043,9 +1029,11 @@ fn select_best_audio_format_inner(
                 })
             })
         }
-        StreamQuality::High => formats
-            .iter()
-            .max_by_key(|f| (f.bitrate_bps, codec_preference_rank(&f.mime_type))),
+        // Echo Music's rule: Opus gets a 10 kbps head start, so 256k Opus (itag 774) beats 256k AAC (141).
+        StreamQuality::High => formats.iter().max_by_key(|f| {
+            let rank = codec_preference_rank(&f.mime_type);
+            (f.bitrate_bps + if rank == 2 { 10_240 } else { 0 }, rank)
+        }),
     }
 }
 
@@ -1054,7 +1042,7 @@ async fn resolve_via_ytdlp(video_id: &str, cookie: Option<&str>) -> PluginResult
     let watch_url = format!("https://music.youtube.com/watch?v={video_id}");
     let mut args = vec![
         "-f".to_string(),
-        "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best".to_string(),
+        "bestaudio[acodec=opus]/bestaudio/best".to_string(),
         "-j".to_string(),
         "--no-playlist".to_string(),
         "--no-update".to_string(),

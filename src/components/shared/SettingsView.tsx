@@ -24,9 +24,14 @@ import {
   Volume2,
   WifiOff,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { usePlatform } from '../../hooks/usePlatform';
-import { isTauriRuntime, openExternalUrl } from '../../services/tauri';
+import {
+  getSetting,
+  isTauriRuntime,
+  openExternalUrl,
+  setSetting,
+} from '../../services/tauri';
 import { useDownloadStore } from '../../stores/useDownloadStore';
 import { useLibraryStore } from '../../stores/useLibraryStore';
 import { useNavigationStore } from '../../stores/useNavigationStore';
@@ -91,6 +96,86 @@ function QualitySelector({
         })}
       </div>
     </div>
+  );
+}
+
+/** Opt-in external high-bitrate source (Echo-protocol server, e.g. 320kbs-extension). Off by default. */
+function ExtensionSourceSection() {
+  const [enabled, setEnabled] = useState(false);
+  const [servers, setServers] = useState<string[]>([]);
+  const [input, setInput] = useState('');
+
+  useEffect(() => {
+    void (async () => {
+      setEnabled((await getSetting('prefer_extension_audio')) === 'true');
+      try {
+        setServers(JSON.parse((await getSetting('extension_servers')) ?? '[]'));
+      } catch {
+        setServers([]);
+      }
+    })();
+  }, []);
+
+  const saveServers = (next: string[]) => {
+    setServers(next);
+    void setSetting('extension_servers', JSON.stringify(next));
+  };
+  const add = () => {
+    const url = input.trim();
+    if (!/^https?:\/\/[^\s/]+/i.test(url) || servers.includes(url)) return;
+    saveServers([...servers, url]);
+    setInput('');
+  };
+
+  return (
+    <section className="space-y-3 rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
+      <h2 className="text-base font-semibold text-zinc-100">
+        High-bitrate source (extension)
+      </h2>
+      <ToggleRow
+        label="Try my extension server first"
+        description="Look up each song on your own server (e.g. a 320 kbps JioSaavn Worker) and fall back to YouTube Music if it has no strict match. Unofficial third-party source; you are responsible for its use."
+        checked={enabled}
+        onChange={(next) => {
+          setEnabled(next);
+          void setSetting('prefer_extension_audio', String(next));
+        }}
+      />
+      <ul className="space-y-1">
+        {servers.map((url) => (
+          <li
+            key={url}
+            className="flex items-center justify-between gap-2 rounded-lg bg-zinc-800/60 px-3 py-2 text-xs text-zinc-200"
+          >
+            <span className="truncate">{url}</span>
+            <button
+              type="button"
+              onClick={() => saveServers(servers.filter((u) => u !== url))}
+              className="shrink-0 text-zinc-400 hover:text-red-400"
+            >
+              Remove
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="flex gap-2">
+        <input
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && add()}
+          aria-label="Extension server URL"
+          placeholder="https://your-worker.workers.dev"
+          className="min-w-0 flex-1 rounded-lg border border-white/10 bg-zinc-950 px-3 py-2 text-sm text-zinc-100"
+        />
+        <button
+          type="button"
+          onClick={add}
+          className="rounded-lg bg-emerald-500 px-3 py-2 text-sm font-medium text-black"
+        >
+          Add server
+        </button>
+      </div>
+    </section>
   );
 }
 
@@ -518,6 +603,8 @@ export function SettingsView() {
           </button>
         </div>
       </section>
+
+      <ExtensionSourceSection />
 
       {/* YouTube Music Account */}
       <section className="space-y-4 rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">

@@ -6,7 +6,7 @@ use tauri::{
 
 use crate::{
     DownloadNotificationRequest, ImportLocalFolderRequest, ImportLocalFolderResponse,
-    InstallApkRequest, InstallApkResponse, LoadTrackRequest, NormalizationRequest,
+    InstallApkRequest, InstallApkResponse, LoadTrackRequest, NormalizationRequest, OpenUrlRequest,
     PositionResponse, Result, SeekRequest, SpeedRequest, VolumeRequest, YouTubeSignInResponse,
     YtDlpResolveRequest, YtDlpStreamResponse, YtDlpUpdateResponse,
 };

@@ -518,10 +518,7 @@ impl PluginHost {
         let cache_key = (track.plugin_id.clone(), track.id.clone(), quality);
         if let Ok(guard) = self.stream_cache.read() {
             if let Some((cached_stream, expires_at)) = guard.get(&cache_key) {
-                let skip_desktop_opus = cfg!(not(target_os = "android"))
-                    && !cached_stream.url.starts_with("file://")
-                    && cached_stream.mime_type.to_ascii_lowercase().contains("opus");
-                if !skip_desktop_opus && *expires_at > now + STREAM_CACHE_MARGIN_SECS {
+                if *expires_at > now + STREAM_CACHE_MARGIN_SECS {
                     return Ok(cached_stream.clone());
                 }
             }
@@ -623,6 +620,15 @@ impl PluginHost {
                     ))
                     .to_string());
                 };
+
+                // Opt-in external high-bitrate source; any miss falls through to the plugin.
+                if let Some(stream) = resolve_via_extension(&db, &track_owned).await {
+                    let until = Utc::now().timestamp() + STREAM_CACHE_MAX_TTL_SECS;
+                    if let Ok(mut cache_guard) = stream_cache.write() {
+                        cache_guard.insert(key_for_task.clone(), (stream.clone(), until));
+                    }
+                    return Ok(stream);
+                }
 
                 let lookup_track = if resolver_id == track_owned.plugin_id {
                     track_owned.clone()
@@ -1176,6 +1182,21 @@ mod tests {
         assert_eq!(a.url, b.url);
         assert_eq!(plugin.calls.load(Ordering::SeqCst), 1);
     }
+}
+
+async fn resolve_via_extension(db: &Database, track: &Track) -> Option<AudioStream> {
+    use crate::core::extension_source as ext;
+    if db.get_setting(ext::SETTING_ENABLED).ok().flatten().as_deref() != Some("true") {
+        return None;
+    }
+    let servers: Vec<String> =
+        serde_json::from_str(&db.get_setting(ext::SETTING_SERVERS).ok().flatten()?).ok()?;
+    for base in servers {
+        if let Some(stream) = ext::resolve(&base, track).await {
+            return Some(stream);
+        }
+    }
+    None
 }
 
 async fn await_in_flight(mut rx: InFlightStreamReceiver) -> AppResult<AudioStream> {

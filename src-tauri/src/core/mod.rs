@@ -1,5 +1,6 @@
 pub mod db;
 pub mod downloads;
+pub mod extension_source;
 pub mod secrets;
 pub mod sync;
 
