@@ -88,7 +88,28 @@ vi.mock('../../services/tauri', () => ({
   addExtensionServer: vi.fn(),
   removeExtensionServer: vi.fn(),
   setExtensionPreferFirst: vi.fn(),
+  setExtensionPreferLossless: vi.fn(),
   testExtensionServer: vi.fn(),
+  setCrossfade: vi.fn(),
+  setSkipSilence: vi.fn(),
+  setSponsorblockEnabled: vi.fn(),
+  setAutoSkipOnError: vi.fn(),
+  setDataSaver: vi.fn(),
+  setPauseOnMute: vi.fn(),
+  setResumeOnBluetooth: vi.fn(),
+  listAudioOutputDevices: vi.fn(),
+  setAudioOutputDevice: vi.fn(),
+  getPlaybackLogs: vi.fn(),
+  clearPlaybackLogs: vi.fn(),
+  getCacheStats: vi.fn(),
+  setCacheLimits: vi.fn(),
+  clearSongCache: vi.fn(),
+  importPlaylistFromUrl: vi.fn(),
+  exportPlaylistCsv: vi.fn(),
+  importPlaylistCsv: vi.fn(),
+  reorderUserPlaylistTracks: vi.fn(),
+  getListeningStats: vi.fn(),
+  setDiscordRpc: vi.fn(),
 }));
 
 import * as tauriService from '../../services/tauri';
@@ -691,6 +712,88 @@ describe('useLibraryStore', () => {
     expect(cancelled).toBeNull();
     expect(useLibraryStore.getState().error).toBeNull();
   });
+
+  it('imports from URL, exports/imports CSV, reorders playlist tracks, and fetches listening stats', async () => {
+    const urlPlaylist: UserPlaylist = {
+      id: 'url-pl-1',
+      title: 'Imported Mix',
+      trackCount: 12,
+      createdAt: 4000,
+      updatedAt: 4000,
+    };
+    vi.mocked(tauriService.importPlaylistFromUrl).mockResolvedValueOnce(urlPlaylist);
+    const fromUrl = await useLibraryStore
+      .getState()
+      .importPlaylistFromUrl('https://music.youtube.com/playlist?list=PL123');
+    expect(tauriService.importPlaylistFromUrl).toHaveBeenCalledWith(
+      'https://music.youtube.com/playlist?list=PL123',
+    );
+    expect(fromUrl?.id).toBe('url-pl-1');
+    expect(useLibraryStore.getState().userPlaylists[0].id).toBe('url-pl-1');
+
+    vi.mocked(tauriService.exportPlaylistCsv).mockResolvedValueOnce(
+      'title,artist,album,durationMs\nMidnight Signal,Signal Runner,Neon Horizon,215000',
+    );
+    const csv = await useLibraryStore.getState().exportPlaylistCsv('url-pl-1');
+    expect(tauriService.exportPlaylistCsv).toHaveBeenCalledWith('url-pl-1');
+    expect(csv).toContain('Midnight Signal');
+
+    const csvPlaylist: UserPlaylist = {
+      id: 'csv-pl-1',
+      title: 'CSV Backup',
+      trackCount: 2,
+      createdAt: 5000,
+      updatedAt: 5000,
+    };
+    vi.mocked(tauriService.importPlaylistCsv).mockResolvedValueOnce({
+      playlist: csvPlaylist,
+      addedCount: 2,
+      skippedCount: 0,
+      failedCount: 0,
+    });
+    const csvRes = await useLibraryStore
+      .getState()
+      .importPlaylistCsv('CSV Backup', 'title,artist\nMidnight Signal,Signal Runner');
+    expect(tauriService.importPlaylistCsv).toHaveBeenCalledWith(
+      'CSV Backup',
+      'title,artist\nMidnight Signal,Signal Runner',
+    );
+    expect(csvRes?.addedCount).toBe(2);
+    expect(useLibraryStore.getState().userPlaylists[0].id).toBe('csv-pl-1');
+
+    vi.mocked(tauriService.reorderUserPlaylistTracks).mockResolvedValueOnce(undefined);
+    const reordered = await useLibraryStore
+      .getState()
+      .reorderPlaylistTracks('csv-pl-1', 0, 1);
+    expect(tauriService.reorderUserPlaylistTracks).toHaveBeenCalledWith(
+      'csv-pl-1',
+      0,
+      1,
+    );
+    expect(reordered).toBe(true);
+
+    vi.mocked(tauriService.getListeningStats).mockResolvedValueOnce({
+      period: '30d',
+      totalPlays: 42,
+      totalListeningMs: 9_000_000,
+      uniqueTracks: 18,
+      activeStreakDays: 6,
+      hourlyPlays: Array.from({ length: 24 }, (_, h) => (h === 21 ? 10 : 1)),
+      topTracks: [{ track: SAMPLE_TRACK, playCount: 9, totalMs: 1_935_000 }],
+      topArtists: [{ name: 'Signal Runner', playCount: 15, totalMs: 3_200_000 }],
+      topAlbums: [
+        {
+          title: 'Neon Horizon',
+          artists: ['Signal Runner'],
+          playCount: 14,
+          totalMs: 2_900_000,
+        },
+      ],
+    });
+    const stats = await tauriService.getListeningStats('30d');
+    expect(stats.totalPlays).toBe(42);
+    expect(stats.topTracks[0].track.id).toBe('track-1');
+  });
 });
 
 describe('useDownloadStore', () => {
@@ -852,11 +955,31 @@ describe('useSettingsStore', () => {
       normalization: false,
       playbackSpeed: 1.0,
       offlineMode: false,
+      crossfadeSecs: 0,
+      skipSilence: false,
+      sponsorblockEnabled: false,
+      autoSkipOnError: true,
+      dataSaver: false,
+      pauseOnMute: false,
+      resumeOnBluetooth: false,
+      discordRpcEnabled: false,
+      discordAppId: '',
+      songCacheLimitMb: 512,
+      imageCacheLimitMb: 128,
+      blockedArtists: [],
+      dislikedTracks: [],
+      hideExplicit: false,
+      hideVideoSongs: false,
+      hideShorts: false,
+      librarySort: 'recent',
+      audioDevices: [],
+      cacheStats: null,
       hasYtmusicCookie: false,
       ytdlpStatus: null,
-      extensionConfig: { preferFirst: false, servers: [] },
+      extensionConfig: { preferFirst: false, preferLossless: false, servers: [] },
       busy: false,
       error: null,
+      isTrackHidden: () => false,
     });
   });
 
@@ -913,6 +1036,7 @@ describe('useSettingsStore', () => {
     };
     vi.mocked(tauriService.getExtensionConfig).mockResolvedValueOnce({
       preferFirst: false,
+      preferLossless: false,
       servers: [],
     });
     await useSettingsStore.getState().loadExtensionConfig();
@@ -920,6 +1044,7 @@ describe('useSettingsStore', () => {
 
     vi.mocked(tauriService.addExtensionServer).mockResolvedValueOnce({
       preferFirst: false,
+      preferLossless: false,
       servers: [server],
     });
     const added = await useSettingsStore
@@ -930,10 +1055,20 @@ describe('useSettingsStore', () => {
 
     vi.mocked(tauriService.setExtensionPreferFirst).mockResolvedValueOnce({
       preferFirst: true,
+      preferLossless: false,
       servers: [server],
     });
     await useSettingsStore.getState().setExtensionPreferFirst(true);
     expect(useSettingsStore.getState().extensionConfig.preferFirst).toBe(true);
+
+    vi.mocked(tauriService.setExtensionPreferLossless).mockResolvedValueOnce({
+      preferFirst: true,
+      preferLossless: true,
+      servers: [server],
+    });
+    await useSettingsStore.getState().setExtensionPreferLossless(true);
+    expect(tauriService.setExtensionPreferLossless).toHaveBeenCalledWith(true);
+    expect(useSettingsStore.getState().extensionConfig.preferLossless).toBe(true);
 
     vi.mocked(tauriService.testExtensionServer).mockResolvedValueOnce({
       ok: true,
@@ -949,10 +1084,128 @@ describe('useSettingsStore', () => {
 
     vi.mocked(tauriService.removeExtensionServer).mockResolvedValueOnce({
       preferFirst: true,
+      preferLossless: true,
       servers: [],
     });
     await useSettingsStore.getState().removeExtensionServer('srv-1');
     expect(useSettingsStore.getState().extensionConfig.servers).toEqual([]);
+  });
+
+  it('persists Wave 2 playback toggles, audio devices, cache limits, and Discord RPC', async () => {
+    vi.mocked(tauriService.setSetting).mockResolvedValue(undefined);
+    vi.mocked(tauriService.setCrossfade).mockResolvedValue(undefined);
+    vi.mocked(tauriService.setSkipSilence).mockResolvedValue(undefined);
+    vi.mocked(tauriService.setSponsorblockEnabled).mockResolvedValue(undefined);
+    vi.mocked(tauriService.setAutoSkipOnError).mockResolvedValue(undefined);
+    vi.mocked(tauriService.setDataSaver).mockResolvedValue(undefined);
+    vi.mocked(tauriService.setPauseOnMute).mockResolvedValue(undefined);
+    vi.mocked(tauriService.setResumeOnBluetooth).mockResolvedValue(undefined);
+    vi.mocked(tauriService.setDiscordRpc).mockResolvedValue(undefined);
+
+    await useSettingsStore.getState().setCrossfade(6);
+    expect(tauriService.setCrossfade).toHaveBeenCalledWith(6);
+    expect(tauriService.setSetting).toHaveBeenCalledWith('crossfade_secs', '6');
+    expect(useSettingsStore.getState().crossfadeSecs).toBe(6);
+
+    await useSettingsStore.getState().setSkipSilence(true);
+    expect(tauriService.setSkipSilence).toHaveBeenCalledWith(true);
+    expect(useSettingsStore.getState().skipSilence).toBe(true);
+
+    await useSettingsStore.getState().setSponsorblockEnabled(true);
+    expect(tauriService.setSponsorblockEnabled).toHaveBeenCalledWith(true);
+    expect(useSettingsStore.getState().sponsorblockEnabled).toBe(true);
+
+    await useSettingsStore.getState().setAutoSkipOnError(false);
+    expect(tauriService.setAutoSkipOnError).toHaveBeenCalledWith(false);
+    expect(useSettingsStore.getState().autoSkipOnError).toBe(false);
+
+    await useSettingsStore.getState().setDataSaver(true);
+    expect(tauriService.setDataSaver).toHaveBeenCalledWith(true);
+    expect(useSettingsStore.getState().dataSaver).toBe(true);
+    expect(useSettingsStore.getState().getEffectiveStreamQuality()).toBe('low');
+
+    await useSettingsStore.getState().setPauseOnMute(true);
+    expect(tauriService.setPauseOnMute).toHaveBeenCalledWith(true);
+    expect(useSettingsStore.getState().pauseOnMute).toBe(true);
+
+    await useSettingsStore.getState().setResumeOnBluetooth(true);
+    expect(tauriService.setResumeOnBluetooth).toHaveBeenCalledWith(true);
+    expect(useSettingsStore.getState().resumeOnBluetooth).toBe(true);
+
+    await useSettingsStore.getState().setDiscordRpc(true, '123456789');
+    expect(tauriService.setDiscordRpc).toHaveBeenCalledWith(true, '123456789');
+    expect(useSettingsStore.getState().discordRpcEnabled).toBe(true);
+    expect(useSettingsStore.getState().discordAppId).toBe('123456789');
+
+    vi.mocked(tauriService.listAudioOutputDevices).mockResolvedValueOnce([
+      {
+        id: 'dac-1',
+        name: 'USB DAC',
+        kind: 'usb',
+        isDefault: false,
+        isActive: false,
+      },
+    ]);
+    await useSettingsStore.getState().loadAudioOutputDevices();
+    expect(useSettingsStore.getState().audioDevices).toHaveLength(1);
+
+    vi.mocked(tauriService.setAudioOutputDevice).mockResolvedValueOnce(undefined);
+    await useSettingsStore.getState().selectAudioOutputDevice('dac-1');
+    expect(tauriService.setAudioOutputDevice).toHaveBeenCalledWith('dac-1');
+    expect(useSettingsStore.getState().audioDevices[0].isActive).toBe(true);
+
+    vi.mocked(tauriService.setCacheLimits).mockResolvedValueOnce({
+      songCacheBytes: 1024,
+      songCacheFiles: 3,
+      songCacheLimitMb: 1024,
+      imageCacheLimitMb: 256,
+    });
+    await useSettingsStore.getState().updateCacheLimits(1024, 256);
+    expect(tauriService.setCacheLimits).toHaveBeenCalledWith(1024, 256);
+    expect(useSettingsStore.getState().songCacheLimitMb).toBe(1024);
+    expect(useSettingsStore.getState().imageCacheLimitMb).toBe(256);
+  });
+
+  it('filters tracks via isTrackHidden for blocked artists, disliked tracks, explicit, video songs, and shorts', async () => {
+    vi.mocked(tauriService.setSetting).mockResolvedValue(undefined);
+
+    expect(useSettingsStore.getState().isTrackHidden(SAMPLE_TRACK)).toBe(false);
+
+    // Block artist
+    await useSettingsStore.getState().blockArtist('signal runner');
+    expect(useSettingsStore.getState().isTrackHidden(SAMPLE_TRACK)).toBe(true);
+    await useSettingsStore.getState().unblockArtist('Signal Runner');
+    expect(useSettingsStore.getState().isTrackHidden(SAMPLE_TRACK)).toBe(false);
+
+    // Dislike track
+    const disliked = await useSettingsStore.getState().toggleDislikeTrack(SAMPLE_TRACK);
+    expect(disliked).toBe(true);
+    expect(useSettingsStore.getState().isTrackHidden(SAMPLE_TRACK)).toBe(true);
+    const undisliked = await useSettingsStore.getState().toggleDislikeTrack(SAMPLE_TRACK);
+    expect(undisliked).toBe(false);
+    expect(useSettingsStore.getState().isTrackHidden(SAMPLE_TRACK)).toBe(false);
+
+    // Explicit filter
+    const explicitTrack: Track = { ...SAMPLE_TRACK, id: 'explicit-1', explicit: true };
+    await useSettingsStore.getState().setHideExplicit(true);
+    expect(useSettingsStore.getState().isTrackHidden(explicitTrack)).toBe(true);
+    expect(useSettingsStore.getState().isTrackHidden(SAMPLE_TRACK)).toBe(false);
+
+    // Shorts filter (durationMs > 0 && <= 65000)
+    const shortClip: Track = { ...SAMPLE_TRACK, id: 'short-1', durationMs: 45_000 };
+    await useSettingsStore.getState().setHideShorts(true);
+    expect(useSettingsStore.getState().isTrackHidden(shortClip)).toBe(true);
+    expect(useSettingsStore.getState().isTrackHidden(SAMPLE_TRACK)).toBe(false);
+
+    // Video song heuristic
+    const videoSong: Track = {
+      ...SAMPLE_TRACK,
+      id: 'vid-1',
+      title: 'Midnight Signal (Official Music Video)',
+    };
+    await useSettingsStore.getState().setHideVideoSongs(true);
+    expect(useSettingsStore.getState().isTrackHidden(videoSong)).toBe(true);
+    expect(useSettingsStore.getState().isTrackHidden(SAMPLE_TRACK)).toBe(false);
   });
 });
 
@@ -1082,6 +1335,7 @@ describe('useSyncStore', () => {
     vi.mocked(tauriService.hasYtmusicCookie).mockResolvedValue(false);
     vi.mocked(tauriService.getExtensionConfig).mockResolvedValue({
       preferFirst: false,
+      preferLossless: false,
       servers: [],
     });
 

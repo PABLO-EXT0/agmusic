@@ -3,8 +3,8 @@ use tauri::{plugin::PluginApi, AppHandle, Runtime};
 
 use crate::{
     DownloadNotificationRequest, Error, ImportLocalFolderResponse, InstallApkResponse,
-    LoadTrackRequest, PositionResponse, Result, YouTubeSignInResponse, YtDlpStreamResponse,
-    YtDlpUpdateResponse,
+    ListAudioDevicesResponse, LoadTrackRequest, PositionResponse, Result, YouTubeSignInResponse,
+    YtDlpStreamResponse, YtDlpUpdateResponse,
 };
 
 /// Initializes the no-op desktop stub for non-Android targets.
@@ -51,6 +51,33 @@ impl<R: Runtime> AndroidAudio<R> {
 
     /// No-op on non-Android targets.
     pub fn set_normalization(&self, _enabled: bool) -> Result<()> {
+        Ok(())
+    }
+
+    /// No-op on non-Android targets.
+    pub fn set_skip_silence(&self, _enabled: bool) -> Result<()> {
+        Ok(())
+    }
+
+    /// No-op on non-Android targets.
+    pub fn set_pause_on_mute(&self, _enabled: bool) -> Result<()> {
+        Ok(())
+    }
+
+    /// No-op on non-Android targets.
+    pub fn set_resume_on_bluetooth(&self, _enabled: bool) -> Result<()> {
+        Ok(())
+    }
+
+    /// Returns an empty device list on non-Android targets.
+    pub fn list_audio_devices(&self) -> Result<ListAudioDevicesResponse> {
+        Ok(ListAudioDevicesResponse {
+            devices: Vec::new(),
+        })
+    }
+
+    /// No-op on non-Android targets.
+    pub fn set_audio_device(&self, _device_id: Option<String>) -> Result<()> {
         Ok(())
     }
 

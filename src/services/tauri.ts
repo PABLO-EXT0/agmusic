@@ -4,7 +4,9 @@ import type {
   AlbumDetail,
   Artist,
   ArtistDetail,
+  AudioOutputDevice,
   AudioStream,
+  CacheStats,
   CloudSyncResult,
   CloudSyncStatus,
   DownloadItem,
@@ -12,10 +14,13 @@ import type {
   ExtensionTestResult,
   FeedSection,
   ImportBackupResult,
+  ImportCsvResult,
   ImportLocalFolderResult,
+  ListeningStats,
   Lyrics,
   MergePlaylistResult,
   OfflinePlaylist,
+  PlaybackLogEntry,
   PlaybackState,
   Playlist,
   PluginInfo,
@@ -628,4 +633,140 @@ export function testExtensionServer(
   baseUrl: string,
 ): Promise<ExtensionTestResult> {
   return tauriInvoke<ExtensionTestResult>('test_extension_server', { baseUrl });
+}
+
+// --- Wave 2 Playback, Audio Devices, Logs, Cache, CSV, Stats & Discord RPC ---
+
+/** Configures crossfade duration in seconds (`0`..=`12`). */
+export function setCrossfade(seconds: number): Promise<void> {
+  return tauriInvoke<void>('set_crossfade', { seconds });
+}
+
+/** Enables or disables silence skipping during playback. */
+export function setSkipSilence(enabled: boolean): Promise<void> {
+  return tauriInvoke<void>('set_skip_silence', { enabled });
+}
+
+/** Enables or disables SponsorBlock non-music segment auto-skip. */
+export function setSponsorblockEnabled(enabled: boolean): Promise<void> {
+  return tauriInvoke<void>('set_sponsorblock_enabled', { enabled });
+}
+
+/** Enables or disables automatic skip to the next track when playback errors occur. */
+export function setAutoSkipOnError(enabled: boolean): Promise<void> {
+  return tauriInvoke<void>('set_auto_skip_on_error', { enabled });
+}
+
+/** Enables or disables Data Saver low-bandwidth audio mode. */
+export function setDataSaver(enabled: boolean): Promise<void> {
+  return tauriInvoke<void>('set_data_saver', { enabled });
+}
+
+/** Enables or disables automatic pause when device media volume is muted. */
+export function setPauseOnMute(enabled: boolean): Promise<void> {
+  return tauriInvoke<void>('set_pause_on_mute', { enabled });
+}
+
+/** Enables or disables automatic playback resume when a Bluetooth audio device connects (Android). */
+export function setResumeOnBluetooth(enabled: boolean): Promise<void> {
+  return tauriInvoke<void>('set_resume_on_bluetooth', { enabled });
+}
+
+/** Lists available audio output devices from the host audio engine. */
+export function listAudioOutputDevices(): Promise<AudioOutputDevice[]> {
+  return tauriInvoke<AudioOutputDevice[]>('list_audio_output_devices');
+}
+
+/** Selects the active audio output device (`null` restores system default). */
+export function setAudioOutputDevice(deviceId: string | null): Promise<void> {
+  return tauriInvoke<void>('set_audio_output_device', { deviceId });
+}
+
+/** Fetches recent structured playback logs up to `limit`. */
+export function getPlaybackLogs(limit?: number): Promise<PlaybackLogEntry[]> {
+  return tauriInvoke<PlaybackLogEntry[]>('get_playback_logs', {
+    limit: limit ?? null,
+  });
+}
+
+/** Clears stored playback logs. */
+export function clearPlaybackLogs(): Promise<void> {
+  return tauriInvoke<void>('clear_playback_logs');
+}
+
+/** Sets whether high-bitrate extension servers prefer lossless FLAC/ALAC streams when available. */
+export function setExtensionPreferLossless(
+  preferLossless: boolean,
+): Promise<ExtensionConfig> {
+  return tauriInvoke<ExtensionConfig>('set_extension_prefer_lossless', {
+    preferLossless,
+  });
+}
+
+/** Returns current song and artwork cache byte usage and configured limits. */
+export function getCacheStats(): Promise<CacheStats> {
+  return tauriInvoke<CacheStats>('get_cache_stats');
+}
+
+/** Updates song and image cache limits (in MB) and returns refreshed cache telemetry. */
+export function setCacheLimits(
+  songCacheLimitMb: number,
+  imageCacheLimitMb: number,
+): Promise<CacheStats> {
+  return tauriInvoke<CacheStats>('set_cache_limits', {
+    songCacheLimitMb,
+    imageCacheLimitMb,
+  });
+}
+
+/** Evicts cached streamed song files from disk. */
+export function clearSongCache(): Promise<void> {
+  return tauriInvoke<void>('clear_song_cache');
+}
+
+/** Imports a remote YouTube / YouTube Music playlist URL directly into a local user playlist. */
+export function importPlaylistFromUrl(url: string): Promise<UserPlaylist> {
+  return tauriInvoke<UserPlaylist>('import_playlist_from_url', { url });
+}
+
+/** Exports a local user playlist's tracklist as RFC-4180 CSV text. */
+export function exportPlaylistCsv(playlistId: string): Promise<string> {
+  return tauriInvoke<string>('export_playlist_csv', { playlistId });
+}
+
+/** Imports CSV rows into a new or matching local user playlist. */
+export function importPlaylistCsv(
+  title: string,
+  csv: string,
+): Promise<ImportCsvResult> {
+  return tauriInvoke<ImportCsvResult>('import_playlist_csv', { title, csv });
+}
+
+/** Moves a track inside a local user playlist from `fromIndex` to `toIndex`. */
+export function reorderUserPlaylistTracks(
+  playlistId: string,
+  fromIndex: number,
+  toIndex: number,
+): Promise<void> {
+  return tauriInvoke<void>('reorder_user_playlist_tracks', {
+    playlistId,
+    fromIndex,
+    toIndex,
+  });
+}
+
+/** Fetches aggregated listening statistics for the given period (`7d`, `30d`, `1y`, `all`). */
+export function getListeningStats(period: string): Promise<ListeningStats> {
+  return tauriInvoke<ListeningStats>('get_listening_stats', { period });
+}
+
+/** Configures desktop Discord Rich Presence with an optional custom Discord Application ID. */
+export function setDiscordRpc(
+  enabled: boolean,
+  appId?: string | null,
+): Promise<void> {
+  return tauriInvoke<void>('set_discord_rpc', {
+    enabled,
+    appId: appId ?? null,
+  });
 }

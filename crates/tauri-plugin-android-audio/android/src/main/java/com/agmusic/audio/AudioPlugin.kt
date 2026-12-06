@@ -9,6 +9,8 @@ import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.media.audiofx.AudioEffect
 import android.net.Uri
@@ -80,6 +82,16 @@ internal class SpeedArgs {
 @InvokeArg
 internal class NormalizationArgs {
     var enabled: Boolean = false
+}
+
+@InvokeArg
+internal class BooleanToggleArgs {
+    var enabled: Boolean = false
+}
+
+@InvokeArg
+internal class AudioDeviceArgs {
+    var deviceId: String? = null
 }
 
 @InvokeArg
@@ -398,6 +410,177 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
 
         PlaybackBridgeState.setNormalization(args.enabled)
         invoke.resolve()
+    }
+
+    @Command
+    fun setSkipSilence(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(BooleanToggleArgs::class.java)
+        } catch (e: Exception) {
+            invoke.reject("Invalid setSkipSilence arguments: ${e.message}", e)
+            return
+        }
+
+        mainHandler.post {
+            if (isDestroyed) {
+                invoke.reject("AudioPlugin has been destroyed")
+                return@post
+            }
+            PlaybackBridgeState.applySkipSilence(args.enabled)
+            invoke.resolve()
+        }
+    }
+
+    @Command
+    fun setPauseOnMute(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(BooleanToggleArgs::class.java)
+        } catch (e: Exception) {
+            invoke.reject("Invalid setPauseOnMute arguments: ${e.message}", e)
+            return
+        }
+
+        PlaybackBridgeState.pauseOnMuteEnabled.set(args.enabled)
+        invoke.resolve()
+    }
+
+    @Command
+    fun setResumeOnBluetooth(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(BooleanToggleArgs::class.java)
+        } catch (e: Exception) {
+            invoke.reject("Invalid setResumeOnBluetooth arguments: ${e.message}", e)
+            return
+        }
+
+        PlaybackBridgeState.resumeOnBluetoothEnabled.set(args.enabled)
+        invoke.resolve()
+    }
+
+    @Command
+    fun listAudioDevices(invoke: Invoke) {
+        val audioManager = activity.applicationContext.getSystemService(AudioManager::class.java)
+        if (audioManager == null) {
+            invoke.reject("AudioManager is unavailable")
+            return
+        }
+
+        val activeId = PlaybackBridgeState.preferredAudioDeviceId.get()
+        val devicesArray = JSONArray()
+
+        val defaultDevice = JSObject().apply {
+            put("id", "")
+            put("name", "System Default")
+            put("kind", "default")
+            put("isDefault", true)
+            put("isActive", activeId.isNullOrEmpty())
+        }
+        devicesArray.put(defaultDevice)
+
+        val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .sortedBy { audioDevicePriority(it.type) }
+        val seenKeys = HashSet<String>()
+
+        for (device in outputs) {
+            if (!device.isSink) continue
+            val kind = audioDeviceKind(device.type) ?: continue
+            val rawName = device.productName?.toString()?.trim().orEmpty()
+            val name = rawName.ifEmpty { defaultDeviceNameForKind(kind) }
+            val dedupKey = "$kind|${name.lowercase()}"
+            if (!seenKeys.add(dedupKey)) continue
+
+            val id = device.id.toString()
+            val obj = JSObject().apply {
+                put("id", id)
+                put("name", name)
+                put("kind", kind)
+                put("isDefault", false)
+                put("isActive", !activeId.isNullOrEmpty() && activeId == id)
+            }
+            devicesArray.put(obj)
+        }
+
+        val result = JSObject()
+        result.put("devices", devicesArray)
+        invoke.resolve(result)
+    }
+
+    @Command
+    fun setAudioDevice(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(AudioDeviceArgs::class.java)
+        } catch (e: Exception) {
+            invoke.reject("Invalid setAudioDevice arguments: ${e.message}", e)
+            return
+        }
+
+        val deviceId = args.deviceId?.trim()?.takeIf { it.isNotEmpty() }
+        PlaybackBridgeState.applyPreferredDevice(activity.applicationContext, deviceId)
+        invoke.resolve()
+    }
+
+    private fun audioDeviceKind(type: Int): String? {
+        if (type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+            return "speaker"
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE
+        ) {
+            return "speaker"
+        }
+        if (type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+            type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+            type == AudioDeviceInfo.TYPE_LINE_ANALOG ||
+            type == AudioDeviceInfo.TYPE_LINE_DIGITAL ||
+            type == AudioDeviceInfo.TYPE_AUX_LINE
+        ) {
+            return "wired"
+        }
+        if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+            type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+        ) {
+            return "bluetooth"
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            (type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
+                type == AudioDeviceInfo.TYPE_BLE_BROADCAST)
+        ) {
+            return "bluetooth"
+        }
+        if (type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+            type == AudioDeviceInfo.TYPE_USB_ACCESSORY
+        ) {
+            return "usb"
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            type == AudioDeviceInfo.TYPE_USB_HEADSET
+        ) {
+            return "usb"
+        }
+        return null
+    }
+
+    private fun audioDevicePriority(type: Int): Int {
+        if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) return 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            (type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                type == AudioDeviceInfo.TYPE_BLE_SPEAKER)
+        ) {
+            return 1
+        }
+        if (type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return 2
+        return 0
+    }
+
+    private fun defaultDeviceNameForKind(kind: String): String {
+        return when (kind) {
+            "speaker" -> "Speaker"
+            "wired" -> "Wired Headphones"
+            "bluetooth" -> "Bluetooth Audio"
+            "usb" -> "USB Audio"
+            else -> "Audio Output"
+        }
     }
 
     @Command

@@ -7,8 +7,11 @@ import {
   deduplicateUserPlaylist as deduplicateUserPlaylistIpc,
   deleteUserPlaylist,
   exportLibraryJson as exportLibraryJsonIpc,
+  exportPlaylistCsv as exportPlaylistCsvIpc,
   importLibraryJson as importLibraryJsonIpc,
   importLocalFolder as importLocalFolderIpc,
+  importPlaylistCsv as importPlaylistCsvIpc,
+  importPlaylistFromUrl as importPlaylistFromUrlIpc,
   importPlaylistToLocal as importPlaylistToLocalIpc,
   isTauriRuntime,
   listHistory,
@@ -20,6 +23,7 @@ import {
   mergePlaylistIntoLocal as mergePlaylistIntoLocalIpc,
   removeTrackFromUserPlaylist,
   renameUserPlaylist,
+  reorderUserPlaylistTracks as reorderUserPlaylistTracksIpc,
   toggleLikeTrack,
   toggleSaveAlbum as toggleSaveAlbumIpc,
   toggleSaveArtist as toggleSaveArtistIpc,
@@ -28,6 +32,7 @@ import type {
   Album,
   Artist,
   ImportBackupResult,
+  ImportCsvResult,
   ImportLocalFolderResult,
   MergePlaylistResult,
   Playlist,
@@ -84,6 +89,17 @@ export interface LibraryStoreState {
   exportLibraryBackup: () => Promise<string | null>;
   importLibraryBackup: (json: string) => Promise<ImportBackupResult | null>;
   importLocalFolder: () => Promise<ImportLocalFolderResult | null>;
+  importPlaylistFromUrl: (url: string) => Promise<UserPlaylist | null>;
+  exportPlaylistCsv: (playlistId: string) => Promise<string | null>;
+  importPlaylistCsv: (
+    title: string,
+    csv: string,
+  ) => Promise<ImportCsvResult | null>;
+  reorderPlaylistTracks: (
+    playlistId: string,
+    fromIndex: number,
+    toIndex: number,
+  ) => Promise<boolean>;
   clearError: () => void;
 }
 
@@ -462,6 +478,81 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
         set({ error: message });
       }
       return null;
+    }
+  },
+
+  importPlaylistFromUrl: async (url) => {
+    const trimmed = url.trim();
+    if (!trimmed) {
+      return null;
+    }
+    set({ error: null });
+    try {
+      const created = await importPlaylistFromUrlIpc(trimmed);
+      set((state) => ({
+        userPlaylists: [
+          created,
+          ...state.userPlaylists.filter((pl) => pl.id !== created.id),
+        ],
+      }));
+      useSyncStore.getState().scheduleSync();
+      return created;
+    } catch (err) {
+      set({ error: toErrorMessage(err) });
+      return null;
+    }
+  },
+
+  exportPlaylistCsv: async (playlistId) => {
+    set({ error: null });
+    try {
+      return await exportPlaylistCsvIpc(playlistId);
+    } catch (err) {
+      set({ error: toErrorMessage(err) });
+      return null;
+    }
+  },
+
+  importPlaylistCsv: async (title, csv) => {
+    const trimmedTitle = title.trim();
+    const trimmedCsv = csv.trim();
+    if (!trimmedTitle || !trimmedCsv) {
+      return null;
+    }
+    set({ error: null });
+    try {
+      const result = await importPlaylistCsvIpc(trimmedTitle, trimmedCsv);
+      set((state) => ({
+        userPlaylists: [
+          result.playlist,
+          ...state.userPlaylists.filter((pl) => pl.id !== result.playlist.id),
+        ],
+      }));
+      useSyncStore.getState().scheduleSync();
+      return result;
+    } catch (err) {
+      set({ error: toErrorMessage(err) });
+      return null;
+    }
+  },
+
+  reorderPlaylistTracks: async (playlistId, fromIndex, toIndex) => {
+    if (fromIndex === toIndex) {
+      return true;
+    }
+    set({ error: null });
+    try {
+      await reorderUserPlaylistTracksIpc(playlistId, fromIndex, toIndex);
+      set((state) => ({
+        userPlaylists: state.userPlaylists.map((pl) =>
+          pl.id === playlistId ? { ...pl, updatedAt: Date.now() } : pl,
+        ),
+      }));
+      useSyncStore.getState().scheduleSync();
+      return true;
+    } catch (err) {
+      set({ error: toErrorMessage(err) });
+      return false;
     }
   },
 

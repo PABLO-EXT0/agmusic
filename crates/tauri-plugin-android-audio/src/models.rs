@@ -152,3 +152,49 @@ pub struct InstallApkResponse {
 pub struct OpenUrlRequest {
     pub url: String,
 }
+
+/// Payload for toggling silence skipping during playback.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkipSilenceRequest {
+    pub enabled: bool,
+}
+
+/// Payload for toggling automatic pause when media volume is muted.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PauseOnMuteRequest {
+    pub enabled: bool,
+}
+
+/// Payload for toggling automatic playback resume when a Bluetooth audio output connects.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumeOnBluetoothRequest {
+    pub enabled: bool,
+}
+
+/// Metadata describing an available Android audio output device.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioOutputDeviceInfo {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub is_default: bool,
+    pub is_active: bool,
+}
+
+/// Response payload containing available Android audio output devices.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListAudioDevicesResponse {
+    pub devices: Vec<AudioOutputDeviceInfo>,
+}
+
+/// Payload for selecting a preferred Android audio output device (`None` for system default).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetAudioDeviceRequest {
+    pub device_id: Option<String>,
+}

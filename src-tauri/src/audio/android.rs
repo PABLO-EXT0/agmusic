@@ -4,7 +4,7 @@ use tauri::AppHandle;
 use tauri_plugin_android_audio::{AndroidAudioExt, LoadTrackRequest};
 
 use crate::audio::controller::BackendPlaybackSnapshot;
-use crate::audio::AudioBackend;
+use crate::audio::{AudioBackend, AudioOutputDevice};
 use crate::error::{AppError, AppResult};
 
 /// Android [`AudioBackend`] backed by `tauri-plugin-android-audio` (Media3/ExoPlayer).
@@ -89,6 +89,43 @@ impl AudioBackend for AndroidAudioBackend {
 
     async fn set_normalization(&self, enabled: bool) -> AppResult<()> {
         self.run_blocking(move |app| app.android_audio().set_normalization(enabled))
+            .await
+    }
+
+    async fn set_skip_silence(&self, enabled: bool) -> AppResult<()> {
+        self.run_blocking(move |app| app.android_audio().set_skip_silence(enabled))
+            .await
+    }
+
+    async fn list_output_devices(&self) -> AppResult<Vec<AudioOutputDevice>> {
+        let resp = self
+            .run_blocking(|app| app.android_audio().list_audio_devices())
+            .await?;
+        Ok(resp
+            .devices
+            .into_iter()
+            .map(|d| AudioOutputDevice {
+                id: d.id,
+                name: d.name,
+                kind: d.kind,
+                is_default: d.is_default,
+                is_active: d.is_active,
+            })
+            .collect())
+    }
+
+    async fn set_output_device(&self, device_id: Option<String>) -> AppResult<()> {
+        self.run_blocking(move |app| app.android_audio().set_audio_device(device_id))
+            .await
+    }
+
+    async fn set_pause_on_mute(&self, enabled: bool) -> AppResult<()> {
+        self.run_blocking(move |app| app.android_audio().set_pause_on_mute(enabled))
+            .await
+    }
+
+    async fn set_resume_on_bluetooth(&self, enabled: bool) -> AppResult<()> {
+        self.run_blocking(move |app| app.android_audio().set_resume_on_bluetooth(enabled))
             .await
     }
 }

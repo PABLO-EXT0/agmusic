@@ -26,13 +26,18 @@ import { usePluginStore } from '../../stores/usePluginStore';
 import { useSettingsStore } from '../../stores/useSettingsStore';
 import { mediaKey } from '../../stores/utils';
 import type { Album, Playlist, StreamQuality, Track } from '../../types';
+import { formatStreamQualityBadge } from './format';
 import { PullToRefresh } from './PullToRefresh';
 import { TrackRow } from './TrackRow';
 
 function qualityToBitrateLabel(
   quality: StreamQuality,
   preferExtension: boolean,
+  preferLossless: boolean,
 ): string {
+  if (preferExtension && preferLossless) {
+    return 'FLAC';
+  }
   if (preferExtension) {
     return '320 kbps';
   }
@@ -144,6 +149,7 @@ export function HomeView() {
   const extensionConfig = useSettingsStore((s) => s.extensionConfig);
   const offlineMode = useSettingsStore((s) => s.offlineMode);
   const setOfflineMode = useSettingsStore((s) => s.setOfflineMode);
+  const isTrackHidden = useSettingsStore((s) => s.isTrackHidden);
 
   const [selectedPlaylist, setSelectedPlaylist] = useState<Playlist | null>(null);
 
@@ -189,6 +195,9 @@ export function HomeView() {
     const feedTracks = (feedQuery.data ?? []).flatMap((section) => section.tracks);
 
     for (const track of [...history, ...likedTracks, ...feedTracks]) {
+      if (isTrackHidden(track)) {
+        continue;
+      }
       const key = mediaKey(track.pluginId, track.id);
       if (seen.has(key)) {
         continue;
@@ -200,7 +209,7 @@ export function HomeView() {
       }
     }
     return collected;
-  }, [likedTracks, history, feedQuery.data]);
+  }, [likedTracks, history, feedQuery.data, isTrackHidden]);
 
   const heavyRotationAlbums = useMemo(() => {
     const seen = new Set<string>();
@@ -224,10 +233,15 @@ export function HomeView() {
   const preferExtension =
     extensionConfig.preferFirst &&
     extensionConfig.servers.some((s) => s.enabled);
-  const fallbackBitrateLabel = qualityToBitrateLabel(wifiQuality, preferExtension);
+  const fallbackBitrateLabel = qualityToBitrateLabel(
+    wifiQuality,
+    preferExtension,
+    extensionConfig.preferLossless,
+  );
 
   const currentTrack = playback.currentTrack;
   const currentStream = playback.currentStream;
+  const currentQualityBadge = formatStreamQualityBadge(currentStream);
   const isPlaying = playback.status === 'playing';
 
   const handleRefreshHome = async () => {
@@ -237,7 +251,9 @@ export function HomeView() {
   };
 
   if (selectedPlaylist) {
-    const tracks = playlistTracksQuery.data ?? [];
+    const tracks = (playlistTracksQuery.data ?? []).filter(
+      (track) => !isTrackHidden(track),
+    );
     return (
       <div className="mx-auto max-w-5xl space-y-5 p-4 md:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -377,9 +393,9 @@ export function HomeView() {
                     <span className="text-xs font-medium text-[#D4AF6A]">
                       {isPlaying ? 'Now playing' : 'Paused'}
                     </span>
-                    {currentStream && (
+                    {currentQualityBadge && (
                       <span className="rounded-[4px] border border-[rgba(212,175,106,0.36)] bg-[#1C1B18] px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[#D4AF6A]">
-                        {currentStream.bitrate} kbps
+                        {currentQualityBadge}
                       </span>
                     )}
                   </div>
@@ -556,15 +572,19 @@ export function HomeView() {
                 No feed recommendations yet. Search to discover tracks and albums.
               </p>
             ) : (
-              (feedQuery.data ?? []).map((section) => (
+              (feedQuery.data ?? []).map((section) => {
+                const visibleSectionTracks = section.tracks.filter(
+                  (track) => !isTrackHidden(track),
+                );
+                return (
                 <section key={section.id} className="space-y-3">
                   <h2 className="text-base font-semibold text-[#F4F1EA]">
                     {section.title}
                   </h2>
 
-                  {section.tracks.length > 0 && (
+                  {visibleSectionTracks.length > 0 && (
                     <HorizontalTrackStrip
-                      tracks={section.tracks}
+                      tracks={visibleSectionTracks}
                       currentTrackId={currentTrack?.id}
                       onPlay={(track, queue) => void play(track, queue)}
                     />
@@ -635,7 +655,8 @@ export function HomeView() {
                     </div>
                   )}
                 </section>
-              ))
+                );
+              })
             )}
           </div>
         )}

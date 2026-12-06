@@ -10,6 +10,7 @@ import {
   Eye,
   EyeOff,
   FileJson,
+  Filter,
   FolderPlus,
   HardDrive,
   KeyRound,
@@ -17,16 +18,19 @@ import {
   Loader2,
   LogIn,
   LogOut,
+  MessageSquare,
   Plus,
   Radio,
   RefreshCw,
+  ScrollText,
   Sliders,
   Trash2,
   Upload,
   Volume2,
   WifiOff,
+  X,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { usePlatform } from '../../hooks/usePlatform';
 import { isTauriRuntime, openExternalUrl } from '../../services/tauri';
 import { useDownloadStore } from '../../stores/useDownloadStore';
@@ -36,9 +40,11 @@ import { useSettingsStore } from '../../stores/useSettingsStore';
 import { useSyncStore } from '../../stores/useSyncStore';
 import { useToastStore } from '../../stores/useToastStore';
 import { useUpdateStore } from '../../stores/useUpdateStore';
+import { mediaKey } from '../../stores/utils';
 import type { ExtensionTestResult, StreamQuality } from '../../types';
 import { EqualizerModal } from './EqualizerModal';
 import { formatBytes } from './LibraryView';
+import { PlaybackLogsModal } from './PlaybackLogsModal';
 import { PluginsView } from './PluginsView';
 
 const QUALITY_OPTIONS: { value: StreamQuality; label: string }[] = [
@@ -150,6 +156,24 @@ export function SettingsView() {
   const normalization = useSettingsStore((s) => s.normalization);
   const playbackSpeed = useSettingsStore((s) => s.playbackSpeed);
   const offlineMode = useSettingsStore((s) => s.offlineMode);
+  const crossfadeSecs = useSettingsStore((s) => s.crossfadeSecs);
+  const skipSilence = useSettingsStore((s) => s.skipSilence);
+  const sponsorblockEnabled = useSettingsStore((s) => s.sponsorblockEnabled);
+  const autoSkipOnError = useSettingsStore((s) => s.autoSkipOnError);
+  const dataSaver = useSettingsStore((s) => s.dataSaver);
+  const pauseOnMute = useSettingsStore((s) => s.pauseOnMute);
+  const resumeOnBluetooth = useSettingsStore((s) => s.resumeOnBluetooth);
+  const discordRpcEnabled = useSettingsStore((s) => s.discordRpcEnabled);
+  const discordAppId = useSettingsStore((s) => s.discordAppId);
+  const songCacheLimitMb = useSettingsStore((s) => s.songCacheLimitMb);
+  const imageCacheLimitMb = useSettingsStore((s) => s.imageCacheLimitMb);
+  const blockedArtists = useSettingsStore((s) => s.blockedArtists);
+  const dislikedTracks = useSettingsStore((s) => s.dislikedTracks);
+  const hideExplicit = useSettingsStore((s) => s.hideExplicit);
+  const hideVideoSongs = useSettingsStore((s) => s.hideVideoSongs);
+  const hideShorts = useSettingsStore((s) => s.hideShorts);
+  const audioDevices = useSettingsStore((s) => s.audioDevices);
+  const cacheStats = useSettingsStore((s) => s.cacheStats);
   const hasYtmusicCookie = useSettingsStore((s) => s.hasYtmusicCookie);
   const ytdlpStatus = useSettingsStore((s) => s.ytdlpStatus);
   const extensionConfig = useSettingsStore((s) => s.extensionConfig);
@@ -162,6 +186,31 @@ export function SettingsView() {
   const setNormalization = useSettingsStore((s) => s.setNormalization);
   const setPlaybackSpeed = useSettingsStore((s) => s.setPlaybackSpeed);
   const setOfflineMode = useSettingsStore((s) => s.setOfflineMode);
+  const setCrossfade = useSettingsStore((s) => s.setCrossfade);
+  const setSkipSilence = useSettingsStore((s) => s.setSkipSilence);
+  const setSponsorblockEnabled = useSettingsStore(
+    (s) => s.setSponsorblockEnabled,
+  );
+  const setAutoSkipOnError = useSettingsStore((s) => s.setAutoSkipOnError);
+  const setDataSaver = useSettingsStore((s) => s.setDataSaver);
+  const setPauseOnMute = useSettingsStore((s) => s.setPauseOnMute);
+  const setResumeOnBluetooth = useSettingsStore((s) => s.setResumeOnBluetooth);
+  const setDiscordRpc = useSettingsStore((s) => s.setDiscordRpc);
+  const loadAudioOutputDevices = useSettingsStore(
+    (s) => s.loadAudioOutputDevices,
+  );
+  const selectAudioOutputDevice = useSettingsStore(
+    (s) => s.selectAudioOutputDevice,
+  );
+  const loadCacheStats = useSettingsStore((s) => s.loadCacheStats);
+  const updateCacheLimits = useSettingsStore((s) => s.updateCacheLimits);
+  const clearSongCache = useSettingsStore((s) => s.clearSongCache);
+  const clearImageCache = useSettingsStore((s) => s.clearImageCache);
+  const unblockArtist = useSettingsStore((s) => s.unblockArtist);
+  const toggleDislikeTrack = useSettingsStore((s) => s.toggleDislikeTrack);
+  const setHideExplicit = useSettingsStore((s) => s.setHideExplicit);
+  const setHideVideoSongs = useSettingsStore((s) => s.setHideVideoSongs);
+  const setHideShorts = useSettingsStore((s) => s.setHideShorts);
   const signInYtmusic = useSettingsStore((s) => s.signInYtmusic);
   const saveYtmusicCookie = useSettingsStore((s) => s.saveYtmusicCookie);
   const clearYtmusicCookie = useSettingsStore((s) => s.clearYtmusicCookie);
@@ -176,12 +225,17 @@ export function SettingsView() {
   const setExtensionPreferFirst = useSettingsStore(
     (s) => s.setExtensionPreferFirst,
   );
+  const setExtensionPreferLossless = useSettingsStore(
+    (s) => s.setExtensionPreferLossless,
+  );
   const testExtensionServer = useSettingsStore((s) => s.testExtensionServer);
 
   const loadDownloads = useDownloadStore((s) => s.loadDownloads);
   const storageStats = useDownloadStore((s) => s.storageStats);
   const clearAllDownloads = useDownloadStore((s) => s.clearAll);
 
+  const likedTracks = useLibraryStore((s) => s.likedTracks);
+  const history = useLibraryStore((s) => s.history);
   const exportLibraryBackup = useLibraryStore((s) => s.exportLibraryBackup);
   const importLibraryBackup = useLibraryStore((s) => s.importLibraryBackup);
   const importLocalFolder = useLibraryStore((s) => s.importLocalFolder);
@@ -212,6 +266,31 @@ export function SettingsView() {
   const [backupBusy, setBackupBusy] = useState(false);
   const [importingFolder, setImportingFolder] = useState(false);
   const [eqOpen, setEqOpen] = useState(false);
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [devicesLoading, setDevicesLoading] = useState(false);
+  const [songLimitInput, setSongLimitInput] = useState(String(songCacheLimitMb));
+  const [imageLimitInput, setImageLimitInput] = useState(String(imageCacheLimitMb));
+  const [discordAppIdInput, setDiscordAppIdInput] = useState(discordAppId);
+
+  useEffect(() => {
+    setSongLimitInput(String(songCacheLimitMb));
+  }, [songCacheLimitMb]);
+
+  useEffect(() => {
+    setImageLimitInput(String(imageCacheLimitMb));
+  }, [imageCacheLimitMb]);
+
+  useEffect(() => {
+    setDiscordAppIdInput(discordAppId);
+  }, [discordAppId]);
+
+  useEffect(() => {
+    if (!inTauri) {
+      return;
+    }
+    void loadAudioOutputDevices();
+    void loadCacheStats();
+  }, [inTauri, loadAudioOutputDevices, loadCacheStats]);
 
   const [extNameInput, setExtNameInput] = useState('');
   const [extUrlInput, setExtUrlInput] = useState('');
@@ -478,6 +557,145 @@ export function SettingsView() {
               })}
             </div>
           </div>
+
+          {/* Crossfade (0-12s) */}
+          <div className="flex flex-col justify-between gap-3 py-3 sm:flex-row sm:items-center">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-[#F4F1EA]">Crossfade</p>
+              <p className="text-xs text-[#A09A8E]">
+                Smoothly blend the end of one track into the next (0–12s)
+              </p>
+            </div>
+            <div className="flex items-center gap-3 sm:w-64">
+              <input
+                type="range"
+                aria-label="Crossfade duration in seconds"
+                min={0}
+                max={12}
+                step={1}
+                value={crossfadeSecs}
+                onChange={(e) => void setCrossfade(Number(e.target.value))}
+                style={{
+                  background: `linear-gradient(to right, #D4AF6A ${(crossfadeSecs / 12) * 100}%, rgba(244, 241, 234, 0.14) ${(crossfadeSecs / 12) * 100}%)`,
+                }}
+                className="vesper-range h-[3px] flex-1 rounded-full"
+              />
+              <span className="w-10 text-right text-xs font-medium tabular-nums text-[#D4AF6A]">
+                {crossfadeSecs === 0 ? 'Off' : `${crossfadeSecs}s`}
+              </span>
+            </div>
+          </div>
+
+          <ToggleRow
+            label="Skip silence"
+            description="Trim silent intros, outros, and quiet gaps during playback"
+            checked={skipSilence}
+            onChange={(next) => void setSkipSilence(next)}
+          />
+
+          <ToggleRow
+            label="SponsorBlock auto-skip"
+            description="Automatically skip non-music intros, sponsors, and intermissions on YouTube streams"
+            checked={sponsorblockEnabled}
+            onChange={(next) => void setSponsorblockEnabled(next)}
+          />
+
+          <ToggleRow
+            label="Auto-skip on error"
+            description="Advance to the next queued track if a stream fails to resolve or decode"
+            checked={autoSkipOnError}
+            onChange={(next) => void setAutoSkipOnError(next)}
+          />
+
+          <ToggleRow
+            label="Data Saver"
+            description="Constrain streaming bitrate and prefetching to reduce mobile and metered data usage"
+            checked={dataSaver}
+            onChange={(next) => void setDataSaver(next)}
+          />
+
+          <ToggleRow
+            label="Pause when muted"
+            description="Automatically pause playback when system or player volume is muted"
+            checked={pauseOnMute}
+            onChange={(next) => void setPauseOnMute(next)}
+          />
+
+          <ToggleRow
+            label="Resume on Bluetooth (Android)"
+            description="Resume playback when a trusted Bluetooth audio output reconnects"
+            checked={resumeOnBluetooth}
+            onChange={(next) => void setResumeOnBluetooth(next)}
+          />
+
+          {/* Audio Output Device selector */}
+          <div className="flex flex-col justify-between gap-3 py-3 sm:flex-row sm:items-center">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-[#F4F1EA]">
+                Audio output device
+              </p>
+              <p className="text-xs text-[#A09A8E]">
+                Route audio to a specific speaker, DAC, or Bluetooth output
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                aria-label="Audio output device"
+                disabled={!inTauri}
+                value={
+                  audioDevices.find((d) => d.isActive && !d.isDefault)?.id ?? ''
+                }
+                onChange={(e) =>
+                  void selectAudioOutputDevice(e.target.value || null)
+                }
+                className="min-h-[38px] max-w-[220px] rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3 py-1.5 text-xs font-medium text-[#F4F1EA] outline-none focus:border-[rgba(212,175,106,0.5)] disabled:opacity-45"
+              >
+                <option value="">System default</option>
+                {audioDevices.map((device) => (
+                  <option key={device.id} value={device.id}>
+                    {device.name} ({device.kind})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                aria-label="Refresh audio output devices"
+                disabled={!inTauri || devicesLoading}
+                onClick={() => {
+                  setDevicesLoading(true);
+                  void loadAudioOutputDevices().finally(() =>
+                    setDevicesLoading(false),
+                  );
+                }}
+                className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA] disabled:opacity-45"
+              >
+                <RefreshCw
+                  className={`h-4 w-4 ${devicesLoading ? 'animate-spin' : ''}`}
+                  strokeWidth={1.5}
+                />
+              </button>
+            </div>
+          </div>
+
+          {/* Playback Logs button */}
+          <div className="flex flex-col justify-between gap-3 pt-3 sm:flex-row sm:items-center">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-[#F4F1EA]">
+                Playback diagnostics
+              </p>
+              <p className="text-xs text-[#A09A8E]">
+                Inspect recent resolver, stream, and audio engine log entries
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLogsOpen(true)}
+              className="inline-flex min-h-[38px] shrink-0 items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-1.5 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
+            >
+              <ScrollText className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
+              <span>Open playback logs</span>
+            </button>
+          </div>
         </div>
       </section>
 
@@ -491,7 +709,7 @@ export function SettingsView() {
             </h2>
           </div>
           <span className="rounded-[4px] border border-[rgba(212,175,106,0.36)] bg-[#1C1B18] px-2 py-0.5 text-[11px] font-medium tabular-nums text-[#D4AF6A]">
-            320 kbps
+            {extensionConfig.preferLossless ? 'FLAC / 320 kbps' : '320 kbps'}
           </span>
         </div>
 
@@ -540,12 +758,18 @@ export function SettingsView() {
           </p>
         </div>
 
-        <div className="border-y border-[rgba(244,241,234,0.08)]">
+        <div className="divide-y divide-[rgba(244,241,234,0.08)] border-y border-[rgba(244,241,234,0.08)]">
           <ToggleRow
             label="Try my extension server first"
             description="Query enabled extension servers for 320 kbps audio before falling back to YouTube"
             checked={extensionConfig.preferFirst}
             onChange={(next) => void setExtensionPreferFirst(next)}
+          />
+          <ToggleRow
+            label="Prefer Lossless / Hi-Res (FLAC / ALAC)"
+            description="Request lossless FLAC or ALAC streams from compatible extension servers when available"
+            checked={extensionConfig.preferLossless}
+            onChange={(next) => void setExtensionPreferLossless(next)}
           />
         </div>
 
@@ -1076,56 +1300,335 @@ export function SettingsView() {
         )}
       </section>
 
-      {/* 6. Storage */}
-      <section className="flex flex-wrap items-center justify-between gap-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] text-[#D4AF6A]">
-            <HardDrive className="h-5 w-5" strokeWidth={1.5} />
+      {/* 6. Storage & Cache */}
+      <section className="space-y-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] text-[#D4AF6A]">
+              <HardDrive className="h-5 w-5" strokeWidth={1.5} />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-[#F4F1EA]">
+                Storage &amp; cache
+              </h2>
+              <p className="text-xs tabular-nums text-[#A09A8E]">
+                {storageStats.downloadedTracks} downloaded ·{' '}
+                {cacheStats?.songCacheFiles ??
+                  cacheStats?.cachedTracks ??
+                  storageStats.cachedTracks}{' '}
+                cached ·{' '}
+                {formatBytes(storageStats.totalBytes)} downloads
+                {cacheStats
+                  ? ` · ${formatBytes(cacheStats.songCacheBytes)} song cache`
+                  : ''}
+              </p>
+            </div>
           </div>
-          <div>
-            <h2 className="text-base font-semibold text-[#F4F1EA]">Storage</h2>
-            <p className="text-xs tabular-nums text-[#A09A8E]">
-              {storageStats.downloadedTracks} downloaded ·{' '}
-              {storageStats.cachedTracks} cached ·{' '}
-              {formatBytes(storageStats.totalBytes)} used
-            </p>
+
+          <div className="flex items-center gap-2">
+            {confirmClearStorage ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void clearAllDownloads();
+                    setConfirmClearStorage(false);
+                  }}
+                  className="min-h-[40px] rounded-[8px] bg-[#D96B6B] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:opacity-90"
+                >
+                  Confirm delete all
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearStorage(false)}
+                  className="min-h-[40px] rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-3.5 py-2 text-xs text-[#F4F1EA]"
+                >
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={
+                  storageStats.totalBytes === 0 &&
+                  storageStats.downloadedTracks === 0
+                }
+                onClick={() => setConfirmClearStorage(true)}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-2 text-xs font-medium text-[#D96B6B] transition-colors hover:bg-[rgba(217,107,107,0.18)] disabled:opacity-40"
+              >
+                <Trash2 className="h-4 w-4" strokeWidth={1.5} />
+                <span>Clear all downloads</span>
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          {confirmClearStorage ? (
-            <>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const songMb = Number(songLimitInput) || songCacheLimitMb;
+            const imageMb = Number(imageLimitInput) || imageCacheLimitMb;
+            void updateCacheLimits(songMb, imageMb).then(() => {
+              showToast('Cache limits updated');
+            });
+          }}
+          className="grid gap-3 border-t border-[rgba(244,241,234,0.08)] pt-4 sm:grid-cols-2"
+        >
+          <div className="space-y-2 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="song-cache-limit"
+                className="text-xs font-medium text-[#F4F1EA]"
+              >
+                Song cache limit (MB)
+              </label>
+              <span className="text-[11px] tabular-nums text-[#6D685E]">
+                {cacheStats ? formatBytes(cacheStats.songCacheBytes) : '—'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                id="song-cache-limit"
+                type="number"
+                min={32}
+                max={10240}
+                value={songLimitInput}
+                onChange={(e) => setSongLimitInput(e.target.value)}
+                className="min-h-[38px] w-full rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 py-1.5 text-xs tabular-nums text-[#F4F1EA] outline-none focus:border-[rgba(212,175,106,0.5)]"
+              />
               <button
                 type="button"
-                onClick={() => {
-                  void clearAllDownloads();
-                  setConfirmClearStorage(false);
-                }}
-                className="min-h-[40px] rounded-[8px] bg-[#D96B6B] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:opacity-90"
+                disabled={!inTauri || busy}
+                onClick={() =>
+                  void clearSongCache().then(() =>
+                    showToast('Song cache cleared'),
+                  )
+                }
+                className="min-h-[38px] shrink-0 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-3 py-1.5 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:opacity-40"
               >
-                Confirm delete all
+                Clear song cache
               </button>
+            </div>
+          </div>
+
+          <div className="space-y-2 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="image-cache-limit"
+                className="text-xs font-medium text-[#F4F1EA]"
+              >
+                Image cache limit (MB)
+              </label>
+              <span className="text-[11px] tabular-nums text-[#6D685E]">
+                {typeof cacheStats?.imageCacheBytes === 'number'
+                  ? formatBytes(cacheStats.imageCacheBytes)
+                  : `Max ${imageCacheLimitMb} MB`}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                id="image-cache-limit"
+                type="number"
+                min={16}
+                max={2048}
+                value={imageLimitInput}
+                onChange={(e) => setImageLimitInput(e.target.value)}
+                className="min-h-[38px] w-full rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 py-1.5 text-xs tabular-nums text-[#F4F1EA] outline-none focus:border-[rgba(212,175,106,0.5)]"
+              />
               <button
                 type="button"
-                onClick={() => setConfirmClearStorage(false)}
-                className="min-h-[40px] rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-3.5 py-2 text-xs text-[#F4F1EA]"
+                onClick={() =>
+                  void clearImageCache()
+                    .then(() => queryClient.invalidateQueries())
+                    .then(() => showToast('Image cache cleared'))
+                }
+                className="min-h-[38px] shrink-0 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-3 py-1.5 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E]"
               >
-                Cancel
+                Clear image cache
               </button>
-            </>
-          ) : (
+            </div>
+          </div>
+
+          <div className="flex justify-end sm:col-span-2">
             <button
-              type="button"
-              disabled={storageStats.totalBytes === 0 && storageStats.downloadedTracks === 0}
-              onClick={() => setConfirmClearStorage(true)}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-2 text-xs font-medium text-[#D96B6B] transition-colors hover:bg-[rgba(217,107,107,0.18)] disabled:opacity-40"
+              type="submit"
+              className="min-h-[38px] rounded-[8px] bg-[#F4F1EA] px-4 py-1.5 text-xs font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA]"
             >
-              <Trash2 className="h-4 w-4" strokeWidth={1.5} />
-              <span>Clear all downloads</span>
+              Save cache limits
             </button>
-          )}
+          </div>
+        </form>
+      </section>
+
+      {/* Content & Discovery Filters */}
+      <section className="space-y-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
+        <div className="flex items-center gap-2">
+          <Filter className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
+          <h2 className="text-base font-semibold text-[#F4F1EA]">
+            Content &amp; discovery filters
+          </h2>
+        </div>
+
+        <div className="divide-y divide-[rgba(244,241,234,0.08)]">
+          <ToggleRow
+            label="Hide explicit tracks"
+            description="Filter out songs marked as explicit across Home, Search, and Library"
+            checked={hideExplicit}
+            onChange={(next) => void setHideExplicit(next)}
+          />
+          <ToggleRow
+            label="Hide video songs"
+            description="Hide music video, lyric video, and long video uploads from track lists"
+            checked={hideVideoSongs}
+            onChange={(next) => void setHideVideoSongs(next)}
+          />
+          <ToggleRow
+            label="Hide YouTube Shorts"
+            description="Hide short-form clips up to 65 seconds from feeds and search results"
+            checked={hideShorts}
+            onChange={(next) => void setHideShorts(next)}
+          />
+        </div>
+
+        <div className="grid gap-4 border-t border-[rgba(244,241,234,0.08)] pt-4 sm:grid-cols-2">
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-[#F4F1EA]">
+              Blocked artists ({blockedArtists.length})
+            </p>
+            {blockedArtists.length === 0 ? (
+              <p className="rounded-[8px] border border-dashed border-[rgba(244,241,234,0.1)] bg-[#0E0D0B] px-3 py-3 text-xs text-[#6D685E]">
+                No blocked artists. Use the track menu to block an artist.
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {blockedArtists.map((artist) => (
+                  <span
+                    key={artist}
+                    className="inline-flex items-center gap-1.5 rounded-[6px] border border-[rgba(244,241,234,0.1)] bg-[#0E0D0B] px-2.5 py-1 text-xs text-[#F4F1EA]"
+                  >
+                    <span>{artist}</span>
+                    <button
+                      type="button"
+                      aria-label={`Unblock ${artist}`}
+                      onClick={() => void unblockArtist(artist)}
+                      className="rounded-[4px] p-0.5 text-[#A09A8E] hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
+                    >
+                      <X className="h-3 w-3" strokeWidth={1.5} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-[#F4F1EA]">
+              Disliked songs ({dislikedTracks.length})
+            </p>
+            {dislikedTracks.length === 0 ? (
+              <p className="rounded-[8px] border border-dashed border-[rgba(244,241,234,0.1)] bg-[#0E0D0B] px-3 py-3 text-xs text-[#6D685E]">
+                No disliked tracks. Use the track menu to dislike a song.
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {dislikedTracks.map((key) => {
+                  const sep = key.indexOf(':');
+                  const pluginId = sep >= 0 ? key.slice(0, sep) : 'ytmusic';
+                  const id = sep >= 0 ? key.slice(sep + 1) : key;
+                  const known = [...likedTracks, ...history].find(
+                    (t) => mediaKey(t.pluginId, t.id) === key,
+                  );
+                  const label = known
+                    ? `${known.title} — ${known.artists[0] ?? ''}`
+                    : key;
+                  return (
+                    <span
+                      key={key}
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-[6px] border border-[rgba(244,241,234,0.1)] bg-[#0E0D0B] px-2.5 py-1 text-xs text-[#F4F1EA]"
+                    >
+                      <span className="truncate">{label}</span>
+                      <button
+                        type="button"
+                        aria-label={`Remove dislike for ${label}`}
+                        onClick={() =>
+                          void toggleDislikeTrack(
+                            known ?? {
+                              id,
+                              pluginId,
+                              title: label,
+                              artists: [],
+                              durationMs: 0,
+                            },
+                          )
+                        }
+                        className="shrink-0 rounded-[4px] p-0.5 text-[#A09A8E] hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
+                      >
+                        <X className="h-3 w-3" strokeWidth={1.5} />
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       </section>
+
+      {/* Discord Rich Presence (Desktop) */}
+      {!isAndroid && (
+        <section className="space-y-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
+          <div className="flex items-center gap-2">
+            <MessageSquare className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
+            <h2 className="text-base font-semibold text-[#F4F1EA]">
+              Discord Rich Presence
+            </h2>
+          </div>
+
+          <div className="divide-y divide-[rgba(244,241,234,0.08)]">
+            <ToggleRow
+              label="Share now playing status on Discord"
+              description="Display the active track, artist, and elapsed timestamp in your Discord profile"
+              checked={discordRpcEnabled}
+              onChange={(next) =>
+                void setDiscordRpc(next, discordAppIdInput.trim())
+              }
+            />
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void setDiscordRpc(discordRpcEnabled, discordAppIdInput.trim()).then(
+                  () => showToast('Discord Rich Presence settings saved'),
+                );
+              }}
+              className="space-y-2 pt-3"
+            >
+              <label
+                htmlFor="discord-app-id"
+                className="block text-xs font-medium text-[#F4F1EA]"
+              >
+                Custom Discord Application ID (optional)
+              </label>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  id="discord-app-id"
+                  type="text"
+                  value={discordAppIdInput}
+                  onChange={(e) => setDiscordAppIdInput(e.target.value)}
+                  placeholder="Leave blank for Vesper default Application ID"
+                  className="min-h-[40px] flex-1 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2 font-mono text-xs text-[#F4F1EA] placeholder:text-[#6D685E] outline-none focus:border-[rgba(212,175,106,0.5)]"
+                />
+                <button
+                  type="submit"
+                  className="min-h-[40px] shrink-0 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-4 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E]"
+                >
+                  Save ID
+                </button>
+              </div>
+            </form>
+          </div>
+        </section>
+      )}
 
       {/* 7. Library Backup & Restore (JSON) */}
       <section className="space-y-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
@@ -1315,6 +1818,7 @@ export function SettingsView() {
       </section>
 
       <EqualizerModal open={eqOpen} onClose={() => setEqOpen(false)} />
+      <PlaybackLogsModal open={logsOpen} onClose={() => setLogsOpen(false)} />
     </div>
   );
 }

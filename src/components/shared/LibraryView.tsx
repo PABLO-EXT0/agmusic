@@ -7,10 +7,12 @@ import {
   Clock,
   Disc,
   Download,
+  FileSpreadsheet,
   FolderPlus,
   GitMerge,
   HardDrive,
   Heart,
+  Link2,
   ListChecks,
   ListMusic,
   Loader2,
@@ -23,12 +25,13 @@ import {
   Search,
   Shuffle,
   Trash2,
+  Upload,
   User,
   Wifi,
   WifiOff,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   getPlaylistTracks,
   getUserPlaylists,
@@ -44,17 +47,26 @@ import { useToastStore } from '../../stores/useToastStore';
 import { mediaKey, toErrorMessage } from '../../stores/utils';
 import type {
   DownloadItem,
+  LibrarySortOption,
   OfflinePlaylist,
   Playlist,
   Track,
   UserPlaylist,
 } from '../../types';
 import { triggerHaptic } from '../../utils/haptics';
+import { isLosslessOrHighQuality } from './format';
+import { ListeningStatsView } from './ListeningStatsView';
 import { PullToRefresh } from './PullToRefresh';
 import { TrackRow } from './TrackRow';
 
-type LibraryTab = 'liked' | 'playlists' | 'downloads' | 'history' | 'saved';
-type TrackSortMode = 'default' | 'title' | 'artist' | 'duration';
+type LibraryTab =
+  | 'liked'
+  | 'playlists'
+  | 'downloads'
+  | 'history'
+  | 'saved'
+  | 'stats';
+type TrackQualityFilter = 'all' | 'downloaded' | 'lossless' | 'local';
 type PlaylistSortMode = 'recent' | 'title' | 'tracks';
 type DownloadSortMode = 'recent' | 'title' | 'size' | 'status';
 type DownloadStatusFilter = 'all' | 'active' | 'paused' | 'completed' | 'failed';
@@ -66,13 +78,22 @@ const LIBRARY_TABS: { id: LibraryTab; label: string }[] = [
   { id: 'downloads', label: 'Downloads' },
   { id: 'history', label: 'History' },
   { id: 'saved', label: 'Saved' },
+  { id: 'stats', label: 'Stats & Wrapped' },
 ];
 
-const TRACK_SORT_OPTIONS: { value: TrackSortMode; label: string }[] = [
-  { value: 'default', label: 'Default Order' },
+const TRACK_FILTER_CHIPS: { id: TrackQualityFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'downloaded', label: 'Downloaded' },
+  { id: 'lossless', label: 'Lossless / High' },
+  { id: 'local', label: 'Local' },
+];
+
+const LIBRARY_SORT_OPTIONS: { value: LibrarySortOption; label: string }[] = [
+  { value: 'recent', label: 'Recently added' },
   { value: 'title', label: 'Title A–Z' },
   { value: 'artist', label: 'Artist A–Z' },
   { value: 'duration', label: 'Duration' },
+  { value: 'custom', label: 'Custom order' },
 ];
 
 const PLAYLIST_SORT_OPTIONS: { value: PlaylistSortMode; label: string }[] = [
@@ -113,23 +134,44 @@ function shuffleCopy<T>(items: readonly T[]): T[] {
 function filterAndSortIndexedTracks(
   tracks: Track[],
   query: string,
-  sort: TrackSortMode,
+  sort: LibrarySortOption,
+  isTrackHidden: (track: Track) => boolean,
+  qualityFilter: TrackQualityFilter,
+  downloadsByKey: Record<string, DownloadItem>,
 ): { track: Track; originalIndex: number }[] {
   const q = query.trim().toLowerCase();
-  const indexed = tracks.map((track, originalIndex) => ({
-    track,
-    originalIndex,
-  }));
+  const indexed = tracks
+    .map((track, originalIndex) => ({
+      track,
+      originalIndex,
+    }))
+    .filter(({ track }) => !isTrackHidden(track));
+
+  const byQuality = indexed.filter(({ track }) => {
+    if (qualityFilter === 'all') {
+      return true;
+    }
+    if (qualityFilter === 'local') {
+      return track.pluginId === 'local';
+    }
+    const dl = downloadsByKey[mediaKey(track.pluginId, track.id)];
+    const completed = dl?.status === 'completed';
+    if (qualityFilter === 'downloaded') {
+      return completed;
+    }
+    return completed && isLosslessOrHighQuality(dl?.mimeType, dl?.bitrate);
+  });
+
   const filtered = q
-    ? indexed.filter(
+    ? byQuality.filter(
         ({ track }) =>
           track.title.toLowerCase().includes(q) ||
           track.artists.some((a) => a.toLowerCase().includes(q)) ||
           (track.album?.toLowerCase().includes(q) ?? false),
       )
-    : indexed;
+    : byQuality;
 
-  if (sort === 'default') {
+  if (sort === 'recent' || sort === 'custom') {
     return filtered;
   }
 
@@ -142,6 +184,37 @@ function filterAndSortIndexedTracks(
     }
     return b.track.durationMs - a.track.durationMs;
   });
+}
+
+function TrackFilterChips({
+  value,
+  onChange,
+}: {
+  value: TrackQualityFilter;
+  onChange: (next: TrackQualityFilter) => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Track filters">
+      {TRACK_FILTER_CHIPS.map((chip) => {
+        const active = value === chip.id;
+        return (
+          <button
+            key={chip.id}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(chip.id)}
+            className={`min-h-[32px] rounded-[8px] border px-3 py-1 text-xs font-medium transition-colors ${
+              active
+                ? 'border-[rgba(212,175,106,0.36)] bg-[#1C1B18] text-[#D4AF6A]'
+                : 'border-[rgba(244,241,234,0.08)] bg-[#131210] text-[#A09A8E] hover:bg-[#1C1B18] hover:text-[#F4F1EA]'
+            }`}
+          >
+            {chip.label}
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 function FilterSortBar<S extends string>({
@@ -237,9 +310,14 @@ export function LibraryView() {
   );
   const deduplicatePlaylist = useLibraryStore((s) => s.deduplicatePlaylist);
   const importLocalFolder = useLibraryStore((s) => s.importLocalFolder);
+  const importPlaylistFromUrl = useLibraryStore((s) => s.importPlaylistFromUrl);
+  const exportPlaylistCsv = useLibraryStore((s) => s.exportPlaylistCsv);
+  const importPlaylistCsv = useLibraryStore((s) => s.importPlaylistCsv);
+  const reorderPlaylistTracks = useLibraryStore((s) => s.reorderPlaylistTracks);
   const loadLibrary = useLibraryStore((s) => s.loadLibrary);
 
   const downloads = useDownloadStore((s) => s.downloads);
+  const downloadsByKey = useDownloadStore((s) => s.downloadsByKey);
   const activeDownloadCount = useDownloadStore((s) => s.activeCount);
   const pausedDownloadCount = useDownloadStore((s) => s.pausedCount);
   const pendingDeleteKeys = useDownloadStore((s) => s.pendingDeleteKeys);
@@ -262,6 +340,9 @@ export function LibraryView() {
   const offlineMode = useSettingsStore((s) => s.offlineMode);
   const setOfflineMode = useSettingsStore((s) => s.setOfflineMode);
   const signInYtmusic = useSettingsStore((s) => s.signInYtmusic);
+  const librarySort = useSettingsStore((s) => s.librarySort);
+  const setLibrarySort = useSettingsStore((s) => s.setLibrarySort);
+  const isTrackHidden = useSettingsStore((s) => s.isTrackHidden);
   const showToast = useToastStore((s) => s.showToast);
 
   const play = usePlayerStore((s) => s.play);
@@ -271,6 +352,15 @@ export function LibraryView() {
   const [activeTab, setActiveTab] = useState<LibraryTab>('liked');
   const [newPlaylistTitle, setNewPlaylistTitle] = useState('');
   const [newPlaylistDesc, setNewPlaylistDesc] = useState('');
+  const [ytPlaylistUrlInput, setYtPlaylistUrlInput] = useState('');
+  const [importingUrl, setImportingUrl] = useState(false);
+  const [csvImportOpen, setCsvImportOpen] = useState(false);
+  const [csvTitleInput, setCsvTitleInput] = useState('');
+  const [csvTextInput, setCsvTextInput] = useState('');
+  const [importingCsv, setImportingCsv] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
+  const [reorderingTrack, setReorderingTrack] = useState(false);
+  const csvFileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedUserPlaylist, setSelectedUserPlaylist] =
     useState<UserPlaylist | null>(null);
   const [selectedOfflinePlaylist, setSelectedOfflinePlaylist] =
@@ -296,18 +386,20 @@ export function LibraryView() {
   const [confirmClearAll, setConfirmClearAll] = useState(false);
 
   const [likedFilter, setLikedFilter] = useState('');
-  const [likedSort, setLikedSort] = useState<TrackSortMode>('default');
+  const [likedQualityFilter, setLikedQualityFilter] =
+    useState<TrackQualityFilter>('all');
   const [playlistFilter, setPlaylistFilter] = useState('');
   const [playlistSort, setPlaylistSort] = useState<PlaylistSortMode>('recent');
   const [detailTrackFilter, setDetailTrackFilter] = useState('');
-  const [detailTrackSort, setDetailTrackSort] =
-    useState<TrackSortMode>('default');
+  const [detailQualityFilter, setDetailQualityFilter] =
+    useState<TrackQualityFilter>('all');
   const [downloadFilter, setDownloadFilter] = useState('');
   const [downloadSort, setDownloadSort] = useState<DownloadSortMode>('recent');
   const [downloadStatusFilter, setDownloadStatusFilter] =
     useState<DownloadStatusFilter>('all');
   const [historyFilter, setHistoryFilter] = useState('');
-  const [historySort, setHistorySort] = useState<TrackSortMode>('default');
+  const [historyQualityFilter, setHistoryQualityFilter] =
+    useState<TrackQualityFilter>('all');
   const [savedFilter, setSavedFilter] = useState('');
   const [savedSort, setSavedSort] = useState<SavedSortMode>('recent');
 
@@ -488,9 +580,125 @@ export function LibraryView() {
     ]);
   };
 
+  const handleImportFromUrl = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const url = ytPlaylistUrlInput.trim();
+    if (!url || importingUrl) {
+      return;
+    }
+    setImportingUrl(true);
+    setPlaylistNotice(null);
+    try {
+      const created = await importPlaylistFromUrl(url);
+      if (created) {
+        setYtPlaylistUrlInput('');
+        const msg = `Imported "${created.title}" (${created.trackCount} tracks) from link`;
+        setPlaylistNotice(msg);
+        showToast(msg);
+      }
+    } finally {
+      setImportingUrl(false);
+    }
+  };
+
+  const handleExportCsv = async (playlist: UserPlaylist) => {
+    if (exportingCsv) {
+      return;
+    }
+    setExportingCsv(true);
+    try {
+      const csv = await exportPlaylistCsv(playlist.id);
+      if (!csv) {
+        return;
+      }
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(csv).catch(() => {});
+      }
+      try {
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        const safeName = playlist.title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '') || 'playlist';
+        anchor.download = `${safeName}.csv`;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        URL.revokeObjectURL(url);
+      } catch {
+        // Ignore blob download issues in restricted WebViews; clipboard copy already ran.
+      }
+      showToast(`Exported "${playlist.title}" as CSV`);
+    } finally {
+      setExportingCsv(false);
+    }
+  };
+
+  const handleImportCsvSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const title = csvTitleInput.trim();
+    const csv = csvTextInput.trim();
+    if (!title || !csv || importingCsv) {
+      return;
+    }
+    setImportingCsv(true);
+    try {
+      const result = await importPlaylistCsv(title, csv);
+      if (result) {
+        setCsvTitleInput('');
+        setCsvTextInput('');
+        setCsvImportOpen(false);
+        const msg = `Imported ${result.addedCount} track${result.addedCount === 1 ? '' : 's'} into "${result.playlist.title}"`;
+        setPlaylistNotice(msg);
+        showToast(msg);
+      }
+    } finally {
+      setImportingCsv(false);
+    }
+  };
+
+  const handleCsvFileSelect = async (
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) {
+      return;
+    }
+    const text = await file.text();
+    setCsvTextInput(text);
+    if (!csvTitleInput.trim()) {
+      setCsvTitleInput(file.name.replace(/\.csv$/i, ''));
+    }
+  };
+
+  const handleReorderUserTrack = async (
+    playlistId: string,
+    fromIndex: number,
+    toIndex: number,
+  ) => {
+    if (reorderingTrack) {
+      return;
+    }
+    setReorderingTrack(true);
+    try {
+      const ok = await reorderPlaylistTracks(playlistId, fromIndex, toIndex);
+      if (ok) {
+        await queryClient.invalidateQueries({
+          queryKey: ['userPlaylistTracks', playlistId],
+        });
+      }
+    } finally {
+      setReorderingTrack(false);
+    }
+  };
+
   const resetDetailFilters = () => {
     setDetailTrackFilter('');
-    setDetailTrackSort('default');
+    setDetailQualityFilter('all');
   };
 
   const activeUserPlaylistTracks = userPlaylistTracksQuery.data ?? [];
@@ -499,9 +707,11 @@ export function LibraryView() {
   const visibleDownloads = useMemo(
     () =>
       downloads.filter(
-        (d) => !pendingDeleteKeys[mediaKey(d.track.pluginId, d.track.id)],
+        (d) =>
+          !pendingDeleteKeys[mediaKey(d.track.pluginId, d.track.id)] &&
+          !isTrackHidden(d.track),
       ),
-    [downloads, pendingDeleteKeys],
+    [downloads, pendingDeleteKeys, isTrackHidden],
   );
   const failedDownloads = visibleDownloads.filter(
     (d) => d.status === 'failed' || d.status === 'cancelled',
@@ -520,8 +730,23 @@ export function LibraryView() {
   );
 
   const filteredLikedEntries = useMemo(
-    () => filterAndSortIndexedTracks(likedTracks, likedFilter, likedSort),
-    [likedTracks, likedFilter, likedSort],
+    () =>
+      filterAndSortIndexedTracks(
+        likedTracks,
+        likedFilter,
+        librarySort,
+        isTrackHidden,
+        likedQualityFilter,
+        downloadsByKey,
+      ),
+    [
+      likedTracks,
+      likedFilter,
+      librarySort,
+      isTrackHidden,
+      likedQualityFilter,
+      downloadsByKey,
+    ],
   );
   const filteredLikedTracks = useMemo(
     () => filteredLikedEntries.map((e) => e.track),
@@ -533,9 +758,19 @@ export function LibraryView() {
       filterAndSortIndexedTracks(
         activeUserPlaylistTracks,
         detailTrackFilter,
-        detailTrackSort,
+        librarySort,
+        isTrackHidden,
+        detailQualityFilter,
+        downloadsByKey,
       ),
-    [activeUserPlaylistTracks, detailTrackFilter, detailTrackSort],
+    [
+      activeUserPlaylistTracks,
+      detailTrackFilter,
+      librarySort,
+      isTrackHidden,
+      detailQualityFilter,
+      downloadsByKey,
+    ],
   );
   const filteredUserPlaylistTracks = useMemo(
     () => filteredUserPlaylistEntries.map((e) => e.track),
@@ -547,9 +782,19 @@ export function LibraryView() {
       filterAndSortIndexedTracks(
         selectedOfflinePlaylist?.tracks ?? [],
         detailTrackFilter,
-        detailTrackSort,
+        librarySort,
+        isTrackHidden,
+        detailQualityFilter,
+        downloadsByKey,
       ).map((e) => e.track),
-    [selectedOfflinePlaylist, detailTrackFilter, detailTrackSort],
+    [
+      selectedOfflinePlaylist,
+      detailTrackFilter,
+      librarySort,
+      isTrackHidden,
+      detailQualityFilter,
+      downloadsByKey,
+    ],
   );
 
   const filteredRemotePlaylistTracks = useMemo(
@@ -557,9 +802,19 @@ export function LibraryView() {
       filterAndSortIndexedTracks(
         activeRemoteTracks,
         detailTrackFilter,
-        detailTrackSort,
+        librarySort,
+        isTrackHidden,
+        detailQualityFilter,
+        downloadsByKey,
       ).map((e) => e.track),
-    [activeRemoteTracks, detailTrackFilter, detailTrackSort],
+    [
+      activeRemoteTracks,
+      detailTrackFilter,
+      librarySort,
+      isTrackHidden,
+      detailQualityFilter,
+      downloadsByKey,
+    ],
   );
 
   const filteredRemotePlaylists = useMemo(() => {
@@ -668,10 +923,22 @@ export function LibraryView() {
 
   const filteredHistoryTracks = useMemo(
     () =>
-      filterAndSortIndexedTracks(history, historyFilter, historySort).map(
-        (e) => e.track,
-      ),
-    [history, historyFilter, historySort],
+      filterAndSortIndexedTracks(
+        history,
+        historyFilter,
+        librarySort,
+        isTrackHidden,
+        historyQualityFilter,
+        downloadsByKey,
+      ).map((e) => e.track),
+    [
+      history,
+      historyFilter,
+      librarySort,
+      isTrackHidden,
+      historyQualityFilter,
+      downloadsByKey,
+    ],
   );
 
   const filteredSavedAlbums = useMemo(() => {
@@ -915,14 +1182,20 @@ export function LibraryView() {
             </div>
 
             {likedTracks.length > 0 && (
-              <FilterSortBar
-                query={likedFilter}
-                onQueryChange={setLikedFilter}
-                placeholder="Filter liked songs"
-                sort={likedSort}
-                onSortChange={setLikedSort}
-                sortOptions={TRACK_SORT_OPTIONS}
-              />
+              <div className="space-y-2.5">
+                <TrackFilterChips
+                  value={likedQualityFilter}
+                  onChange={setLikedQualityFilter}
+                />
+                <FilterSortBar
+                  query={likedFilter}
+                  onQueryChange={setLikedFilter}
+                  placeholder="Filter liked songs"
+                  sort={librarySort}
+                  onSortChange={(next) => void setLibrarySort(next)}
+                  sortOptions={LIBRARY_SORT_OPTIONS}
+                />
+              </div>
             )}
 
             {likedTracks.length === 0 ? (
@@ -971,6 +1244,15 @@ export function LibraryView() {
                   <span>All playlists</span>
                 </button>
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={activeUserPlaylistTracks.length === 0 || exportingCsv}
+                    onClick={() => void handleExportCsv(selectedUserPlaylist)}
+                    className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3.5 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18] disabled:opacity-40"
+                  >
+                    <FileSpreadsheet className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
+                    <span>Export CSV</span>
+                  </button>
                   <button
                     type="button"
                     disabled={activeUserPlaylistTracks.length < 2}
@@ -1047,14 +1329,31 @@ export function LibraryView() {
               </div>
 
               {activeUserPlaylistTracks.length > 0 && (
-                <FilterSortBar
-                  query={detailTrackFilter}
-                  onQueryChange={setDetailTrackFilter}
-                  placeholder="Search inside playlist"
-                  sort={detailTrackSort}
-                  onSortChange={setDetailTrackSort}
-                  sortOptions={TRACK_SORT_OPTIONS}
-                />
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <TrackFilterChips
+                      value={detailQualityFilter}
+                      onChange={setDetailQualityFilter}
+                    />
+                    {activeUserPlaylistTracks.length > 1 && librarySort !== 'custom' && (
+                      <button
+                        type="button"
+                        onClick={() => void setLibrarySort('custom')}
+                        className="min-h-[32px] rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 py-1 text-xs font-medium text-[#D4AF6A] transition-colors hover:bg-[#1C1B18]"
+                      >
+                        Custom reorder
+                      </button>
+                    )}
+                  </div>
+                  <FilterSortBar
+                    query={detailTrackFilter}
+                    onQueryChange={setDetailTrackFilter}
+                    placeholder="Search inside playlist"
+                    sort={librarySort}
+                    onSortChange={(next) => void setLibrarySort(next)}
+                    sortOptions={LIBRARY_SORT_OPTIONS}
+                  />
+                </div>
               )}
 
               {userPlaylistTracksQuery.isLoading ? (
@@ -1065,26 +1364,57 @@ export function LibraryView() {
                 </p>
               ) : filteredUserPlaylistEntries.length === 0 ? (
                 <p className="rounded-[12px] border border-dashed border-[rgba(244,241,234,0.1)] bg-[#131210] px-4 py-8 text-center text-sm text-[#A09A8E]">
-                  No tracks match &ldquo;{detailTrackFilter}&rdquo;
+                  No tracks match the active filter
                 </p>
               ) : (
                 <div className="rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2">
                   {filteredUserPlaylistEntries.map(
-                    ({ track, originalIndex }, displayIdx) => (
-                      <TrackRow
-                        key={`${track.pluginId}:${track.id}:${originalIndex}`}
-                        track={track}
-                        queue={filteredUserPlaylistTracks}
-                        index={displayIdx}
-                        onRemove={() =>
-                          void handleRemovePlaylistTrack(
-                            selectedUserPlaylist.id,
-                            originalIndex,
-                            track,
-                          )
-                        }
-                      />
-                    ),
+                    ({ track, originalIndex }, displayIdx) => {
+                      const canReorder =
+                        librarySort === 'custom' &&
+                        !detailTrackFilter.trim() &&
+                        detailQualityFilter === 'all' &&
+                        !reorderingTrack;
+                      return (
+                        <TrackRow
+                          key={`${track.pluginId}:${track.id}:${originalIndex}`}
+                          track={track}
+                          queue={filteredUserPlaylistTracks}
+                          index={displayIdx}
+                          onMoveUp={
+                            canReorder
+                              ? () =>
+                                  void handleReorderUserTrack(
+                                    selectedUserPlaylist.id,
+                                    originalIndex,
+                                    originalIndex - 1,
+                                  )
+                              : undefined
+                          }
+                          onMoveDown={
+                            canReorder
+                              ? () =>
+                                  void handleReorderUserTrack(
+                                    selectedUserPlaylist.id,
+                                    originalIndex,
+                                    originalIndex + 1,
+                                  )
+                              : undefined
+                          }
+                          disableMoveUp={originalIndex === 0}
+                          disableMoveDown={
+                            originalIndex === activeUserPlaylistTracks.length - 1
+                          }
+                          onRemove={() =>
+                            void handleRemovePlaylistTrack(
+                              selectedUserPlaylist.id,
+                              originalIndex,
+                              track,
+                            )
+                          }
+                        />
+                      );
+                    },
                   )}
                 </div>
               )}
@@ -1148,14 +1478,20 @@ export function LibraryView() {
               </div>
 
               {selectedOfflinePlaylist.tracks.length > 0 && (
-                <FilterSortBar
-                  query={detailTrackFilter}
-                  onQueryChange={setDetailTrackFilter}
-                  placeholder="Search inside playlist"
-                  sort={detailTrackSort}
-                  onSortChange={setDetailTrackSort}
-                  sortOptions={TRACK_SORT_OPTIONS}
-                />
+                <div className="space-y-2.5">
+                  <TrackFilterChips
+                    value={detailQualityFilter}
+                    onChange={setDetailQualityFilter}
+                  />
+                  <FilterSortBar
+                    query={detailTrackFilter}
+                    onQueryChange={setDetailTrackFilter}
+                    placeholder="Search inside playlist"
+                    sort={librarySort}
+                    onSortChange={(next) => void setLibrarySort(next)}
+                    sortOptions={LIBRARY_SORT_OPTIONS}
+                  />
+                </div>
               )}
 
               {filteredOfflinePlaylistTracks.length === 0 ? (
@@ -1294,14 +1630,20 @@ export function LibraryView() {
               </div>
 
               {activeRemoteTracks.length > 0 && (
-                <FilterSortBar
-                  query={detailTrackFilter}
-                  onQueryChange={setDetailTrackFilter}
-                  placeholder="Search inside playlist"
-                  sort={detailTrackSort}
-                  onSortChange={setDetailTrackSort}
-                  sortOptions={TRACK_SORT_OPTIONS}
-                />
+                <div className="space-y-2.5">
+                  <TrackFilterChips
+                    value={detailQualityFilter}
+                    onChange={setDetailQualityFilter}
+                  />
+                  <FilterSortBar
+                    query={detailTrackFilter}
+                    onQueryChange={setDetailTrackFilter}
+                    placeholder="Search inside playlist"
+                    sort={librarySort}
+                    onSortChange={(next) => void setLibrarySort(next)}
+                    sortOptions={LIBRARY_SORT_OPTIONS}
+                  />
+                </div>
               )}
 
               {remotePlaylistTracksQuery.isLoading ? (
@@ -1605,6 +1947,42 @@ export function LibraryView() {
                 )}
               </div>
 
+              {/* Import from YouTube Music link */}
+              <form
+                onSubmit={(e) => void handleImportFromUrl(e)}
+                className="space-y-3 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4"
+              >
+                <div>
+                  <h2 className="text-sm font-semibold text-[#F4F1EA]">
+                    Import from YouTube Music link
+                  </h2>
+                  <p className="text-xs text-[#A09A8E]">
+                    Paste any public YouTube or YouTube Music playlist URL to save it locally
+                  </p>
+                </div>
+                <div className="flex flex-col gap-2.5 sm:flex-row">
+                  <input
+                    type="url"
+                    value={ytPlaylistUrlInput}
+                    onChange={(e) => setYtPlaylistUrlInput(e.target.value)}
+                    placeholder="https://music.youtube.com/playlist?list=..."
+                    className="min-h-[42px] flex-1 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2 text-sm text-[#F4F1EA] placeholder:text-[#6D685E] outline-none focus:border-[rgba(212,175,106,0.5)]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!inTauri || !ytPlaylistUrlInput.trim() || importingUrl}
+                    className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-[8px] border border-[rgba(212,175,106,0.36)] bg-[#1C1B18] px-4 py-2 text-xs font-medium text-[#D4AF6A] transition-colors hover:bg-[#24221E] disabled:opacity-40"
+                  >
+                    {importingUrl ? (
+                      <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} />
+                    ) : (
+                      <Link2 className="h-4 w-4" strokeWidth={1.5} />
+                    )}
+                    <span>{importingUrl ? 'Importing' : 'Import link'}</span>
+                  </button>
+                </div>
+              </form>
+
               {/* Create playlist form */}
               <form
                 onSubmit={(e) => void handleCreatePlaylist(e)}
@@ -1645,22 +2023,105 @@ export function LibraryView() {
                   <h2 className="text-base font-semibold text-[#F4F1EA]">
                     Your playlists
                   </h2>
-                  <button
-                    type="button"
-                    disabled={!inTauri || importingFolder}
-                    onClick={() => void handleImportLocalFolder()}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-[8px] border border-[rgba(212,175,106,0.36)] bg-[#1C1B18] px-3.5 py-1.5 text-xs font-medium text-[#D4AF6A] transition-colors hover:bg-[#24221E] disabled:opacity-45"
-                  >
-                    {importingFolder ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.5} />
-                    ) : (
-                      <FolderPlus className="h-3.5 w-3.5" strokeWidth={1.5} />
-                    )}
-                    <span>
-                      {importingFolder ? 'Importing' : 'Import folder'}
-                    </span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCsvImportOpen((prev) => !prev)}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3.5 py-1.5 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
+                    >
+                      <FileSpreadsheet className="h-3.5 w-3.5 text-[#D4AF6A]" strokeWidth={1.5} />
+                      <span>{csvImportOpen ? 'Close CSV import' : 'Import CSV'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!inTauri || importingFolder}
+                      onClick={() => void handleImportLocalFolder()}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-[8px] border border-[rgba(212,175,106,0.36)] bg-[#1C1B18] px-3.5 py-1.5 text-xs font-medium text-[#D4AF6A] transition-colors hover:bg-[#24221E] disabled:opacity-45"
+                    >
+                      {importingFolder ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.5} />
+                      ) : (
+                        <FolderPlus className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      )}
+                      <span>
+                        {importingFolder ? 'Importing' : 'Import folder'}
+                      </span>
+                    </button>
+                  </div>
                 </div>
+
+                {csvImportOpen && (
+                  <form
+                    onSubmit={(e) => void handleImportCsvSubmit(e)}
+                    className="space-y-3 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-semibold text-[#F4F1EA]">
+                          Import playlist from CSV
+                        </h3>
+                        <p className="text-xs text-[#A09A8E]">
+                          Columns: title, artist, album, durationMs (or exported Vesper CSV)
+                        </p>
+                      </div>
+                      <div>
+                        <input
+                          ref={csvFileInputRef}
+                          type="file"
+                          accept=".csv,text/csv"
+                          onChange={(e) => void handleCsvFileSelect(e)}
+                          className="hidden"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => csvFileInputRef.current?.click()}
+                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3 py-1 text-xs font-medium text-[#F4F1EA] hover:bg-[#1C1B18]"
+                        >
+                          <Upload className="h-3.5 w-3.5 text-[#D4AF6A]" strokeWidth={1.5} />
+                          <span>Choose CSV file</span>
+                        </button>
+                      </div>
+                    </div>
+                    <input
+                      type="text"
+                      value={csvTitleInput}
+                      onChange={(e) => setCsvTitleInput(e.target.value)}
+                      placeholder="Target playlist title"
+                      className="min-h-[40px] w-full rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2 text-xs text-[#F4F1EA] placeholder:text-[#6D685E] outline-none focus:border-[rgba(212,175,106,0.5)]"
+                    />
+                    <textarea
+                      value={csvTextInput}
+                      onChange={(e) => setCsvTextInput(e.target.value)}
+                      rows={4}
+                      placeholder="title,artist,album,durationMs&#10;Midnight Signal,Signal Runner,Neon Horizon,215000"
+                      className="w-full rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3 font-mono text-xs text-[#F4F1EA] placeholder:text-[#6D685E] outline-none focus:border-[rgba(212,175,106,0.5)]"
+                    />
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setCsvImportOpen(false)}
+                        className="min-h-[38px] rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-1.5 text-xs font-medium text-[#A09A8E] hover:text-[#F4F1EA]"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={
+                          !inTauri ||
+                          !csvTitleInput.trim() ||
+                          !csvTextInput.trim() ||
+                          importingCsv
+                        }
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-[8px] bg-[#F4F1EA] px-4 py-1.5 text-xs font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-40"
+                      >
+                        {importingCsv && (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.5} />
+                        )}
+                        <span>{importingCsv ? 'Importing' : 'Import CSV'}</span>
+                      </button>
+                    </div>
+                  </form>
+                )}
                 {userPlaylists.length === 0 ? (
                   <p className="rounded-[12px] border border-dashed border-[rgba(244,241,234,0.1)] bg-[#131210] px-4 py-8 text-center text-sm text-[#A09A8E]">
                     No custom playlists created yet
@@ -2167,14 +2628,20 @@ export function LibraryView() {
           </div>
 
           {history.length > 0 && (
-            <FilterSortBar
-              query={historyFilter}
-              onQueryChange={setHistoryFilter}
-              placeholder="Filter history"
-              sort={historySort}
-              onSortChange={setHistorySort}
-              sortOptions={TRACK_SORT_OPTIONS}
-            />
+            <div className="space-y-2.5">
+              <TrackFilterChips
+                value={historyQualityFilter}
+                onChange={setHistoryQualityFilter}
+              />
+              <FilterSortBar
+                query={historyFilter}
+                onQueryChange={setHistoryFilter}
+                placeholder="Filter history"
+                sort={librarySort}
+                onSortChange={(next) => void setLibrarySort(next)}
+                sortOptions={LIBRARY_SORT_OPTIONS}
+              />
+            </div>
           )}
 
           {history.length === 0 ? (
@@ -2308,6 +2775,9 @@ export function LibraryView() {
           </div>
         </section>
       )}
+
+      {/* STATS & WRAPPED */}
+      {activeTab === 'stats' && <ListeningStatsView />}
 
       {/* Merge YouTube Playlists into Local Playlist Modal */}
       {mergeSources && (

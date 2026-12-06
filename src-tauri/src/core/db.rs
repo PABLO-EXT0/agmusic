@@ -1,9 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use agmusic_plugin_api::{Album, Artist, Playlist, RepeatMode, Track};
-use chrono::Utc;
+use chrono::{DateTime, Timelike, Utc};
 use rusqlite::{params, types::Type, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -164,7 +164,73 @@ pub const SYNCABLE_SETTING_KEYS: &[&str] = &[
     "offline_mode",
     "extension_servers",
     "extension_prefer_first",
+    "extension_prefer_lossless",
+    "crossfade_secs",
+    "sponsorblock_enabled",
+    "auto_skip_on_error",
+    "data_saver",
+    "pause_on_mute",
+    "resume_on_bluetooth",
+    "skip_silence",
+    "discord_rpc_enabled",
+    "discord_app_id",
+    "song_cache_limit_mb",
+    "image_cache_limit_mb",
+    "blocked_artists",
+    "disliked_tracks",
+    "hide_explicit",
+    "hide_video_songs",
+    "hide_shorts",
+    "library_sort",
+    "playlist_custom_orders",
 ];
+
+/// Ranked track entry in aggregated listening statistics.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TopTrackStat {
+    pub track: Track,
+    pub play_count: u64,
+    pub total_ms: u64,
+}
+
+/// Ranked artist entry in aggregated listening statistics.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TopArtistStat {
+    pub name: String,
+    pub artwork_url: Option<String>,
+    pub play_count: u64,
+    pub total_ms: u64,
+}
+
+/// Ranked album entry in aggregated listening statistics.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TopAlbumStat {
+    pub title: String,
+    pub artists: Vec<String>,
+    pub album_id: Option<String>,
+    pub plugin_id: Option<String>,
+    pub artwork_url: Option<String>,
+    pub play_count: u64,
+    pub total_ms: u64,
+}
+
+/// Aggregated listening statistics and 24-hour cadence breakdown for a time window.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ListeningStats {
+    pub period: String,
+    pub total_plays: u64,
+    pub total_listening_ms: u64,
+    pub unique_tracks: u64,
+    pub active_streak_days: u32,
+    pub hourly_plays: Vec<u64>,
+    pub top_tracks: Vec<TopTrackStat>,
+    pub top_artists: Vec<TopArtistStat>,
+    pub top_albums: Vec<TopAlbumStat>,
+}
 
 const SETTING_SYNC_DELETED_PLAYLISTS: &str = "cloud_sync_deleted_playlists";
 const SETTING_SYNC_DELETED_DOWNLOADS: &str = "cloud_sync_deleted_downloads";
@@ -2383,6 +2449,282 @@ impl Database {
                 }))
             }
         }
+    }
+
+    /// Moves the track at `from_index` to `to_index` inside a local user playlist.
+    pub fn reorder_user_playlist_tracks(
+        &self,
+        playlist_id: &str,
+        from_index: usize,
+        to_index: usize,
+    ) -> AppResult<()> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+
+        let mut items: Vec<(String, String)> = {
+            let mut stmt = tx.prepare(
+                "SELECT track_plugin_id, track_id
+                 FROM user_playlist_tracks
+                 WHERE playlist_id = ?1
+                 ORDER BY position ASC",
+            )?;
+            let rows = stmt.query_map(params![playlist_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            let mut list = Vec::new();
+            for row in rows {
+                list.push(row?);
+            }
+            list
+        };
+
+        if items.is_empty() {
+            let exists: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM user_playlists WHERE id = ?1",
+                    params![playlist_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if exists.is_none() {
+                return Err(AppError::InvalidInput(format!(
+                    "user playlist not found: {playlist_id}"
+                )));
+            }
+            return Ok(());
+        }
+
+        if from_index >= items.len() || to_index >= items.len() {
+            return Err(AppError::InvalidInput(format!(
+                "reorder indices ({from_index}, {to_index}) out of bounds for playlist of len {}",
+                items.len()
+            )));
+        }
+        if from_index == to_index {
+            return Ok(());
+        }
+
+        let moved = items.remove(from_index);
+        items.insert(to_index, moved);
+
+        tx.execute(
+            "DELETE FROM user_playlist_tracks WHERE playlist_id = ?1",
+            params![playlist_id],
+        )?;
+        for (pos, (plugin_id, track_id)) in items.into_iter().enumerate() {
+            tx.execute(
+                "INSERT INTO user_playlist_tracks (playlist_id, position, track_plugin_id, track_id)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    playlist_id,
+                    i64::try_from(pos).unwrap_or(i64::MAX),
+                    plugin_id,
+                    track_id
+                ],
+            )?;
+        }
+
+        tx.execute(
+            "UPDATE user_playlists SET updated_at = ?2 WHERE id = ?1",
+            params![playlist_id, Utc::now().timestamp()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Aggregates listening statistics and 24-hour play distribution over `period` (`7d`, `30d`, `1y`/`year`, `all`).
+    pub fn get_listening_stats(&self, period: &str) -> AppResult<ListeningStats> {
+        let now = Utc::now().timestamp();
+        let (canonical_period, cutoff_ts) = match period.trim().to_ascii_lowercase().as_str() {
+            "7d" => ("7d".to_string(), now.saturating_sub(7 * 86_400)),
+            "30d" => ("30d".to_string(), now.saturating_sub(30 * 86_400)),
+            "1y" | "year" => ("1y".to_string(), now.saturating_sub(365 * 86_400)),
+            _ => ("all".to_string(), i64::MIN),
+        };
+
+        let conn = self.lock_conn()?;
+        let sql = format!(
+            "SELECT h.played_at, {TRACK_SELECT_COLS}
+             FROM listening_history h
+             JOIN track_cache t ON t.plugin_id = h.plugin_id AND t.track_id = h.track_id
+             WHERE h.played_at >= ?1
+             ORDER BY h.played_at DESC"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![cutoff_ts], |row| {
+            Ok((row.get::<_, i64>(0)?, parse_track_from_row(row, 1)?))
+        })?;
+
+        let mut total_plays: u64 = 0;
+        let mut total_listening_ms: u64 = 0;
+        let mut unique_track_keys: HashSet<(String, String)> = HashSet::new();
+        let mut active_days: BTreeSet<i64> = BTreeSet::new();
+        let mut hourly_plays = vec![0u64; 24];
+
+        let mut track_agg: HashMap<(String, String), (Track, u64, u64)> = HashMap::new();
+        let mut artist_agg: HashMap<String, (String, Option<String>, u64, u64)> = HashMap::new();
+        let mut album_agg: HashMap<(String, String), (String, Vec<String>, Option<String>, Option<String>, Option<String>, u64, u64)> = HashMap::new();
+
+        for row in rows {
+            let (played_at, track) = row?;
+            total_plays = total_plays.saturating_add(1);
+            total_listening_ms = total_listening_ms.saturating_add(track.duration_ms);
+            unique_track_keys.insert((track.plugin_id.clone(), track.id.clone()));
+
+            let day_idx = played_at.div_euclid(86_400);
+            active_days.insert(day_idx);
+            if let Some(dt) = DateTime::from_timestamp(played_at, 0) {
+                let hour = (dt.hour() as usize).min(23);
+                hourly_plays[hour] = hourly_plays[hour].saturating_add(1);
+            }
+
+            let t_key = (track.plugin_id.clone(), track.id.clone());
+            track_agg
+                .entry(t_key)
+                .and_modify(|e| {
+                    e.1 = e.1.saturating_add(1);
+                    e.2 = e.2.saturating_add(track.duration_ms);
+                })
+                .or_insert_with(|| (track.clone(), 1, track.duration_ms));
+
+            for artist in &track.artists {
+                let trimmed = artist.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let a_key = trimmed.to_ascii_lowercase();
+                artist_agg
+                    .entry(a_key)
+                    .and_modify(|e| {
+                        if e.1.is_none() {
+                            e.1 = track.artwork_url.clone();
+                        }
+                        e.2 = e.2.saturating_add(1);
+                        e.3 = e.3.saturating_add(track.duration_ms);
+                    })
+                    .or_insert_with(|| {
+                        (
+                            trimmed.to_string(),
+                            track.artwork_url.clone(),
+                            1,
+                            track.duration_ms,
+                        )
+                    });
+            }
+
+            if let Some(album_title) = track.album.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+                let alb_key = (
+                    track.plugin_id.clone(),
+                    track
+                        .album_id
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|s| s.trim().to_string())
+                        .unwrap_or_else(|| album_title.to_ascii_lowercase()),
+                );
+                album_agg
+                    .entry(alb_key)
+                    .and_modify(|e| {
+                        if e.4.is_none() {
+                            e.4 = track.artwork_url.clone();
+                        }
+                        e.5 = e.5.saturating_add(1);
+                        e.6 = e.6.saturating_add(track.duration_ms);
+                    })
+                    .or_insert_with(|| {
+                        (
+                            album_title.to_string(),
+                            track.artists.clone(),
+                            track.album_id.clone(),
+                            Some(track.plugin_id.clone()),
+                            track.artwork_url.clone(),
+                            1,
+                            track.duration_ms,
+                        )
+                    });
+            }
+        }
+
+        let mut active_streak_days: u32 = 0;
+        let mut current_streak: u32 = 0;
+        let mut prev_day: Option<i64> = None;
+        for day in active_days {
+            if prev_day.is_some_and(|p| day == p + 1) {
+                current_streak = current_streak.saturating_add(1);
+            } else {
+                current_streak = 1;
+            }
+            if current_streak > active_streak_days {
+                active_streak_days = current_streak;
+            }
+            prev_day = Some(day);
+        }
+
+        let mut top_tracks: Vec<TopTrackStat> = track_agg
+            .into_values()
+            .map(|(track, play_count, total_ms)| TopTrackStat {
+                track,
+                play_count,
+                total_ms,
+            })
+            .collect();
+        top_tracks.sort_by(|a, b| {
+            b.play_count
+                .cmp(&a.play_count)
+                .then_with(|| b.total_ms.cmp(&a.total_ms))
+        });
+        top_tracks.truncate(10);
+
+        let mut top_artists: Vec<TopArtistStat> = artist_agg
+            .into_values()
+            .map(|(name, artwork_url, play_count, total_ms)| TopArtistStat {
+                name,
+                artwork_url,
+                play_count,
+                total_ms,
+            })
+            .collect();
+        top_artists.sort_by(|a, b| {
+            b.play_count
+                .cmp(&a.play_count)
+                .then_with(|| b.total_ms.cmp(&a.total_ms))
+        });
+        top_artists.truncate(10);
+
+        let mut top_albums: Vec<TopAlbumStat> = album_agg
+            .into_values()
+            .map(
+                |(title, artists, album_id, plugin_id, artwork_url, play_count, total_ms)| {
+                    TopAlbumStat {
+                        title,
+                        artists,
+                        album_id,
+                        plugin_id,
+                        artwork_url,
+                        play_count,
+                        total_ms,
+                    }
+                },
+            )
+            .collect();
+        top_albums.sort_by(|a, b| {
+            b.play_count
+                .cmp(&a.play_count)
+                .then_with(|| b.total_ms.cmp(&a.total_ms))
+        });
+        top_albums.truncate(10);
+
+        Ok(ListeningStats {
+            period: canonical_period,
+            total_plays,
+            total_listening_ms,
+            unique_tracks: u64::try_from(unique_track_keys.len()).unwrap_or(u64::MAX),
+            active_streak_days,
+            hourly_plays,
+            top_tracks,
+            top_artists,
+            top_albums,
+        })
     }
 }
 

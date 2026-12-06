@@ -1,5 +1,7 @@
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Download,
   Heart,
   Loader2,
@@ -27,6 +29,10 @@ export interface TrackRowProps {
   compact?: boolean;
   bitrateLabel?: string;
   onRemove?: () => void;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
+  disableMoveUp?: boolean;
+  disableMoveDown?: boolean;
 }
 
 const LONG_PRESS_MS = 500;
@@ -41,6 +47,10 @@ export const TrackRow = memo(function TrackRow({
   compact = false,
   bitrateLabel,
   onRemove,
+  onMoveUp,
+  onMoveDown,
+  disableMoveUp = false,
+  disableMoveDown = false,
 }: TrackRowProps) {
   const isActive = usePlayerStore(
     (s) =>
@@ -266,6 +276,30 @@ export const TrackRow = memo(function TrackRow({
             <Download className="h-4 w-4" strokeWidth={1.5} />
           )}
         </button>
+
+        {onMoveUp && (
+          <button
+            type="button"
+            aria-label={`Move ${track.title} up`}
+            disabled={disableMoveUp}
+            onClick={onMoveUp}
+            className="flex min-h-[40px] min-w-[32px] items-center justify-center rounded-[8px] text-[#6D685E] transition-colors hover:bg-[#24221E] hover:text-[#F4F1EA] disabled:opacity-30"
+          >
+            <ChevronUp className="h-4 w-4" strokeWidth={1.5} />
+          </button>
+        )}
+
+        {onMoveDown && (
+          <button
+            type="button"
+            aria-label={`Move ${track.title} down`}
+            disabled={disableMoveDown}
+            onClick={onMoveDown}
+            className="flex min-h-[40px] min-w-[32px] items-center justify-center rounded-[8px] text-[#6D685E] transition-colors hover:bg-[#24221E] hover:text-[#F4F1EA] disabled:opacity-30"
+          >
+            <ChevronDown className="h-4 w-4" strokeWidth={1.5} />
+          </button>
+        )}
 
         {onRemove && (
           <button

@@ -1,4 +1,5 @@
 import {
+  Check,
   ChevronDown,
   ChevronUp,
   Film,
@@ -9,12 +10,17 @@ import {
   Music2,
   Pause,
   Play,
+  RefreshCw,
   Repeat,
   Repeat1,
+  RotateCcw,
+  RotateCw,
+  ScrollText,
   Shuffle,
   SkipBack,
   SkipForward,
   Sliders,
+  Speaker,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -28,7 +34,8 @@ import { useSettingsStore } from '../../stores/useSettingsStore';
 import { mediaKey } from '../../stores/utils';
 import { triggerHaptic } from '../../utils/haptics';
 import { EqualizerModal } from './EqualizerModal';
-import { formatDurationMs } from './format';
+import { formatDurationMs, formatStreamQualityBadge } from './format';
+import { PlaybackLogsModal } from './PlaybackLogsModal';
 import { VideoStage } from './VideoStage';
 
 const MINI_SWIPE_THRESHOLD_PX = 60;
@@ -62,12 +69,20 @@ export function PlayerBar() {
   const openNowPlaying = usePlayerStore((s) => s.openNowPlaying);
 
   const openSystemEqualizer = useSettingsStore((s) => s.openEqualizer);
+  const audioDevices = useSettingsStore((s) => s.audioDevices);
+  const loadAudioOutputDevices = useSettingsStore(
+    (s) => s.loadAudioOutputDevices,
+  );
+  const selectAudioOutputDevice = useSettingsStore(
+    (s) => s.selectAudioOutputDevice,
+  );
   const activeTab = useNavigationStore((s) => s.activeTab);
   const setActiveTab = useNavigationStore((s) => s.setActiveTab);
 
   const inTauri = isTauriRuntime();
   const track = playback.currentTrack;
   const stream = playback.currentStream;
+  const qualityBadge = formatStreamQualityBadge(stream);
   const durationMs = playback.durationMs || track?.durationMs || 0;
   const positionMs = Math.min(playback.positionMs, durationMs || playback.positionMs);
   const progressPct = durationMs > 0 ? Math.min(100, Math.max(0, (positionMs / durationMs) * 100)) : 0;
@@ -82,8 +97,61 @@ export function PlayerBar() {
 
   const touchMetaRef = useRef<HorizontalTouchMeta | null>(null);
   const suppressOpenClickRef = useRef(false);
+  const devicePopoverRef = useRef<HTMLDivElement | null>(null);
   const [swipeOffsetX, setSwipeOffsetX] = useState(0);
   const [eqOpen, setEqOpen] = useState(false);
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [devicePopoverOpen, setDevicePopoverOpen] = useState(false);
+  const [devicesLoading, setDevicesLoading] = useState(false);
+
+  const activeOutputDevice =
+    audioDevices.find((d) => d.isActive) ??
+    audioDevices.find((d) => d.isDefault);
+
+  useEffect(() => {
+    if (!devicePopoverOpen) {
+      return;
+    }
+    const handleOutside = (event: MouseEvent) => {
+      if (
+        devicePopoverRef.current &&
+        !devicePopoverRef.current.contains(event.target as Node)
+      ) {
+        setDevicePopoverOpen(false);
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setDevicePopoverOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [devicePopoverOpen]);
+
+  const handleRefreshDevices = async () => {
+    if (!inTauri || devicesLoading) {
+      return;
+    }
+    setDevicesLoading(true);
+    try {
+      await loadAudioOutputDevices();
+    } finally {
+      setDevicesLoading(false);
+    }
+  };
+
+  const handleToggleDevicePopover = () => {
+    const next = !devicePopoverOpen;
+    setDevicePopoverOpen(next);
+    if (next && inTauri) {
+      void handleRefreshDevices();
+    }
+  };
 
   const shouldPollState =
     inTauri &&
@@ -194,9 +262,9 @@ export function PlayerBar() {
           <p className="truncate text-sm font-medium text-[#F4F1EA]">
             {track ? track.title : 'Nothing playing'}
           </p>
-          {stream && (
+          {qualityBadge && (
             <span className="hidden shrink-0 rounded-[4px] border border-[rgba(212,175,106,0.36)] bg-[#131210] px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[#D4AF6A] sm:inline-block">
-              {stream.bitrate} kbps
+              {qualityBadge}
             </span>
           )}
         </div>
@@ -344,7 +412,7 @@ export function PlayerBar() {
 
           {/* Transport & thin brushed-gold scrubber */}
           <div className="flex min-w-0 flex-col items-center gap-1.5">
-            <div className="flex items-center gap-2 sm:gap-3">
+            <div className="flex items-center gap-1 sm:gap-2">
               <button
                 type="button"
                 aria-label="Toggle shuffle"
@@ -374,6 +442,21 @@ export function PlayerBar() {
 
               <button
                 type="button"
+                aria-label="Skip back 10 seconds"
+                title="Seek back 10s"
+                disabled={!track || durationMs === 0}
+                onClick={() => {
+                  triggerHaptic('light');
+                  void seek(Math.max(0, positionMs - 10_000));
+                }}
+                className="inline-flex h-8 items-center gap-0.5 rounded-[8px] px-1.5 text-[11px] font-medium tabular-nums text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA] disabled:opacity-40"
+              >
+                <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.5} />
+                <span>-10s</span>
+              </button>
+
+              <button
+                type="button"
                 aria-label={isPlaying ? 'Pause' : 'Play'}
                 onClick={() => {
                   triggerHaptic('medium');
@@ -389,6 +472,24 @@ export function PlayerBar() {
                 ) : (
                   <Play className="h-4 w-4 translate-x-0.5 fill-current" strokeWidth={1.5} />
                 )}
+              </button>
+
+              <button
+                type="button"
+                aria-label="Skip forward 10 seconds"
+                title="Seek forward 10s"
+                disabled={!track || durationMs === 0}
+                onClick={() => {
+                  triggerHaptic('light');
+                  const target = durationMs
+                    ? Math.min(durationMs, positionMs + 10_000)
+                    : positionMs + 10_000;
+                  void seek(target);
+                }}
+                className="inline-flex h-8 items-center gap-0.5 rounded-[8px] px-1.5 text-[11px] font-medium tabular-nums text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA] disabled:opacity-40"
+              >
+                <span>+10s</span>
+                <RotateCw className="h-3.5 w-3.5" strokeWidth={1.5} />
               </button>
 
               <button
@@ -548,6 +649,127 @@ export function PlayerBar() {
 
               <button
                 type="button"
+                aria-label="Open playback logs"
+                title="Playback logs"
+                onClick={() => setLogsOpen(true)}
+                className="flex h-8 w-8 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
+              >
+                <ScrollText className="h-4 w-4" strokeWidth={1.5} />
+              </button>
+
+              <div ref={devicePopoverRef} className="relative">
+                <button
+                  type="button"
+                  aria-label="Audio output device"
+                  aria-expanded={devicePopoverOpen}
+                  title={
+                    activeOutputDevice
+                      ? `Output: ${activeOutputDevice.name}`
+                      : 'Audio output device'
+                  }
+                  onClick={handleToggleDevicePopover}
+                  className={`flex h-8 items-center gap-1 rounded-[8px] px-1.5 text-xs transition-colors hover:bg-[#1C1B18] ${
+                    devicePopoverOpen || activeOutputDevice
+                      ? 'text-[#D4AF6A]'
+                      : 'text-[#A09A8E] hover:text-[#F4F1EA]'
+                  }`}
+                >
+                  <Speaker className="h-4 w-4" strokeWidth={1.5} />
+                  {activeOutputDevice && (
+                    <span className="hidden max-w-[84px] truncate text-[11px] font-medium xl:inline">
+                      {activeOutputDevice.name}
+                    </span>
+                  )}
+                </button>
+
+                {devicePopoverOpen && (
+                  <div
+                    role="dialog"
+                    aria-label="Select audio output device"
+                    className="absolute bottom-full right-0 z-40 mb-2 w-72 rounded-[10px] border border-[rgba(244,241,234,0.12)] bg-[#0E0D0B] p-3"
+                  >
+                    <div className="mb-2 flex items-center justify-between gap-2 border-b border-[rgba(244,241,234,0.08)] pb-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[#F4F1EA]">
+                          Audio output
+                        </p>
+                        <p className="truncate text-[11px] text-[#A09A8E]">
+                          {activeOutputDevice
+                            ? `Active: ${activeOutputDevice.name}`
+                            : 'System default speaker'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Refresh audio output devices"
+                        disabled={!inTauri || devicesLoading}
+                        onClick={() => void handleRefreshDevices()}
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#131210] text-[#A09A8E] hover:bg-[#1C1B18] hover:text-[#F4F1EA] disabled:opacity-40"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${devicesLoading ? 'animate-spin' : ''}`}
+                          strokeWidth={1.5}
+                        />
+                      </button>
+                    </div>
+
+                    <div className="max-h-56 space-y-1 overflow-y-auto">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void selectAudioOutputDevice(null);
+                          setDevicePopoverOpen(false);
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-2 text-left text-xs text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
+                      >
+                        <span className="truncate">System default</span>
+                        {!audioDevices.some((d) => d.isActive && !d.isDefault) && (
+                          <Check className="h-3.5 w-3.5 shrink-0 text-[#D4AF6A]" strokeWidth={1.5} />
+                        )}
+                      </button>
+
+                      {audioDevices.length === 0 ? (
+                        <p className="px-2.5 py-2 text-[11px] text-[#6D685E]">
+                          {inTauri
+                            ? 'No alternate output devices detected'
+                            : 'Available in native Tauri runtime'}
+                        </p>
+                      ) : (
+                        audioDevices.map((device) => (
+                          <button
+                            key={device.id}
+                            type="button"
+                            onClick={() => {
+                              void selectAudioOutputDevice(device.id);
+                              setDevicePopoverOpen(false);
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-2 text-left transition-colors hover:bg-[#1C1B18]"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-medium text-[#F4F1EA]">
+                                {device.name}
+                              </p>
+                              <p className="truncate text-[10px] text-[#6D685E]">
+                                {device.kind}
+                                {device.isDefault ? ' · Default' : ''}
+                              </p>
+                            </div>
+                            {device.isActive && (
+                              <Check
+                                className="h-3.5 w-3.5 shrink-0 text-[#D4AF6A]"
+                                strokeWidth={1.5}
+                              />
+                            )}
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
                 aria-label={playback.volume === 0 ? 'Unmute' : 'Mute'}
                 onClick={() => void changeVolume(playback.volume === 0 ? 0.8 : 0)}
                 className="flex h-8 w-8 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
@@ -578,6 +800,7 @@ export function PlayerBar() {
       </footer>
 
       <EqualizerModal open={eqOpen} onClose={() => setEqOpen(false)} />
+      <PlaybackLogsModal open={logsOpen} onClose={() => setLogsOpen(false)} />
     </>
   );
 }

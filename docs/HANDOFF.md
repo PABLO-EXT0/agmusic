@@ -12,20 +12,24 @@
 - **Frontend (`src/`)**: React 19 + TypeScript + Tailwind v4 + Zustand stores (`usePlayerStore`, `useLibraryStore`, `useDownloadStore`, `useSettingsStore`, `useSyncStore`, `usePluginStore`, `useNavigationStore`, `useUpdateStore`, `useToastStore`).
   - **Design System (`Obsidian — Warm Charcoal & Gold`)**: `#0A0A09` canvas, `#0E0D0B` sidebar/player rail, `#131210` flat cards, `#1C1B18` raised controls, `1px` `rgba(244,241,234,0.08)` hairlines, `#F4F1EA` warm ivory text, `#A09A8E` secondary, `#6D685E` muted, `#D4AF6A` brushed gold accent used sparingly on active nav bars, scrubber fill, and bitrate pill borders. Dynamic matte ambient color behind Now Playing artwork is extracted in [`src/utils/extractArtworkColor.ts`](../src/utils/extractArtworkColor.ts).
 - **Backend Core (`src-tauri/src/`)**:
-  - `audio/controller.rs`: Platform-agnostic queue, playback state, sleep timer, 403 multi-attempt retry + resolver session rotation, next-track stream prefetch & prebuffering.
-  - `audio/desktop.rs`: Native desktop `AudioBackend` using `rodio` (`cpal` audio output) + direct `symphonia` + `symphonia-opus` (100% safe pure-Rust Opus, AAC/M4A, MP3, FLAC, Vorbis, WAV) + `ProgressiveHttpReader` (chunked `googlevideo` streaming + bounded timeouts + preemptive cancellation + 1-slot pre-buffered next track) + 5-band biquad EQ & normalizer. **Never** use WebKitGTK `<audio>` on Linux (Ubuntu 22.04 AppImage GStreamer aborts on Arch Linux).
+  - `audio/controller.rs`: Platform-agnostic queue, playback state, sleep timer, 403 multi-attempt retry + resolver session rotation, next-track stream prefetch & prebuffering, SponsorBlock auto-skip, auto-skip on error (capped at 3 consecutive failures), Data Saver (`StreamQuality::Low` + no prefetch), Pause on Mute, Resume on Bluetooth, Crossfade trigger, content filters (`blocked_artists`, `disliked_tracks`, `hide_explicit`, `hide_video_songs`, `hide_shorts`), and Discord Rich Presence updates.
+  - `audio/desktop.rs`: Native desktop `AudioBackend` using `rodio` (`cpal` audio output) + direct `symphonia` (`alac`) + `symphonia-opus` (100% safe pure-Rust Opus, ALAC, FLAC, AAC/M4A, MP3, Vorbis, WAV) + `ProgressiveHttpReader` (chunked `googlevideo` streaming + bounded timeouts + preemptive cancellation + 1-slot pre-buffered next track) + 5-band biquad EQ, normalizer, frame-aligned `skip_silence`, non-blocking sink crossfade ramp, and runtime audio output device switching. **Never** use WebKitGTK `<audio>` on Linux (Ubuntu 22.04 AppImage GStreamer aborts on Arch Linux).
+  - `audio/logs.rs`: Thread-safe 300-entry `PlaybackLogBuffer` (`PlaybackLogEntry`) exposed via `get_playback_logs` / `clear_playback_logs`.
+  - `audio/sponsorblock.rs`: Async `SponsorBlockClient` (`sponsor`/`selfpromo`/`intro`/`outro`/`interaction`/`music_offtopic`) with 3s timeout and bounded 64-entry cache.
   - `audio/video_proxy.rs`: Local `127.0.0.1:0` HTTP proxy enabling synchronized Song/Video switching everywhere:
     - `/video/{id}`: Chunked Range-capable proxy with upstream headers (used by Windows WebView2 & Android WebView `<video muted playsInline>`).
     - `/mjpeg/{id}?start_ms=...`: `ffmpeg` MJPEG frame stream rendered in `<img>` on Linux desktop (completely sidesteps WebKitGTK's broken GStreamer video pipeline).
-  - `audio/android.rs`: Tauri mobile bridge forwarding playback commands & headers to Android Media3.
+  - `audio/android.rs`: Tauri mobile bridge forwarding playback commands, headers, `skip_silence`, `pause_on_mute`, `resume_on_bluetooth`, and audio output device routing to Android Media3.
+  - `core/cache.rs`: `CacheManager` tracking temporary stream caches (`agmusic-stream-*` / `vesper-stream-*`), enforcing oldest-first `song_cache_limit_mb`, and clearing song caches.
+  - `core/discord.rs`: Pure-Rust non-blocking Discord Rich Presence IPC worker thread (`discord-rich-presence = "1.1"`) on desktop; zero-cost no-op stub on Android/iOS.
   - `plugins/`:
     - `plugins/ytmusic`: Pure-Rust InnerTube client (`ANDROID_VR`, `VISIONOS`, `TVHTML5_SIMPLY`) with optional cookie auth (`SAPISIDHASH` -> 256 kbps YouTube Music Premium streams with anonymous fallback), video stream resolution, and desktop `yt-dlp` fallback (`plugins/desktop_ytdlp.rs`).
-    - `src-tauri/src/plugins/extension320.rs`: Opt-in 320 kbps extension source implementing Echo's Saavn extension contract (`GET /search?q=`, `GET /stream/{id}`). Automatic fallback to YouTube Music on no-match/timeout/error.
+    - `src-tauri/src/plugins/extension320.rs`: Opt-in 320 kbps & Lossless (FLAC / ALAC via `?quality=lossless` with automatic fallback) extension source implementing Echo's Saavn extension contract (`GET /search?q=`, `GET /stream/{id}`). Automatic fallback to YouTube Music on no-match/timeout/error.
   - `core/downloads.rs`: High-concurrency (`8` concurrent tracks, `6`-chunk `2 MiB` pipelined `googlevideo` transfers, `pool_max_idle_per_host(32)`).
-  - `core/sync.rs`: Private GitHub Gist bidirectional sync (`agmusic-sync.json`) syncing **playlists (LWW + tombstones), liked tracks (union), cross-device downloads (LWW + tombstones, Wi-Fi-only gating on Android), and ALL syncable settings** (`wifi_quality`, `cellular_quality`, `download_quality`, `autoplay`, `normalization`, `playback_speed`, `offline_mode`, `extension_servers`, `extension_prefer_first`).
+  - `core/sync.rs`: Private GitHub Gist bidirectional sync (`agmusic-sync.json`) syncing **playlists (LWW + tombstones), liked tracks (union), cross-device downloads (LWW + tombstones, Wi-Fi-only gating on Android), and ALL syncable settings** listed below.
   - `core/secrets.rs`: `HybridSecretStore` on desktop (OS Keyring primary + `FileSecretStore` fallback so large YouTube Music cookies >2560 UTF-16 bytes work on Windows) and `FileSecretStore` on Android.
 - **Android Native Bridge (`crates/tauri-plugin-android-audio/`)**:
-  - `PlaybackService.kt`: Media3 `MediaSessionService` + `ExoPlayer` using `YouTubeRangeDataSource` (`2 MiB` chunks, `15s` connect / `20s` read timeouts, 3-attempt chunk retry, safe cleanup) + auto-retry once on transient `PlaybackException` + custom `ic_stat_vesper` monochrome notification icon.
+  - `PlaybackService.kt`: Media3 `MediaSessionService` + `ExoPlayer` using `YouTubeRangeDataSource` (`2 MiB` chunks, `15s` connect / `20s` read timeouts, 3-attempt chunk retry, safe cleanup) + auto-retry once on transient `PlaybackException` + `skipSilenceEnabled` + `AudioManager` volume-zero pause-on-mute observer + `AudioDeviceCallback` Bluetooth resume + `setPreferredAudioDevice` routing + custom `ic_stat_vesper` monochrome notification icon.
   - `AudioPlugin.kt`: Bridges Tauri commands, safely normalizes `file://` URIs, resets `STATE_IDLE` safely on `loadAndPlay` / `resume`, reports accurate `isPlaying` (`STATE_READY`), opens external `https://` links in system browser (`openExternalUrl` for Google Sign-In/Passkeys), embeds `youtubedl-android`, SAF folder importer, APK updater, and uses `ic_stat_vesper` on download notifications.
   - `src-tauri/gen/android/app/src/main/res/xml/network_security_config.xml`: Permits HTTP cleartext strictly for `127.0.0.1` and `localhost` so local video proxy works in release APKs.
 
@@ -66,6 +70,25 @@ Keys stored in SQLite `settings` and synchronized via `CloudSyncPayload.settings
 - `offline_mode`
 - `extension_servers`
 - `extension_prefer_first`
+- `extension_prefer_lossless`
+- `crossfade_secs`
+- `sponsorblock_enabled`
+- `auto_skip_on_error`
+- `data_saver`
+- `pause_on_mute`
+- `resume_on_bluetooth`
+- `skip_silence`
+- `discord_rpc_enabled`
+- `discord_app_id`
+- `song_cache_limit_mb`
+- `image_cache_limit_mb`
+- `blocked_artists`
+- `disliked_tracks`
+- `hide_explicit`
+- `hide_video_songs`
+- `hide_shorts`
+- `library_sort`
+- `playlist_custom_orders`
 
 > **Standing Rule:** Any new user-facing setting added in future waves MUST be added to `SYNCABLE_SETTING_KEYS` in `src-tauri/src/core/db.rs` so it syncs automatically across devices via GitHub Gist.
 
@@ -73,16 +96,18 @@ Keys stored in SQLite `settings` and synchronized via `CloudSyncPayload.settings
 
 ## 4. Echo Music Port Backlog
 
-- **Wave 1 (Shipped / In Progress)**:
+- **Wave 1 (Shipped in v0.1.21)**:
   - Rebrand AGMusic -> **Vesper** + warm charcoal/gold icon & monochrome `ic_stat_vesper` notification icons
   - Global **Obsidian — Warm Charcoal & Gold** UI redesign + dynamic album-art backdrop + responsive verification (`375px` / `768px` / `1280px`)
   - Fix Android ~1:01 stream cutoff, silent timer, and offline switch crash
-  - Working live **Song | Video** segmented switch inside Player Bar & Now Playing across Linux (MJPEG `<img>`), Windows (`mp4` proxy), and Android (`mp4` proxy + localhost cleartext)
+  - Live **Song | Video** segmented switch UI & initial video proxy architecture
   - Desktop pure-Rust Opus (`symphonia-opus`) playback
   - Fast 8x parallel / 6-chunk pipelined downloads + next-track pre-buffering
   - Opt-in 320 kbps extension source (Echo Saavn protocol `/search?q=` + `/stream/{id}` + step-by-step Cloudflare Workers Settings guide), cloud-synced across devices
+- **Wave 2 (Current Release)**:
+  - Audio behavior & playback ergonomics: configurable Crossfade (0–12s), Skip Silence, SponsorBlock auto-skip, Auto-skip on error, Data Saver, Pause on Mute, Resume on Bluetooth (Android), `-10s`/`+10s` seek buttons, Lossless / Hi-Res (FLAC/ALAC) extension support, Audio Output Device switcher, and Playback Logs dialog
+  - Library, storage & stats (excluding Jellyfin/Navidrome): Song & artwork cache limits/clearing, Library track filter chips + sort + custom drag/move playlist ordering, YouTube Music URL playlist import, RFC-4180 CSV import/export, Blocked artists / Disliked songs + Hide Explicit / Video Songs / Shorts filters, and Listening Stats & Wrapped summary
+  - Integrations: Desktop Discord Rich Presence (`discord-rich-presence`)
 - **Next Waves (Planned)**:
-  - Wave 2: Synced lyrics upgrades (word-by-word karoke timing, smooth scroll animations, live lyrics translation)
-  - Wave 3: Audio behavior & QoL (`crossfade`, `Data Saver`, `pause-on-mute`, `resume on Bluetooth` connect)
-  - Wave 4: Discovery (`personalized recommendations`, `charts`, `moods & genres`)
-  - Wave 5: Social & Customization (`Music DNA listening stats`, `share links`, `theme/accent & layout customization options`)
+  - Dedicated Cross-Platform Video Playback Fix (Linux AppImage `ffmpeg` env sanitization + MJPEG `<canvas>` reader, InnerTube `IOS` client + 403 probe, Android WebView mixed content + autoplay, Windows/Android `<video>` re-seek smoothing)
+  - Wave 3: Synced lyrics upgrades (word-by-word karaoke timing, smooth scroll animations, live lyrics translation), personalized discovery (`recommendations`, `charts`, `moods & genres`), `Music DNA` & share links, and theme/layout customization options

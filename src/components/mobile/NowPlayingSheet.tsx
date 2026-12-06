@@ -1,4 +1,5 @@
 import {
+  Check,
   CheckCircle2,
   ChevronDown,
   Download,
@@ -11,18 +12,22 @@ import {
   Music2,
   Pause,
   Play,
+  RefreshCw,
   Repeat,
   Repeat1,
   RotateCcw,
   RotateCw,
+  ScrollText,
   Shuffle,
   SkipBack,
   SkipForward,
+  Speaker,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import { type TouchEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { isTauriRuntime } from '../../services/tauri';
 import { useDownloadStore } from '../../stores/useDownloadStore';
 import { useLibraryStore } from '../../stores/useLibraryStore';
 import { useNavigationStore } from '../../stores/useNavigationStore';
@@ -35,7 +40,8 @@ import {
   extractArtworkColor,
 } from '../../utils/extractArtworkColor';
 import { triggerHaptic } from '../../utils/haptics';
-import { formatDurationMs } from '../shared/format';
+import { formatDurationMs, formatStreamQualityBadge } from '../shared/format';
+import { PlaybackLogsModal } from '../shared/PlaybackLogsModal';
 import { QueuePanel } from '../shared/QueuePanel';
 import { VideoStage } from '../shared/VideoStage';
 
@@ -121,10 +127,19 @@ export function NowPlayingSheet() {
   const sleepTimer = usePlayerStore((s) => s.sleepTimer);
 
   const playbackSpeed = useSettingsStore((s) => s.playbackSpeed);
+  const audioDevices = useSettingsStore((s) => s.audioDevices);
+  const loadAudioOutputDevices = useSettingsStore(
+    (s) => s.loadAudioOutputDevices,
+  );
+  const selectAudioOutputDevice = useSettingsStore(
+    (s) => s.selectAudioOutputDevice,
+  );
   const openContextMenu = useNavigationStore((s) => s.openContextMenu);
 
+  const inTauri = isTauriRuntime();
   const track = playback.currentTrack;
   const stream = playback.currentStream;
+  const qualityBadge = formatStreamQualityBadge(stream);
 
   const isLiked = useLibraryStore((s) =>
     track ? Boolean(s.likedIds[mediaKey(track.pluginId, track.id)]) : false,
@@ -139,6 +154,8 @@ export function NowPlayingSheet() {
 
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('none');
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [devicesLoading, setDevicesLoading] = useState(false);
   const [ambientRgb, setAmbientRgb] = useState<string>('44, 38, 28');
   const [dragOffsetY, setDragOffsetY] = useState(0);
 
@@ -413,7 +430,15 @@ export function NowPlayingSheet() {
         <button
           type="button"
           aria-label="Playback options"
-          onClick={() => setOptionsOpen(true)}
+          onClick={() => {
+            setOptionsOpen(true);
+            if (inTauri) {
+              setDevicesLoading(true);
+              void loadAudioOutputDevices().finally(() =>
+                setDevicesLoading(false),
+              );
+            }
+          }}
           className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
         >
           <MoreHorizontal className="h-5 w-5" strokeWidth={1.5} />
@@ -468,9 +493,9 @@ export function NowPlayingSheet() {
                     {track ? track.artists.join(', ') : 'Select a track to listen'}
                   </p>
                   <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                    {stream && (
+                    {qualityBadge && (
                       <span className="rounded-[4px] border border-[rgba(212,175,106,0.36)] bg-[#131210] px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-[#D4AF6A]">
-                        {stream.bitrate} kbps
+                        {qualityBadge}
                       </span>
                     )}
                     {track?.album && (
@@ -524,43 +549,12 @@ export function NowPlayingSheet() {
               />
               <div className="flex items-center justify-between text-xs tabular-nums text-[#6D685E]">
                 <span>{formatDurationMs(positionMs)}</span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    aria-label="Skip back 10 seconds"
-                    disabled={!track || durationMs === 0}
-                    onClick={() => {
-                      triggerHaptic('light');
-                      void seek(Math.max(0, positionMs - 10_000));
-                    }}
-                    className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-2 text-[11px] font-medium text-[#A09A8E] hover:text-[#F4F1EA] disabled:opacity-40"
-                  >
-                    <RotateCcw className="h-3 w-3" strokeWidth={1.5} />
-                    <span>-10s</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Skip forward 10 seconds"
-                    disabled={!track || durationMs === 0}
-                    onClick={() => {
-                      triggerHaptic('light');
-                      const target = durationMs
-                        ? Math.min(durationMs, positionMs + 10_000)
-                        : positionMs + 10_000;
-                      void seek(target);
-                    }}
-                    className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-2 text-[11px] font-medium text-[#A09A8E] hover:text-[#F4F1EA] disabled:opacity-40"
-                  >
-                    <span>+10s</span>
-                    <RotateCw className="h-3 w-3" strokeWidth={1.5} />
-                  </button>
-                </div>
                 <span>{formatDurationMs(durationMs)}</span>
               </div>
             </div>
 
-            {/* Transport controls with warm ivory Play/Pause circle */}
-            <div className="flex items-center justify-between gap-2">
+            {/* Transport controls with -10s/+10s seek and warm ivory Play/Pause circle */}
+            <div className="flex items-center justify-between gap-1">
               <button
                 type="button"
                 aria-label="Toggle shuffle"
@@ -569,13 +563,13 @@ export function NowPlayingSheet() {
                   triggerHaptic('light');
                   void toggleShuffle();
                 }}
-                className={`flex h-11 w-11 items-center justify-center rounded-[8px] transition-colors ${
+                className={`flex h-9 w-9 items-center justify-center rounded-[8px] transition-colors ${
                   playback.shuffle
                     ? 'text-[#D4AF6A]'
                     : 'text-[#A09A8E] hover:bg-[#131210] hover:text-[#F4F1EA]'
                 }`}
               >
-                <Shuffle className="h-5 w-5" strokeWidth={1.5} />
+                <Shuffle className="h-4 w-4" strokeWidth={1.5} />
               </button>
 
               <button
@@ -586,9 +580,23 @@ export function NowPlayingSheet() {
                   void prev();
                 }}
                 disabled={!track}
-                className="flex h-11 w-11 items-center justify-center rounded-[8px] text-[#F4F1EA] transition-colors hover:bg-[#131210] disabled:opacity-40"
+                className="flex h-10 w-10 items-center justify-center rounded-[8px] text-[#F4F1EA] transition-colors hover:bg-[#131210] disabled:opacity-40"
               >
-                <SkipBack className="h-6 w-6 fill-current" strokeWidth={1.5} />
+                <SkipBack className="h-5 w-5 fill-current" strokeWidth={1.5} />
+              </button>
+
+              <button
+                type="button"
+                aria-label="Skip back 10 seconds"
+                disabled={!track || durationMs === 0}
+                onClick={() => {
+                  triggerHaptic('light');
+                  void seek(Math.max(0, positionMs - 10_000));
+                }}
+                className="inline-flex h-9 items-center gap-0.5 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-1.5 text-[11px] font-medium tabular-nums text-[#A09A8E] transition-colors hover:text-[#F4F1EA] disabled:opacity-40"
+              >
+                <RotateCcw className="h-3 w-3" strokeWidth={1.5} />
+                <span>-10s</span>
               </button>
 
               <button
@@ -599,7 +607,7 @@ export function NowPlayingSheet() {
                   void togglePlayPause();
                 }}
                 disabled={!track && playback.queue.length === 0}
-                className="flex h-14 w-14 items-center justify-center rounded-full bg-[#F4F1EA] text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-40"
+                className="flex h-13 w-13 shrink-0 items-center justify-center rounded-full bg-[#F4F1EA] text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-40"
               >
                 {isLoading ? (
                   <Loader2 className="h-6 w-6 animate-spin" strokeWidth={1.5} />
@@ -612,15 +620,32 @@ export function NowPlayingSheet() {
 
               <button
                 type="button"
+                aria-label="Skip forward 10 seconds"
+                disabled={!track || durationMs === 0}
+                onClick={() => {
+                  triggerHaptic('light');
+                  const target = durationMs
+                    ? Math.min(durationMs, positionMs + 10_000)
+                    : positionMs + 10_000;
+                  void seek(target);
+                }}
+                className="inline-flex h-9 items-center gap-0.5 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-1.5 text-[11px] font-medium tabular-nums text-[#A09A8E] transition-colors hover:text-[#F4F1EA] disabled:opacity-40"
+              >
+                <span>+10s</span>
+                <RotateCw className="h-3 w-3" strokeWidth={1.5} />
+              </button>
+
+              <button
+                type="button"
                 aria-label="Next track"
                 onClick={() => {
                   triggerHaptic('light');
                   void next();
                 }}
                 disabled={!track && playback.queue.length === 0}
-                className="flex h-11 w-11 items-center justify-center rounded-[8px] text-[#F4F1EA] transition-colors hover:bg-[#131210] disabled:opacity-40"
+                className="flex h-10 w-10 items-center justify-center rounded-[8px] text-[#F4F1EA] transition-colors hover:bg-[#131210] disabled:opacity-40"
               >
-                <SkipForward className="h-6 w-6 fill-current" strokeWidth={1.5} />
+                <SkipForward className="h-5 w-5 fill-current" strokeWidth={1.5} />
               </button>
 
               <button
@@ -630,16 +655,16 @@ export function NowPlayingSheet() {
                   triggerHaptic('light');
                   void cycleRepeatMode();
                 }}
-                className={`flex h-11 w-11 items-center justify-center rounded-[8px] transition-colors ${
+                className={`flex h-9 w-9 items-center justify-center rounded-[8px] transition-colors ${
                   playback.repeatMode !== 'off'
                     ? 'text-[#D4AF6A]'
                     : 'text-[#A09A8E] hover:bg-[#131210] hover:text-[#F4F1EA]'
                 }`}
               >
                 {playback.repeatMode === 'one' ? (
-                  <Repeat1 className="h-5 w-5" strokeWidth={1.5} />
+                  <Repeat1 className="h-4 w-4" strokeWidth={1.5} />
                 ) : (
-                  <Repeat className="h-5 w-5" strokeWidth={1.5} />
+                  <Repeat className="h-4 w-4" strokeWidth={1.5} />
                 )}
               </button>
             </div>
@@ -816,7 +841,7 @@ export function NowPlayingSheet() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm space-y-5 rounded-[16px] border border-[rgba(244,241,234,0.1)] bg-[#0E0D0B] p-5 text-[#F4F1EA]"
+            className="max-h-[85vh] w-full max-w-sm space-y-5 overflow-y-auto rounded-[16px] border border-[rgba(244,241,234,0.1)] bg-[#0E0D0B] p-5 text-[#F4F1EA]"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -901,6 +926,75 @@ export function NowPlayingSheet() {
               </div>
             </div>
 
+            {/* Audio Output Device */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 text-xs font-medium text-[#A09A8E]">
+                  <Speaker className="h-3.5 w-3.5 text-[#D4AF6A]" strokeWidth={1.5} />
+                  <span>Audio output</span>
+                </p>
+                <button
+                  type="button"
+                  aria-label="Refresh audio devices"
+                  disabled={!inTauri || devicesLoading}
+                  onClick={() => {
+                    setDevicesLoading(true);
+                    void loadAudioOutputDevices().finally(() =>
+                      setDevicesLoading(false),
+                    );
+                  }}
+                  className="flex h-7 w-7 items-center justify-center rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#131210] text-[#A09A8E] hover:text-[#F4F1EA] disabled:opacity-40"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${devicesLoading ? 'animate-spin' : ''}`}
+                    strokeWidth={1.5}
+                  />
+                </button>
+              </div>
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => void selectAudioOutputDevice(null)}
+                  className="flex w-full items-center justify-between gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 py-2 text-left text-xs text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
+                >
+                  <span className="truncate">System default</span>
+                  {!audioDevices.some((d) => d.isActive && !d.isDefault) && (
+                    <Check className="h-3.5 w-3.5 shrink-0 text-[#D4AF6A]" strokeWidth={1.5} />
+                  )}
+                </button>
+                {audioDevices.map((device) => (
+                  <button
+                    key={device.id}
+                    type="button"
+                    onClick={() => void selectAudioOutputDevice(device.id)}
+                    className="flex w-full items-center justify-between gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 py-2 text-left text-xs text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
+                  >
+                    <span className="min-w-0 truncate">
+                      {device.name}
+                      <span className="ml-1.5 text-[10px] text-[#6D685E]">
+                        {device.kind}
+                      </span>
+                    </span>
+                    {device.isActive && (
+                      <Check className="h-3.5 w-3.5 shrink-0 text-[#D4AF6A]" strokeWidth={1.5} />
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setOptionsOpen(false);
+                setLogsOpen(true);
+              }}
+              className="flex w-full items-center justify-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] py-2.5 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
+            >
+              <ScrollText className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
+              <span>Playback logs</span>
+            </button>
+
             {track && (
               <button
                 type="button"
@@ -916,6 +1010,8 @@ export function NowPlayingSheet() {
           </div>
         </div>
       )}
+
+      <PlaybackLogsModal open={logsOpen} onClose={() => setLogsOpen(false)} />
     </div>
   );
 }

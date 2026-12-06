@@ -347,6 +347,17 @@ pub fn set_extension_prefer_first(
     Ok(config)
 }
 
+/// Enables or disables preferring lossless FLAC/ALAC streams from extension servers.
+#[tauri::command]
+pub fn set_extension_prefer_lossless(
+    state: State<'_, AppState>,
+    prefer_lossless: bool,
+) -> AppResult<ExtensionConfig> {
+    let config = extension320::set_prefer_lossless(&state.db, prefer_lossless)?;
+    state.plugin_host.clear_stream_cache();
+    Ok(config)
+}
+
 /// Tests connectivity and sample stream resolution against a 320 kbps extension server URL.
 #[tauri::command]
 pub async fn test_extension_server(base_url: String) -> AppResult<ExtensionTestResult> {

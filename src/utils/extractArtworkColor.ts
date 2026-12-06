@@ -256,3 +256,8 @@ export function applyArtworkAmbientCssVar(rgb: string): void {
   }
   document.documentElement.style.setProperty('--art-ambient-rgb', rgb);
 }
+
+/** Evicts the in-memory artwork ambient color cache. */
+export function clearArtworkAmbientCache(): void {
+  ambientCache.clear();
+}

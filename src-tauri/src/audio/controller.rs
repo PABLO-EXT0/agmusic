@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -12,6 +12,9 @@ use serde::{Deserialize, Serialize};
 use tracing::warn;
 use uuid::Uuid;
 
+use crate::audio::logs::{AudioOutputDevice, PlaybackLogBuffer, PlaybackLogEntry};
+use crate::audio::sponsorblock::{SkipSegment, SponsorBlockClient};
+use crate::core::discord::DiscordRpcService;
 use crate::core::{Database, PlaybackSession};
 use crate::error::{AppError, AppResult};
 use crate::plugins::host::StreamResolvePriority;
@@ -21,8 +24,22 @@ const PREV_TRACK_RESTART_THRESHOLD_MS: u64 = 3_000;
 const SESSION_SAVE_INTERVAL: Duration = Duration::from_secs(5);
 const BACKEND_SYNC_CACHE_MS: Duration = Duration::from_millis(1_500);
 const SETTING_AUTOPLAY: &str = "autoplay";
+const SETTING_CROSSFADE_SECS: &str = "crossfade_secs";
+const SETTING_SKIP_SILENCE: &str = "skip_silence";
+const SETTING_SPONSORBLOCK_ENABLED: &str = "sponsorblock_enabled";
+const SETTING_AUTO_SKIP_ON_ERROR: &str = "auto_skip_on_error";
+const SETTING_DATA_SAVER: &str = "data_saver";
+const SETTING_PAUSE_ON_MUTE: &str = "pause_on_mute";
+const SETTING_RESUME_ON_BLUETOOTH: &str = "resume_on_bluetooth";
+const SETTING_AUDIO_OUTPUT_DEVICE: &str = "audio_output_device";
+const SETTING_BLOCKED_ARTISTS: &str = "blocked_artists";
+const SETTING_DISLIKED_TRACKS: &str = "disliked_tracks";
+const SETTING_HIDE_EXPLICIT: &str = "hide_explicit";
+const SETTING_HIDE_VIDEO_SONGS: &str = "hide_video_songs";
+const SETTING_HIDE_SHORTS: &str = "hide_shorts";
 const PLAYBACK_403_MAX_RETRIES: usize = 3;
 const PLAYBACK_403_RETRY_BACKOFFS_MS: [u64; 3] = [250, 700, 1_500];
+const MAX_AUTO_SKIP_CONSECUTIVE_FAILURES: usize = 3;
 
 /// Live playback state snapshot returned by [`AudioBackend::get_snapshot`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -81,6 +98,30 @@ pub trait AudioBackend: Send + Sync {
     }
 
     async fn prebuffer_stream(&self, _track: &Track, _stream: &AudioStream) {}
+
+    async fn set_skip_silence(&self, _enabled: bool) -> AppResult<()> {
+        Ok(())
+    }
+
+    async fn set_crossfade_secs(&self, _secs: u32) -> AppResult<()> {
+        Ok(())
+    }
+
+    async fn list_output_devices(&self) -> AppResult<Vec<AudioOutputDevice>> {
+        Ok(Vec::new())
+    }
+
+    async fn set_output_device(&self, _device_id: Option<String>) -> AppResult<()> {
+        Ok(())
+    }
+
+    async fn set_pause_on_mute(&self, _enabled: bool) -> AppResult<()> {
+        Ok(())
+    }
+
+    async fn set_resume_on_bluetooth(&self, _enabled: bool) -> AppResult<()> {
+        Ok(())
+    }
 }
 
 #[derive(Debug, Default, Clone)]
@@ -91,6 +132,11 @@ struct SimulatedBackendState {
     volume: f32,
     speed: f32,
     normalization: bool,
+    skip_silence: bool,
+    crossfade_secs: u32,
+    output_device: Option<String>,
+    pause_on_mute: bool,
+    resume_on_bluetooth: bool,
 }
 
 /// In-memory [`AudioBackend`] for deterministic state machine testing and desktop bring-up.
@@ -109,6 +155,11 @@ impl Default for SimulatedAudioBackend {
                 volume: 1.0,
                 speed: 1.0,
                 normalization: false,
+                skip_silence: false,
+                crossfade_secs: 0,
+                output_device: None,
+                pause_on_mute: false,
+                resume_on_bluetooth: false,
             }),
         }
     }
@@ -193,6 +244,163 @@ impl AudioBackend for SimulatedAudioBackend {
         guard.normalization = enabled;
         Ok(())
     }
+
+    async fn set_skip_silence(&self, enabled: bool) -> AppResult<()> {
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| AppError::Audio("audio backend lock poisoned".into()))?;
+        guard.skip_silence = enabled;
+        Ok(())
+    }
+
+    async fn set_crossfade_secs(&self, secs: u32) -> AppResult<()> {
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| AppError::Audio("audio backend lock poisoned".into()))?;
+        guard.crossfade_secs = secs.min(12);
+        Ok(())
+    }
+
+    async fn set_output_device(&self, device_id: Option<String>) -> AppResult<()> {
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| AppError::Audio("audio backend lock poisoned".into()))?;
+        guard.output_device = device_id;
+        Ok(())
+    }
+
+    async fn set_pause_on_mute(&self, enabled: bool) -> AppResult<()> {
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| AppError::Audio("audio backend lock poisoned".into()))?;
+        guard.pause_on_mute = enabled;
+        Ok(())
+    }
+
+    async fn set_resume_on_bluetooth(&self, enabled: bool) -> AppResult<()> {
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| AppError::Audio("audio backend lock poisoned".into()))?;
+        guard.resume_on_bluetooth = enabled;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Default)]
+struct ContentFilterConfig {
+    blocked_artists: Vec<String>,
+    disliked_tracks: Vec<String>,
+    hide_explicit: bool,
+    hide_video_songs: bool,
+    hide_shorts: bool,
+}
+
+impl ContentFilterConfig {
+    fn load(db: &Database) -> Self {
+        Self {
+            blocked_artists: parse_string_list_setting(db, SETTING_BLOCKED_ARTISTS)
+                .into_iter()
+                .map(|s| s.to_ascii_lowercase())
+                .collect(),
+            disliked_tracks: parse_string_list_setting(db, SETTING_DISLIKED_TRACKS),
+            hide_explicit: read_bool_setting(db, SETTING_HIDE_EXPLICIT, false),
+            hide_video_songs: read_bool_setting(db, SETTING_HIDE_VIDEO_SONGS, false),
+            hide_shorts: read_bool_setting(db, SETTING_HIDE_SHORTS, false),
+        }
+    }
+
+    fn is_track_filtered(&self, track: &Track) -> bool {
+        if self.hide_explicit && track.explicit == Some(true) {
+            return true;
+        }
+        if self.hide_video_songs && is_video_song_title(&track.title) {
+            return true;
+        }
+        if self.hide_shorts && is_short_track(track) {
+            return true;
+        }
+        if !self.blocked_artists.is_empty()
+            && track.artists.iter().any(|artist| {
+                let lower = artist.trim().to_ascii_lowercase();
+                self.blocked_artists.iter().any(|b| b == &lower)
+            })
+        {
+            return true;
+        }
+        if !self.disliked_tracks.is_empty() {
+            let scoped = format!("{}:{}", track.plugin_id, track.id);
+            if self
+                .disliked_tracks
+                .iter()
+                .any(|d| d == &track.id || d == &scoped)
+            {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+fn read_bool_setting(db: &Database, key: &str, default: bool) -> bool {
+    match db.get_setting(key).ok().flatten().as_deref() {
+        Some("true") => true,
+        Some("false") => false,
+        _ => default,
+    }
+}
+
+fn read_u32_setting(db: &Database, key: &str, default: u32) -> u32 {
+    db.get_setting(key)
+        .ok()
+        .flatten()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .unwrap_or(default)
+}
+
+fn parse_string_list_setting(db: &Database, key: &str) -> Vec<String> {
+    let Some(raw) = db.get_setting(key).ok().flatten() else {
+        return Vec::new();
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    if let Ok(parsed) = serde_json::from_str::<Vec<String>>(trimmed) {
+        return parsed
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+    trimmed
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn is_video_song_title(title: &str) -> bool {
+    let lower = title.to_ascii_lowercase();
+    lower.contains("official video")
+        || lower.contains("official music video")
+        || lower.contains("music video")
+        || lower.contains("(video)")
+        || lower.contains("[video]")
+        || lower.contains("(mv)")
+        || lower.contains("[mv]")
+}
+
+fn is_short_track(track: &Track) -> bool {
+    let lower = track.title.to_ascii_lowercase();
+    (track.duration_ms > 0 && track.duration_ms <= 60_000)
+        || lower.contains("#shorts")
+        || lower.contains("(short)")
+        || lower.contains("[short]")
 }
 
 /// Coordinates playback state, queue mutations, offline playback, session restore, sleep timer, and the [`AudioBackend`].
@@ -205,6 +413,19 @@ pub struct PlaybackController {
     last_session_save: RwLock<Option<Instant>>,
     last_backend_sync: RwLock<Option<Instant>>,
     play_generation: AtomicU64,
+    crossfaded_generation: AtomicU64,
+    logs: Arc<PlaybackLogBuffer>,
+    sponsorblock: Arc<SponsorBlockClient>,
+    discord: Arc<DiscordRpcService>,
+    crossfade_secs: AtomicU32,
+    skip_silence: AtomicBool,
+    sponsorblock_enabled: AtomicBool,
+    auto_skip_on_error: AtomicBool,
+    data_saver: AtomicBool,
+    pause_on_mute: AtomicBool,
+    resume_on_bluetooth: AtomicBool,
+    current_skip_segments: Arc<RwLock<Option<(String, Vec<SkipSegment>)>>>,
+    last_sponsorblock_skip: RwLock<Option<(String, u64, Instant)>>,
 }
 
 impl PlaybackController {
@@ -213,6 +434,14 @@ impl PlaybackController {
         backend: Arc<dyn AudioBackend>,
         db: Arc<Database>,
     ) -> Self {
+        let crossfade_secs = read_u32_setting(&db, SETTING_CROSSFADE_SECS, 0).min(12);
+        let skip_silence = read_bool_setting(&db, SETTING_SKIP_SILENCE, false);
+        let sponsorblock_enabled = read_bool_setting(&db, SETTING_SPONSORBLOCK_ENABLED, false);
+        let auto_skip_on_error = read_bool_setting(&db, SETTING_AUTO_SKIP_ON_ERROR, false);
+        let data_saver = read_bool_setting(&db, SETTING_DATA_SAVER, false);
+        let pause_on_mute = read_bool_setting(&db, SETTING_PAUSE_ON_MUTE, false);
+        let resume_on_bluetooth = read_bool_setting(&db, SETTING_RESUME_ON_BLUETOOTH, false);
+
         Self {
             plugin_host,
             backend,
@@ -222,7 +451,61 @@ impl PlaybackController {
             last_session_save: RwLock::new(None),
             last_backend_sync: RwLock::new(None),
             play_generation: AtomicU64::new(0),
+            crossfaded_generation: AtomicU64::new(0),
+            logs: Arc::new(PlaybackLogBuffer::new()),
+            sponsorblock: Arc::new(SponsorBlockClient::new()),
+            discord: Arc::new(DiscordRpcService::new()),
+            crossfade_secs: AtomicU32::new(crossfade_secs),
+            skip_silence: AtomicBool::new(skip_silence),
+            sponsorblock_enabled: AtomicBool::new(sponsorblock_enabled),
+            auto_skip_on_error: AtomicBool::new(auto_skip_on_error),
+            data_saver: AtomicBool::new(data_saver),
+            pause_on_mute: AtomicBool::new(pause_on_mute),
+            resume_on_bluetooth: AtomicBool::new(resume_on_bluetooth),
+            current_skip_segments: Arc::new(RwLock::new(None)),
+            last_sponsorblock_skip: RwLock::new(None),
         }
+    }
+
+    /// Replaces the shared [`PlaybackLogBuffer`], [`SponsorBlockClient`], and [`DiscordRpcService`].
+    pub fn with_services(
+        mut self,
+        logs: Arc<PlaybackLogBuffer>,
+        sponsorblock: Arc<SponsorBlockClient>,
+        discord: Arc<DiscordRpcService>,
+    ) -> Self {
+        self.logs = logs;
+        self.sponsorblock = sponsorblock;
+        self.discord = discord;
+        self
+    }
+
+    /// Attaches a custom [`PlaybackLogBuffer`].
+    pub fn with_logs(mut self, logs: Arc<PlaybackLogBuffer>) -> Self {
+        self.logs = logs;
+        self
+    }
+
+    /// Attaches a custom [`SponsorBlockClient`].
+    pub fn with_sponsorblock(mut self, sponsorblock: Arc<SponsorBlockClient>) -> Self {
+        self.sponsorblock = sponsorblock;
+        self
+    }
+
+    /// Attaches a custom [`DiscordRpcService`].
+    pub fn with_discord(mut self, discord: Arc<DiscordRpcService>) -> Self {
+        self.discord = discord;
+        self
+    }
+
+    /// Returns a reference to the shared diagnostic [`PlaybackLogBuffer`].
+    pub fn log_buffer(&self) -> &Arc<PlaybackLogBuffer> {
+        &self.logs
+    }
+
+    /// Returns a reference to the shared [`DiscordRpcService`].
+    pub fn discord(&self) -> &Arc<DiscordRpcService> {
+        &self.discord
     }
 
     /// Resolves and starts playing `track`, optionally replacing the active queue.
@@ -319,6 +602,7 @@ impl PlaybackController {
             guard.clone()
         };
         self.persist_session_from_state(&snapshot);
+        self.update_discord_from_state(&snapshot);
         Ok(snapshot)
     }
 
@@ -350,11 +634,13 @@ impl PlaybackController {
             guard.clone()
         };
         self.persist_session_from_state(&snapshot);
+        self.update_discord_from_state(&snapshot);
         Ok(snapshot)
     }
 
-    /// Advances to the next track according to `repeat_mode` and `shuffle`.
+    /// Advances to the next track according to `repeat_mode`, `shuffle`, and content filters.
     pub async fn next_track(&self) -> AppResult<PlaybackState> {
+        let filters = ContentFilterConfig::load(&self.db);
         let next_index = {
             let guard = self
                 .state
@@ -366,20 +652,14 @@ impl PlaybackController {
             }
 
             let current_idx = guard.queue_index.unwrap_or(0).min(guard.queue.len() - 1);
-            match guard.repeat_mode {
-                RepeatMode::One => Some(current_idx),
-                _ if guard.shuffle && guard.queue.len() > 1 => {
-                    Some(pick_random_other_index(guard.queue.len(), current_idx))
-                }
-                RepeatMode::All => Some((current_idx + 1) % guard.queue.len()),
-                RepeatMode::Off => {
-                    if current_idx + 1 < guard.queue.len() {
-                        Some(current_idx + 1)
-                    } else {
-                        None
-                    }
-                }
-            }
+            pick_next_queue_index(
+                &guard.queue,
+                current_idx,
+                guard.repeat_mode,
+                guard.shuffle,
+                &filters,
+                true,
+            )
         };
 
         match next_index {
@@ -396,6 +676,7 @@ impl PlaybackController {
                     guard.clone()
                 };
                 self.persist_session_from_state(&snapshot);
+                self.discord.clear();
                 Ok(snapshot)
             }
         }
@@ -435,7 +716,7 @@ impl PlaybackController {
         self.play_at_index(prev_index, None).await
     }
 
-    /// Sets output volume in `[0.0, 1.0]`.
+    /// Sets output volume in `[0.0, 1.0]`, pausing active playback when `pause_on_mute` is enabled.
     pub async fn set_volume(&self, volume: f32) -> AppResult<PlaybackState> {
         if !volume.is_finite() {
             return Err(AppError::InvalidInput("volume must be finite".into()));
@@ -443,12 +724,36 @@ impl PlaybackController {
         let clamped = volume.clamp(0.0, 1.0);
         self.backend.set_volume(clamped).await?;
 
-        let mut guard = self
-            .state
-            .write()
-            .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
-        guard.volume = clamped;
-        Ok(guard.clone())
+        let should_pause = self.is_pause_on_mute() && clamped <= 0.001 && {
+            let guard = self
+                .state
+                .read()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            guard.status == PlaybackStatus::Playing
+        };
+
+        if should_pause {
+            self.backend.pause().await?;
+            self.logs
+                .push("info", "playback", "Paused playback on mute");
+        }
+
+        let snapshot = {
+            let mut guard = self
+                .state
+                .write()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            guard.volume = clamped;
+            if should_pause {
+                guard.status = PlaybackStatus::Paused;
+            }
+            guard.clone()
+        };
+        if should_pause {
+            self.persist_session_from_state(&snapshot);
+            self.update_discord_from_state(&snapshot);
+        }
+        Ok(snapshot)
     }
 
     /// Updates queue repeat mode (`off`, `all`, or `one`).
@@ -589,6 +894,7 @@ impl PlaybackController {
             guard.clone()
         };
         self.persist_session_from_state(&snapshot);
+        self.discord.clear();
         Ok(snapshot)
     }
 
@@ -606,6 +912,194 @@ impl PlaybackController {
     /// Enables or disables loudness normalization on the active [`AudioBackend`].
     pub async fn set_normalization(&self, enabled: bool) -> AppResult<()> {
         self.backend.set_normalization(enabled).await
+    }
+
+    /// Sets crossfade duration in seconds (`0`..=`12`, `0` disables crossfade).
+    pub async fn set_crossfade_secs(&self, secs: u32) -> AppResult<()> {
+        let clamped = secs.min(12);
+        self.crossfade_secs.store(clamped, Ordering::Relaxed);
+        let _ = self
+            .db
+            .set_setting(SETTING_CROSSFADE_SECS, &clamped.to_string());
+        self.backend.set_crossfade_secs(clamped).await
+    }
+
+    /// Enables or disables skipping sustained silence during playback.
+    pub async fn set_skip_silence(&self, enabled: bool) -> AppResult<()> {
+        self.skip_silence.store(enabled, Ordering::Relaxed);
+        let _ = self.db.set_setting(
+            SETTING_SKIP_SILENCE,
+            if enabled { "true" } else { "false" },
+        );
+        self.backend.set_skip_silence(enabled).await
+    }
+
+    /// Enables or disables SponsorBlock segment skipping.
+    pub fn set_sponsorblock_enabled(&self, enabled: bool) -> AppResult<()> {
+        self.sponsorblock_enabled.store(enabled, Ordering::Relaxed);
+        self.db.set_setting(
+            SETTING_SPONSORBLOCK_ENABLED,
+            if enabled { "true" } else { "false" },
+        )
+    }
+
+    /// Enables or disables automatic queue advance when a track fails to play.
+    pub fn set_auto_skip_on_error(&self, enabled: bool) -> AppResult<()> {
+        self.auto_skip_on_error.store(enabled, Ordering::Relaxed);
+        self.db.set_setting(
+            SETTING_AUTO_SKIP_ON_ERROR,
+            if enabled { "true" } else { "false" },
+        )
+    }
+
+    /// Enables or disables Data Saver mode (forces low stream quality and skips prefetch).
+    pub fn set_data_saver(&self, enabled: bool) -> AppResult<()> {
+        self.data_saver.store(enabled, Ordering::Relaxed);
+        self.db
+            .set_setting(SETTING_DATA_SAVER, if enabled { "true" } else { "false" })
+    }
+
+    /// Enables or disables automatic pause when volume is muted.
+    pub async fn set_pause_on_mute(&self, enabled: bool) -> AppResult<()> {
+        self.pause_on_mute.store(enabled, Ordering::Relaxed);
+        let _ = self.db.set_setting(
+            SETTING_PAUSE_ON_MUTE,
+            if enabled { "true" } else { "false" },
+        );
+        self.backend.set_pause_on_mute(enabled).await
+    }
+
+    /// Enables or disables automatic resume when a Bluetooth audio device connects.
+    pub async fn set_resume_on_bluetooth(&self, enabled: bool) -> AppResult<()> {
+        self.resume_on_bluetooth.store(enabled, Ordering::Relaxed);
+        let _ = self.db.set_setting(
+            SETTING_RESUME_ON_BLUETOOTH,
+            if enabled { "true" } else { "false" },
+        );
+        self.backend.set_resume_on_bluetooth(enabled).await
+    }
+
+    /// Returns recent structured playback diagnostic log entries.
+    pub fn logs(&self) -> Vec<PlaybackLogEntry> {
+        self.logs.list()
+    }
+
+    /// Clears all buffered playback diagnostic log entries.
+    pub fn clear_logs(&self) {
+        self.logs.clear();
+    }
+
+    /// Lists available audio output devices on the active platform backend.
+    pub async fn list_audio_output_devices(&self) -> AppResult<Vec<AudioOutputDevice>> {
+        self.backend.list_output_devices().await
+    }
+
+    /// Switches the active audio output device (`None` selects the system default).
+    pub async fn set_audio_output_device(&self, device_id: Option<String>) -> AppResult<()> {
+        let normalized = device_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        self.backend.set_output_device(normalized.clone()).await?;
+        let _ = self.db.set_setting(
+            SETTING_AUDIO_OUTPUT_DEVICE,
+            normalized.as_deref().unwrap_or(""),
+        );
+        self.logs.push(
+            "info",
+            "device",
+            format!(
+                "Switched audio output device to {}",
+                normalized.as_deref().unwrap_or("system default")
+            ),
+        );
+
+        #[cfg(not(target_os = "android"))]
+        {
+            let active = {
+                let guard = self
+                    .state
+                    .read()
+                    .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+                if guard.status == PlaybackStatus::Playing {
+                    guard
+                        .current_track
+                        .clone()
+                        .zip(guard.current_stream.clone())
+                        .map(|(t, s)| (t, s, guard.position_ms))
+                } else {
+                    None
+                }
+            };
+            if let Some((track, stream, pos_ms)) = active {
+                if self.backend.load_and_play(&track, &stream).await.is_ok() && pos_ms > 0 {
+                    let _ = self.backend.seek(pos_ms).await;
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Pushes the current playback state to Discord Rich Presence.
+    pub fn update_discord_presence(&self) {
+        if let Ok(state) = self.get_state() {
+            self.update_discord_from_state(&state);
+        }
+    }
+
+    fn update_discord_from_state(&self, state: &PlaybackState) {
+        self.discord.update_track(
+            state.current_track.as_ref(),
+            state.status == PlaybackStatus::Playing,
+            state.duration_ms,
+            state.position_ms,
+        );
+    }
+
+    fn current_crossfade_secs(&self) -> u32 {
+        self.db
+            .get_setting(SETTING_CROSSFADE_SECS)
+            .ok()
+            .flatten()
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .map(|v| v.min(12))
+            .unwrap_or_else(|| self.crossfade_secs.load(Ordering::Relaxed))
+    }
+
+    fn is_sponsorblock_enabled(&self) -> bool {
+        self.db
+            .get_setting(SETTING_SPONSORBLOCK_ENABLED)
+            .ok()
+            .flatten()
+            .map(|v| v == "true")
+            .unwrap_or_else(|| self.sponsorblock_enabled.load(Ordering::Relaxed))
+    }
+
+    fn is_auto_skip_on_error(&self) -> bool {
+        self.db
+            .get_setting(SETTING_AUTO_SKIP_ON_ERROR)
+            .ok()
+            .flatten()
+            .map(|v| v == "true")
+            .unwrap_or_else(|| self.auto_skip_on_error.load(Ordering::Relaxed))
+    }
+
+    fn is_data_saver_enabled(&self) -> bool {
+        self.db
+            .get_setting(SETTING_DATA_SAVER)
+            .ok()
+            .flatten()
+            .map(|v| v == "true")
+            .unwrap_or_else(|| self.data_saver.load(Ordering::Relaxed))
+    }
+
+    fn is_pause_on_mute(&self) -> bool {
+        self.db
+            .get_setting(SETTING_PAUSE_ON_MUTE)
+            .ok()
+            .flatten()
+            .map(|v| v == "true")
+            .unwrap_or_else(|| self.pause_on_mute.load(Ordering::Relaxed))
     }
 
     /// Configures or cancels the sleep timer.
@@ -765,6 +1259,7 @@ impl PlaybackController {
                 guard.clone()
             };
             self.persist_session_from_state(&snapshot);
+            self.update_discord_from_state(&snapshot);
             return;
         }
 
@@ -784,7 +1279,7 @@ impl PlaybackController {
                 _ => {}
             }
 
-            {
+            let (active_track, active_pos_ms, active_dur_ms, is_playing_now) = {
                 let Ok(mut guard) = self.state.write() else {
                     return;
                 };
@@ -806,6 +1301,100 @@ impl PlaybackController {
                         guard.status = PlaybackStatus::Paused;
                     }
                 }
+                (
+                    guard.current_track.clone(),
+                    guard.position_ms,
+                    guard.duration_ms,
+                    guard.status == PlaybackStatus::Playing,
+                )
+            };
+
+            if !snap.ended && is_playing_now {
+                if let Some(ref track) = active_track {
+                    if self.is_sponsorblock_enabled() {
+                        self.maybe_spawn_sponsorblock_fetch(&track.id);
+                        let matched_seg = self
+                            .current_skip_segments
+                            .read()
+                            .ok()
+                            .and_then(|g| {
+                                g.as_ref()
+                                    .filter(|(id, _)| id == &track.id)
+                                    .and_then(|(_, segs)| {
+                                        SponsorBlockClient::find_segment_at(segs, active_pos_ms)
+                                    })
+                            });
+                        if let Some(seg) = matched_seg {
+                            let recently_skipped = self
+                                .last_sponsorblock_skip
+                                .read()
+                                .ok()
+                                .and_then(|g| g.clone())
+                                .is_some_and(|(tid, end, ts)| {
+                                    tid == track.id
+                                        && end == seg.end_ms
+                                        && ts.elapsed() < Duration::from_millis(1_500)
+                                });
+                            if !recently_skipped {
+                                if let Ok(mut skip_g) = self.last_sponsorblock_skip.write() {
+                                    *skip_g = Some((track.id.clone(), seg.end_ms, Instant::now()));
+                                }
+                                let _ = self.seek_to(seg.end_ms).await;
+                                self.logs.push(
+                                    "info",
+                                    "sponsorblock",
+                                    format!(
+                                        "Skipped {} segment ({}ms -> {}ms) in '{}'",
+                                        seg.category, active_pos_ms, seg.end_ms, track.title
+                                    ),
+                                );
+                                return;
+                            }
+                        }
+                    }
+
+                    let cf_secs = self.current_crossfade_secs();
+                    if cf_secs > 0 {
+                        let cf_ms = u64::from(cf_secs) * 1_000;
+                        let remaining_ms = active_dur_ms.saturating_sub(active_pos_ms);
+                        if active_dur_ms > cf_ms + 2_000
+                            && remaining_ms > 0
+                            && remaining_ms <= cf_ms
+                        {
+                            let filters = ContentFilterConfig::load(&self.db);
+                            let can_crossfade_next = self
+                                .state
+                                .read()
+                                .ok()
+                                .is_some_and(|g| {
+                                    g.repeat_mode != RepeatMode::One
+                                        && pick_next_queue_index(
+                                            &g.queue,
+                                            g.queue_index.unwrap_or(0).min(g.queue.len().saturating_sub(1)),
+                                            g.repeat_mode,
+                                            g.shuffle,
+                                            &filters,
+                                            false,
+                                        )
+                                        .is_some()
+                                });
+                            if can_crossfade_next {
+                                let cur_gen = self.play_generation.load(Ordering::SeqCst);
+                                if self.crossfaded_generation.swap(cur_gen, Ordering::SeqCst)
+                                    != cur_gen
+                                {
+                                    self.logs.push(
+                                        "info",
+                                        "crossfade",
+                                        format!("Crossfading ({cf_secs}s) into next track"),
+                                    );
+                                    let _ = self.next_track().await;
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             if snap.ended {
@@ -819,20 +1408,27 @@ impl PlaybackController {
                         guard.clone()
                     };
                     self.persist_session_from_state(&snapshot);
+                    self.update_discord_from_state(&snapshot);
                     return;
                 }
 
+                let filters = ContentFilterConfig::load(&self.db);
                 let (repeat_mode, has_next, current_track, queue_snapshot) = {
                     let Ok(guard) = self.state.read() else {
                         return;
                     };
                     let len = guard.queue.len();
-                    let cur = guard.queue_index.unwrap_or(0);
-                    let has_next = match guard.repeat_mode {
-                        RepeatMode::All => len > 0,
-                        RepeatMode::Off => len > 0 && cur + 1 < len,
-                        RepeatMode::One => true,
-                    } || (guard.shuffle && len > 1);
+                    let cur = guard.queue_index.unwrap_or(0).min(len.saturating_sub(1));
+                    let has_next = guard.repeat_mode == RepeatMode::One
+                        || pick_next_queue_index(
+                            &guard.queue,
+                            cur,
+                            guard.repeat_mode,
+                            guard.shuffle,
+                            &filters,
+                            false,
+                        )
+                        .is_some();
                     (
                         guard.repeat_mode,
                         has_next,
@@ -844,11 +1440,15 @@ impl PlaybackController {
                 if repeat_mode == RepeatMode::One {
                     let _ = self.backend.seek(0).await;
                     let _ = self.backend.resume().await;
-                    let Ok(mut guard) = self.state.write() else {
-                        return;
+                    let snapshot = {
+                        let Ok(mut guard) = self.state.write() else {
+                            return;
+                        };
+                        guard.position_ms = 0;
+                        guard.status = PlaybackStatus::Playing;
+                        guard.clone()
                     };
-                    guard.position_ms = 0;
-                    guard.status = PlaybackStatus::Playing;
+                    self.update_discord_from_state(&snapshot);
                     return;
                 }
 
@@ -873,9 +1473,10 @@ impl PlaybackController {
                             .await
                         {
                             if let Some(next_item) = related.into_iter().find(|cand| {
-                                !queue_snapshot
-                                    .iter()
-                                    .any(|q| q.plugin_id == cand.plugin_id && q.id == cand.id)
+                                !filters.is_track_filtered(cand)
+                                    && !queue_snapshot
+                                        .iter()
+                                        .any(|q| q.plugin_id == cand.plugin_id && q.id == cand.id)
                             }) {
                                 let new_idx = {
                                     let Ok(mut guard) = self.state.write() else {
@@ -900,6 +1501,7 @@ impl PlaybackController {
                     guard.clone()
                 };
                 self.persist_session_from_state(&snapshot);
+                self.discord.clear();
                 return;
             }
         }
@@ -908,6 +1510,65 @@ impl PlaybackController {
     }
 
     async fn play_at_index(
+        &self,
+        index: usize,
+        quality: Option<StreamQuality>,
+    ) -> AppResult<PlaybackState> {
+        let mut current_idx = index;
+        let mut consecutive_failures = 0usize;
+
+        loop {
+            match self.play_at_index_once(current_idx, quality).await {
+                Ok(state) => return Ok(state),
+                Err(err) => {
+                    if !self.is_auto_skip_on_error()
+                        || consecutive_failures >= MAX_AUTO_SKIP_CONSECUTIVE_FAILURES
+                    {
+                        if consecutive_failures >= MAX_AUTO_SKIP_CONSECUTIVE_FAILURES {
+                            self.logs.push(
+                                "warn",
+                                "auto_skip",
+                                "Stopped auto-skip after 3 consecutive playback failures",
+                            );
+                        }
+                        return Err(err);
+                    }
+
+                    let filters = ContentFilterConfig::load(&self.db);
+                    let next_idx = {
+                        let guard = self
+                            .state
+                            .read()
+                            .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+                        pick_next_queue_index(
+                            &guard.queue,
+                            current_idx,
+                            guard.repeat_mode,
+                            guard.shuffle,
+                            &filters,
+                            false,
+                        )
+                    };
+
+                    let Some(next) = next_idx else {
+                        return Err(err);
+                    };
+
+                    consecutive_failures += 1;
+                    self.logs.push(
+                        "warn",
+                        "auto_skip",
+                        format!(
+                            "Auto-skipping failed track at index {current_idx} -> {next} ({err})"
+                        ),
+                    );
+                    current_idx = next;
+                }
+            }
+        }
+    }
+
+    async fn play_at_index_once(
         &self,
         index: usize,
         quality: Option<StreamQuality>,
@@ -956,7 +1617,12 @@ impl PlaybackController {
             .as_deref()
             == Some("true");
 
-        let effective_quality = quality.unwrap_or_default();
+        let data_saver = self.is_data_saver_enabled();
+        let effective_quality = if data_saver {
+            StreamQuality::Low
+        } else {
+            quality.unwrap_or_default()
+        };
         let is_offline = offline_stream.is_some();
         let mut stream = if let Some(local) = offline_stream {
             local
@@ -964,6 +1630,7 @@ impl PlaybackController {
             let msg = "Offline mode is enabled — this track is not downloaded".to_string();
             if self.play_generation.load(Ordering::SeqCst) == my_gen {
                 self.record_error(msg.clone());
+                self.logs.push("error", "playback", msg.clone());
             }
             return Err(AppError::Audio(msg));
         } else {
@@ -976,6 +1643,11 @@ impl PlaybackController {
                 Err(err) => {
                     if self.play_generation.load(Ordering::SeqCst) == my_gen {
                         self.record_error(err.to_string());
+                        self.logs.push(
+                            "error",
+                            "playback",
+                            format!("Stream resolve failed for '{}': {err}", track.title),
+                        );
                     }
                     return Err(err);
                 }
@@ -1003,6 +1675,16 @@ impl PlaybackController {
                         error = %err,
                         "audio stream rejected with HTTP auth/expiry error; clearing resolver session state and retrying"
                     );
+                    self.logs.push(
+                        "warn",
+                        "retry",
+                        format!(
+                            "Stream rejected ({}) for '{}'; retrying attempt {}",
+                            err,
+                            track.title,
+                            attempt + 1
+                        ),
+                    );
                     self.plugin_host
                         .notify_stream_rejected(&track.plugin_id, &track.id)
                         .await;
@@ -1022,6 +1704,14 @@ impl PlaybackController {
                         Err(resolve_err) => {
                             if self.play_generation.load(Ordering::SeqCst) == my_gen {
                                 self.record_error(resolve_err.to_string());
+                                self.logs.push(
+                                    "error",
+                                    "playback",
+                                    format!(
+                                        "Retry stream resolve failed for '{}': {resolve_err}",
+                                        track.title
+                                    ),
+                                );
                             }
                             return Err(resolve_err);
                         }
@@ -1033,6 +1723,11 @@ impl PlaybackController {
                 Err(err) => {
                     if self.play_generation.load(Ordering::SeqCst) == my_gen {
                         self.record_error(err.to_string());
+                        self.logs.push(
+                            "error",
+                            "playback",
+                            format!("Backend load failed for '{}': {err}", track.title),
+                        );
                     }
                     return Err(err);
                 }
@@ -1052,25 +1747,76 @@ impl PlaybackController {
                 return Ok(guard.clone());
             }
             guard.status = PlaybackStatus::Playing;
-            guard.current_stream = Some(stream);
+            guard.current_stream = Some(stream.clone());
             guard.position_ms = 0;
             guard.duration_ms = track.duration_ms;
             guard.error = None;
             guard.clone()
         };
+
+        if let Ok(mut seg_g) = self.current_skip_segments.write() {
+            *seg_g = None;
+        }
+        if let Ok(mut skip_g) = self.last_sponsorblock_skip.write() {
+            *skip_g = None;
+        }
+        if self.is_sponsorblock_enabled() {
+            self.maybe_spawn_sponsorblock_fetch(&track.id);
+        }
+
+        self.logs.push(
+            "info",
+            "playback",
+            format!(
+                "Playing '{}' ({}, {} kbps)",
+                track.title, stream.resolver_plugin_id, stream.bitrate
+            ),
+        );
         self.persist_session_from_state(&snapshot);
-        self.prefetch_next_track(index, effective_quality);
+        self.update_discord_from_state(&snapshot);
+        if !data_saver {
+            self.prefetch_next_track(index, effective_quality);
+        }
         Ok(snapshot)
     }
 
-    fn prefetch_next_track(&self, current_index: usize, quality: StreamQuality) {
-        if self
-            .db
-            .get_setting("offline_mode")
+    fn maybe_spawn_sponsorblock_fetch(&self, track_id: &str) {
+        let already_tracked = self
+            .current_skip_segments
+            .read()
             .ok()
-            .flatten()
-            .as_deref()
-            == Some("true")
+            .is_some_and(|g| g.as_ref().is_some_and(|(id, _)| id == track_id));
+        if already_tracked {
+            return;
+        }
+        if let Ok(mut g) = self.current_skip_segments.write() {
+            *g = Some((track_id.to_string(), Vec::new()));
+        }
+
+        let id = track_id.to_string();
+        let client = Arc::clone(&self.sponsorblock);
+        let slot = Arc::clone(&self.current_skip_segments);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let segs = client.fetch_segments(&id).await;
+                if let Ok(mut g) = slot.write() {
+                    if g.as_ref().is_some_and(|(cur_id, _)| cur_id == &id) {
+                        *g = Some((id, segs));
+                    }
+                }
+            });
+        }
+    }
+
+    fn prefetch_next_track(&self, current_index: usize, quality: StreamQuality) {
+        if self.is_data_saver_enabled()
+            || self
+                .db
+                .get_setting("offline_mode")
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some("true")
         {
             return;
         }
@@ -1281,11 +2027,47 @@ fn sleep_timer_snapshot(inner: &SleepTimerInner) -> SleepTimerState {
     }
 }
 
-fn pick_random_other_index(len: usize, current: usize) -> usize {
-    let bytes = Uuid::new_v4().into_bytes();
-    let raw = u64::from_le_bytes(bytes[..8].try_into().unwrap_or([0; 8])) as usize;
-    let offset = 1 + (raw % (len - 1));
-    (current + offset) % len
+fn pick_next_queue_index(
+    queue: &[Track],
+    current_idx: usize,
+    repeat_mode: RepeatMode,
+    shuffle: bool,
+    filters: &ContentFilterConfig,
+    allow_same_on_repeat_one: bool,
+) -> Option<usize> {
+    if queue.is_empty() {
+        return None;
+    }
+    if repeat_mode == RepeatMode::One && allow_same_on_repeat_one {
+        return Some(current_idx);
+    }
+    if shuffle && queue.len() > 1 {
+        let candidates: Vec<usize> = (0..queue.len())
+            .filter(|&i| i != current_idx && !filters.is_track_filtered(&queue[i]))
+            .collect();
+        if candidates.is_empty() {
+            return None;
+        }
+        let bytes = Uuid::new_v4().into_bytes();
+        let raw = u64::from_le_bytes(bytes[..8].try_into().unwrap_or([0; 8])) as usize;
+        return Some(candidates[raw % candidates.len()]);
+    }
+    match repeat_mode {
+        RepeatMode::Off | RepeatMode::One => ((current_idx + 1)..queue.len())
+            .find(|&i| !filters.is_track_filtered(&queue[i])),
+        RepeatMode::All => {
+            for step in 1..=queue.len() {
+                let idx = (current_idx + step) % queue.len();
+                if !allow_same_on_repeat_one && idx == current_idx {
+                    continue;
+                }
+                if !filters.is_track_filtered(&queue[idx]) {
+                    return Some(idx);
+                }
+            }
+            None
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1905,5 +2687,249 @@ mod tests {
         assert_eq!(resolver.calls.load(Ordering::SeqCst), 3);
         assert_eq!(resolver.rejections.load(Ordering::SeqCst), 2);
         assert_eq!(backend.loads.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn data_saver_forces_low_quality_and_skips_prefetch() {
+        use std::sync::Mutex as StdMutex;
+
+        struct RecordingResolver {
+            manifest: PluginManifest,
+            requested: StdMutex<Vec<(String, StreamQuality)>>,
+        }
+        impl Plugin for RecordingResolver {
+            fn manifest(&self) -> &PluginManifest {
+                &self.manifest
+            }
+            fn as_stream_resolver(&self) -> Option<&dyn StreamResolverPlugin> {
+                Some(self)
+            }
+        }
+        #[async_trait]
+        impl StreamResolverPlugin for RecordingResolver {
+            async fn resolve_stream(
+                &self,
+                track: &Track,
+                quality: StreamQuality,
+            ) -> PluginResult<AudioStream> {
+                self.requested
+                    .lock()
+                    .unwrap()
+                    .push((track.id.clone(), quality));
+                Ok(AudioStream {
+                    url: format!("https://stream.invalid/{}.m4a", track.id),
+                    mime_type: "audio/mp4".into(),
+                    bitrate: 64,
+                    expires_at: None,
+                    headers: None,
+                    resolver_plugin_id: self.manifest.id.clone(),
+                    resolved_track_id: Some(track.id.clone()),
+                })
+            }
+        }
+
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let host = Arc::new(PluginHost::new(Arc::clone(&db)));
+        let resolver = Arc::new(RecordingResolver {
+            manifest: dummy_manifest(),
+            requested: StdMutex::new(Vec::new()),
+        });
+        host.register(resolver.clone()).unwrap();
+
+        let ctrl = PlaybackController::new(host, Arc::new(SimulatedAudioBackend::default()), db);
+        ctrl.set_data_saver(true).unwrap();
+
+        let t1 = sample_track("ds-1", 120_000);
+        let t2 = sample_track("ds-2", 120_000);
+        ctrl.play_track(t1.clone(), Some(vec![t1, t2]), Some(StreamQuality::High))
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(40)).await;
+
+        let calls = resolver.requested.lock().unwrap().clone();
+        assert_eq!(calls, vec![("ds-1".to_string(), StreamQuality::Low)]);
+    }
+
+    #[tokio::test]
+    async fn auto_skip_on_error_respects_content_filters_and_3_failure_cap() {
+        struct SelectiveFailResolver {
+            manifest: PluginManifest,
+            fail_ids: Vec<String>,
+        }
+        impl Plugin for SelectiveFailResolver {
+            fn manifest(&self) -> &PluginManifest {
+                &self.manifest
+            }
+            fn as_stream_resolver(&self) -> Option<&dyn StreamResolverPlugin> {
+                Some(self)
+            }
+        }
+        #[async_trait]
+        impl StreamResolverPlugin for SelectiveFailResolver {
+            async fn resolve_stream(
+                &self,
+                track: &Track,
+                _quality: StreamQuality,
+            ) -> PluginResult<AudioStream> {
+                if self.fail_ids.iter().any(|id| id == &track.id) {
+                    return Err(agmusic_plugin_api::PluginError::Network(
+                        "unavailable".into(),
+                    ));
+                }
+                Ok(AudioStream {
+                    url: format!("https://stream.invalid/{}.m4a", track.id),
+                    mime_type: "audio/mp4".into(),
+                    bitrate: 256,
+                    expires_at: None,
+                    headers: None,
+                    resolver_plugin_id: self.manifest.id.clone(),
+                    resolved_track_id: Some(track.id.clone()),
+                })
+            }
+        }
+
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        db.set_setting("blocked_artists", r#"["Blocked Artist"]"#)
+            .unwrap();
+        db.set_setting("disliked_tracks", r#"["disliked-1"]"#)
+            .unwrap();
+        db.set_setting("hide_explicit", "true").unwrap();
+        db.set_setting("hide_video_songs", "true").unwrap();
+        db.set_setting("hide_shorts", "true").unwrap();
+
+        let host = Arc::new(PluginHost::new(Arc::clone(&db)));
+        host.register(Arc::new(SelectiveFailResolver {
+            manifest: dummy_manifest(),
+            fail_ids: vec![
+                "bad-1".into(),
+                "bad-2".into(),
+                "bad-3".into(),
+                "bad-4".into(),
+            ],
+        }))
+        .unwrap();
+
+        let ctrl = PlaybackController::new(host, Arc::new(SimulatedAudioBackend::default()), db);
+        ctrl.set_auto_skip_on_error(true).unwrap();
+
+        let bad1 = sample_track("bad-1", 180_000);
+        let mut blocked = sample_track("blocked", 180_000);
+        blocked.artists = vec!["Blocked Artist".into()];
+        let disliked = sample_track("disliked-1", 180_000);
+        let mut explicit = sample_track("explicit-1", 180_000);
+        explicit.explicit = Some(true);
+        let mut video = sample_track("video-1", 180_000);
+        video.title = "Song (Official Music Video)".into();
+        let short = sample_track("short-1", 30_000);
+        let good = sample_track("good-1", 190_000);
+
+        let queue = vec![
+            bad1.clone(),
+            blocked,
+            disliked,
+            explicit,
+            video,
+            short,
+            good,
+        ];
+        let state = ctrl.play_track(bad1, Some(queue), None).await.unwrap();
+        assert_eq!(state.current_track.as_ref().unwrap().id, "good-1");
+        assert!(ctrl.logs().iter().any(|l| l.category == "auto_skip"));
+
+        // Now test 3 consecutive failure cap: bad-1 -> bad-2 -> bad-3 -> bad-4 (stops before bad-5/good)
+        let bad_queue = vec![
+            sample_track("bad-1", 180_000),
+            sample_track("bad-2", 180_000),
+            sample_track("bad-3", 180_000),
+            sample_track("bad-4", 180_000),
+            sample_track("good-2", 180_000),
+        ];
+        let err = ctrl
+            .play_track(bad_queue[0].clone(), Some(bad_queue), None)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("unavailable"));
+    }
+
+    #[tokio::test]
+    async fn pause_on_mute_and_sponsorblock_and_crossfade_ticks() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut reader = BufReader::new(&mut socket);
+                    let mut line = String::new();
+                    let _ = reader.read_line(&mut line).await;
+                    let body = r#"[{"segment":[10.0,25.0],"category":"sponsor"}]"#;
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let host = Arc::new(PluginHost::new(Arc::clone(&db)));
+        host.register(Arc::new(DummyResolver {
+            manifest: dummy_manifest(),
+            related: Vec::new(),
+        }))
+        .unwrap();
+
+        let backend = Arc::new(SnapshotReportingBackend::new(BackendPlaybackSnapshot {
+            position_ms: 15_000,
+            duration_ms: 100_000,
+            is_playing: true,
+            ended: false,
+            pending_action: None,
+        }));
+        let sb = Arc::new(SponsorBlockClient::with_base_url(format!(
+            "http://127.0.0.1:{port}"
+        )));
+        let ctrl = PlaybackController::new(host, backend.clone(), db)
+            .with_sponsorblock(sb);
+
+        ctrl.set_pause_on_mute(true).await.unwrap();
+        ctrl.set_sponsorblock_enabled(true).unwrap();
+
+        let t1 = sample_track("sb-1", 100_000);
+        let t2 = sample_track("cf-2", 100_000);
+        ctrl.play_track(t1.clone(), Some(vec![t1, t2]), None)
+            .await
+            .unwrap();
+
+        // Allow async SponsorBlock fetch to populate
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        ctrl.tick_monitor().await;
+        assert_eq!(ctrl.get_state().unwrap().position_ms, 25_000);
+        assert!(ctrl.logs().iter().any(|l| l.category == "sponsorblock"));
+
+        // Pause on mute when volume <= 0.001
+        let muted = ctrl.set_volume(0.0).await.unwrap();
+        assert_eq!(muted.status, PlaybackStatus::Paused);
+
+        // Resume, enable 5s crossfade, and simulate 3s remaining -> early advance to cf-2
+        ctrl.toggle_play_pause().await.unwrap();
+        ctrl.set_crossfade_secs(5).await.unwrap();
+        backend.set_snapshot(BackendPlaybackSnapshot {
+            position_ms: 97_000,
+            duration_ms: 100_000,
+            is_playing: true,
+            ended: false,
+            pending_action: None,
+        });
+        ctrl.tick_monitor().await;
+        let advanced = ctrl.get_state().unwrap();
+        assert_eq!(advanced.current_track.as_ref().unwrap().id, "cf-2");
+        assert!(ctrl.logs().iter().any(|l| l.category == "crossfade"));
     }
 }

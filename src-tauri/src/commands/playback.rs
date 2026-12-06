@@ -1,7 +1,9 @@
 use agmusic_plugin_api::{PlaybackState, RepeatMode, StreamQuality, Track};
 use tauri::{AppHandle, State};
 
-use crate::audio::{ResolvedVideo, SleepTimerMode, SleepTimerState};
+use crate::audio::{
+    AudioOutputDevice, PlaybackLogEntry, ResolvedVideo, SleepTimerMode, SleepTimerState,
+};
 use crate::error::{AppError, AppResult};
 use crate::AppState;
 
@@ -234,4 +236,107 @@ pub async fn resolve_track_video(
         .video_proxy
         .register_and_build_url(stream, start_ms.unwrap_or(0))
         .await
+}
+
+/// Configures crossfade duration in seconds (`0`..=`12`).
+#[tauri::command]
+pub async fn set_crossfade(state: State<'_, AppState>, seconds: u32) -> AppResult<()> {
+    state.playback.set_crossfade_secs(seconds).await
+}
+
+/// Enables or disables silence skipping during playback.
+#[tauri::command]
+pub async fn set_skip_silence(state: State<'_, AppState>, enabled: bool) -> AppResult<()> {
+    state.playback.set_skip_silence(enabled).await
+}
+
+/// Enables or disables SponsorBlock non-music segment auto-skip.
+#[tauri::command]
+pub fn set_sponsorblock_enabled(state: State<'_, AppState>, enabled: bool) -> AppResult<()> {
+    state.playback.set_sponsorblock_enabled(enabled)
+}
+
+/// Enables or disables automatic skip to the next track when playback errors occur.
+#[tauri::command]
+pub fn set_auto_skip_on_error(state: State<'_, AppState>, enabled: bool) -> AppResult<()> {
+    state.playback.set_auto_skip_on_error(enabled)
+}
+
+/// Enables or disables Data Saver low-bandwidth audio mode.
+#[tauri::command]
+pub fn set_data_saver(state: State<'_, AppState>, enabled: bool) -> AppResult<()> {
+    state.playback.set_data_saver(enabled)
+}
+
+/// Enables or disables automatic pause when device media volume is muted.
+#[tauri::command]
+pub async fn set_pause_on_mute(state: State<'_, AppState>, enabled: bool) -> AppResult<()> {
+    state.playback.set_pause_on_mute(enabled).await
+}
+
+/// Enables or disables automatic playback resume when a Bluetooth audio device connects.
+#[tauri::command]
+pub async fn set_resume_on_bluetooth(state: State<'_, AppState>, enabled: bool) -> AppResult<()> {
+    state.playback.set_resume_on_bluetooth(enabled).await
+}
+
+/// Lists available audio output devices reported by the host audio backend.
+#[tauri::command]
+pub async fn list_audio_output_devices(
+    state: State<'_, AppState>,
+) -> AppResult<Vec<AudioOutputDevice>> {
+    state.playback.list_audio_output_devices().await
+}
+
+/// Selects the active audio output device (`None` restores system default).
+#[tauri::command]
+pub async fn set_audio_output_device(
+    state: State<'_, AppState>,
+    device_id: Option<String>,
+) -> AppResult<()> {
+    state.playback.set_audio_output_device(device_id).await
+}
+
+/// Returns recent structured playback log entries (most recent `limit` if provided).
+#[tauri::command]
+pub fn get_playback_logs(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> AppResult<Vec<PlaybackLogEntry>> {
+    let mut entries = state.playback.logs();
+    if let Some(max) = limit {
+        if entries.len() > max {
+            let start = entries.len().saturating_sub(max);
+            entries = entries.split_off(start);
+        }
+    }
+    Ok(entries)
+}
+
+/// Clears buffered playback diagnostic logs.
+#[tauri::command]
+pub fn clear_playback_logs(state: State<'_, AppState>) -> AppResult<()> {
+    state.playback.clear_logs();
+    Ok(())
+}
+
+/// Configures Discord Rich Presence enabled state and optional custom application ID.
+#[tauri::command]
+pub fn set_discord_rpc(
+    state: State<'_, AppState>,
+    enabled: bool,
+    app_id: Option<String>,
+) -> AppResult<()> {
+    state
+        .db
+        .set_setting("discord_rpc_enabled", if enabled { "true" } else { "false" })?;
+    let trimmed_id = app_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    state
+        .db
+        .set_setting("discord_app_id", trimmed_id.as_deref().unwrap_or(""))?;
+    state.discord.set_config(enabled, trimmed_id);
+    state.playback.update_discord_presence();
+    Ok(())
 }

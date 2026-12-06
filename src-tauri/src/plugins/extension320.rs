@@ -12,6 +12,7 @@ use crate::error::{AppError, AppResult};
 
 pub const SETTING_EXTENSION_SERVERS: &str = "extension_servers";
 pub const SETTING_EXTENSION_PREFER_FIRST: &str = "extension_prefer_first";
+pub const SETTING_EXTENSION_PREFER_LOSSLESS: &str = "extension_prefer_lossless";
 
 const EXTENSION_HTTP_TIMEOUT: Duration = Duration::from_secs(4);
 const MAX_DURATION_DIFF_MS: u64 = 8_000;
@@ -33,6 +34,8 @@ pub struct ExtensionServer {
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionConfig {
     pub prefer_first: bool,
+    #[serde(default)]
+    pub prefer_lossless: bool,
     pub servers: Vec<ExtensionServer>,
 }
 
@@ -71,12 +74,10 @@ struct StreamResponse {
     #[serde(default)]
     url: String,
     #[serde(default)]
-    #[allow(dead_code)]
     format: Option<String>,
     #[serde(default)]
     quality: Option<String>,
     #[serde(default)]
-    #[allow(dead_code)]
     codec: Option<String>,
 }
 
@@ -121,15 +122,26 @@ pub fn is_prefer_first(db: &Database) -> bool {
         == Some("true")
 }
 
+/// Returns whether extension servers should request lossless (FLAC/ALAC) streams when available.
+pub fn is_prefer_lossless(db: &Database) -> bool {
+    db.get_setting(SETTING_EXTENSION_PREFER_LOSSLESS)
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("true")
+}
+
 /// Reads the saved [`ExtensionConfig`] from SQLite `settings`.
 pub fn get_config(db: &Database) -> AppResult<ExtensionConfig> {
     let prefer_first = is_prefer_first(db);
+    let prefer_lossless = is_prefer_lossless(db);
     let raw_servers = db.get_setting(SETTING_EXTENSION_SERVERS)?;
     let servers = raw_servers
         .and_then(|json| serde_json::from_str::<Vec<ExtensionServer>>(&json).ok())
         .unwrap_or_default();
     Ok(ExtensionConfig {
         prefer_first,
+        prefer_lossless,
         servers,
     })
 }
@@ -189,6 +201,15 @@ pub fn set_prefer_first(db: &Database, prefer_first: bool) -> AppResult<Extensio
     db.set_setting(
         SETTING_EXTENSION_PREFER_FIRST,
         if prefer_first { "true" } else { "false" },
+    )?;
+    get_config(db)
+}
+
+/// Sets whether enabled extension servers should prefer lossless (FLAC/ALAC) streams.
+pub fn set_prefer_lossless(db: &Database, prefer_lossless: bool) -> AppResult<ExtensionConfig> {
+    db.set_setting(
+        SETTING_EXTENSION_PREFER_LOSSLESS,
+        if prefer_lossless { "true" } else { "false" },
     )?;
     get_config(db)
 }
@@ -378,56 +399,103 @@ pub async fn resolve_from_enabled_servers(
             continue;
         };
 
-        let encoded_id: String = url::form_urlencoded::byte_serialize(best.id.as_bytes()).collect();
-        let stream_url = format!("{base}/stream/{encoded_id}");
-        let stream_resp = match http
-            .get(&stream_url)
-            .timeout(EXTENSION_HTTP_TIMEOUT)
-            .send()
-            .await
+        if let Some(stream) =
+            fetch_extension_stream(http, &base, &best.id, config.prefer_lossless).await
         {
-            Ok(r) if r.status().is_success() => r,
-            Ok(r) => {
-                debug!(server = %server.name, status = %r.status(), "extension stream HTTP error");
-                continue;
-            }
-            Err(err) => {
-                debug!(server = %server.name, error = %err, "extension stream request failed");
-                continue;
-            }
-        };
-
-        let stream_body: StreamResponse = match stream_resp.json().await {
-            Ok(parsed) => parsed,
-            Err(err) => {
-                warn!(server = %server.name, error = %err, "failed to parse extension stream JSON");
-                continue;
-            }
-        };
-
-        let final_url = stream_body.url.trim().to_string();
-        if !final_url.starts_with("http://") && !final_url.starts_with("https://") {
-            continue;
+            return Some(stream);
         }
-
-        let bitrate = stream_body
-            .quality
-            .as_deref()
-            .and_then(parse_bitrate_kbps)
-            .unwrap_or(320);
-
-        return Some(AudioStream {
-            url: final_url,
-            mime_type: "audio/mp4".to_string(),
-            bitrate,
-            expires_at: None,
-            headers: None,
-            resolver_plugin_id: "extension320".to_string(),
-            resolved_track_id: Some(best.id.clone()),
-        });
+        debug!(server = %server.name, track_id = %best.id, "extension stream fetch failed");
     }
 
     None
+}
+
+/// Fetches a stream descriptor from `{base_url}/stream/{track_id}`, optionally requesting
+/// `?quality=lossless` first and falling back to the standard endpoint on non-2xx responses.
+pub async fn fetch_extension_stream(
+    client: &Client,
+    base_url: &str,
+    track_id: &str,
+    prefer_lossless: bool,
+) -> Option<AudioStream> {
+    let encoded_id: String = url::form_urlencoded::byte_serialize(track_id.as_bytes()).collect();
+    let base_stream_url = format!("{}/stream/{encoded_id}", base_url.trim_end_matches('/'));
+
+    if prefer_lossless {
+        let lossless_url = format!("{base_stream_url}?quality=lossless");
+        if let Some(stream) = try_fetch_stream_url(client, &lossless_url, track_id).await {
+            return Some(stream);
+        }
+    }
+
+    try_fetch_stream_url(client, &base_stream_url, track_id).await
+}
+
+async fn try_fetch_stream_url(
+    client: &Client,
+    stream_url: &str,
+    track_id: &str,
+) -> Option<AudioStream> {
+    let resp = match client
+        .get(stream_url)
+        .timeout(EXTENSION_HTTP_TIMEOUT)
+        .send()
+        .await
+    {
+        Ok(r) if r.status().is_success() => r,
+        Ok(r) => {
+            debug!(url = stream_url, status = %r.status(), "extension stream HTTP error");
+            return None;
+        }
+        Err(err) => {
+            debug!(url = stream_url, error = %err, "extension stream request failed");
+            return None;
+        }
+    };
+
+    let body: StreamResponse = match resp.json().await {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            warn!(url = stream_url, error = %err, "failed to parse extension stream JSON");
+            return None;
+        }
+    };
+
+    parse_stream_response(track_id, body)
+}
+
+fn parse_stream_response(track_id: &str, stream_body: StreamResponse) -> Option<AudioStream> {
+    let final_url = stream_body.url.trim().to_string();
+    if !final_url.starts_with("http://") && !final_url.starts_with("https://") {
+        return None;
+    }
+
+    let fmt = stream_body.format.as_deref().unwrap_or("").to_ascii_lowercase();
+    let codec = stream_body.codec.as_deref().unwrap_or("").to_ascii_lowercase();
+    let quality_raw = stream_body.quality.as_deref().unwrap_or("");
+    let quality_lower = quality_raw.to_ascii_lowercase();
+
+    let is_flac = fmt.contains("flac") || codec.contains("flac") || quality_lower.contains("flac");
+    let is_alac = fmt.contains("alac") || codec.contains("alac") || quality_lower.contains("alac");
+
+    let mime_type = if is_flac {
+        "audio/flac".to_string()
+    } else {
+        "audio/mp4".to_string()
+    };
+
+    let default_bitrate = if is_flac || is_alac { 1411 } else { 320 };
+    let bitrate = parse_bitrate_kbps(quality_raw).unwrap_or(default_bitrate);
+
+    Some(AudioStream {
+        url: final_url,
+        mime_type,
+        bitrate,
+        expires_at: None,
+        headers: None,
+        resolver_plugin_id: "extension320".to_string(),
+        resolved_track_id: Some(track_id.to_string()),
+    })
 }
 
 fn build_search_query(track: &Track) -> String {
@@ -699,9 +767,80 @@ mod tests {
         let pref = set_prefer_first(&db, true).unwrap();
         assert!(pref.prefer_first);
         assert!(is_prefer_first(&db));
+        assert!(!pref.prefer_lossless);
+
+        let lossless = set_prefer_lossless(&db, true).unwrap();
+        assert!(lossless.prefer_lossless);
+        assert!(is_prefer_lossless(&db));
 
         let removed = remove_server(&db, &added.servers[0].id).unwrap();
         assert!(removed.servers.is_empty());
+    }
+
+    #[tokio::test]
+    async fn lossless_stream_requests_quality_param_parses_flac_alac_and_falls_back() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut reader = BufReader::new(&mut socket);
+                    let mut line = String::new();
+                    let _ = reader.read_line(&mut line).await;
+                    let target = line.split_whitespace().nth(1).unwrap_or("");
+                    let resp = if target == "/stream/flac-1?quality=lossless" {
+                        let body = r#"{"url":"https://cdn.example/track.flac","format":"flac","quality":"lossless","codec":"flac"}"#;
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                            body.len()
+                        )
+                    } else if target == "/stream/alac-1?quality=lossless" {
+                        let body = r#"{"url":"https://cdn.example/track.m4a","format":"mp4","quality":"lossless","codec":"alac"}"#;
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                            body.len()
+                        )
+                    } else if target == "/stream/fb-1?quality=lossless" {
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+                    } else if target == "/stream/fb-1" {
+                        let body = r#"{"url":"https://cdn.example/fb.m4a","format":"mp4","quality":"320kbps","codec":"aac"}"#;
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                            body.len()
+                        )
+                    } else {
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+                    };
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let http = build_extension_http_client();
+        let base_url = format!("http://127.0.0.1:{port}");
+
+        let flac = fetch_extension_stream(&http, &base_url, "flac-1", true)
+            .await
+            .expect("flac stream should resolve");
+        assert_eq!(flac.mime_type, "audio/flac");
+        assert_eq!(flac.bitrate, 1411);
+
+        let alac = fetch_extension_stream(&http, &base_url, "alac-1", true)
+            .await
+            .expect("alac stream should resolve");
+        assert_eq!(alac.mime_type, "audio/mp4");
+        assert_eq!(alac.bitrate, 1411);
+
+        let fallback = fetch_extension_stream(&http, &base_url, "fb-1", true)
+            .await
+            .expect("should fall back to standard stream when lossless returns 404");
+        assert_eq!(fallback.mime_type, "audio/mp4");
+        assert_eq!(fallback.bitrate, 320);
+        assert_eq!(fallback.url, "https://cdn.example/fb.m4a");
     }
 
     #[tokio::test]

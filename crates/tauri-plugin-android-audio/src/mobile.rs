@@ -6,9 +6,11 @@ use tauri::{
 
 use crate::{
     DownloadNotificationRequest, ImportLocalFolderRequest, ImportLocalFolderResponse,
-    InstallApkRequest, InstallApkResponse, LoadTrackRequest, NormalizationRequest,
-    OpenUrlRequest, PositionResponse, Result, SeekRequest, SpeedRequest, VolumeRequest,
-    YouTubeSignInResponse, YtDlpResolveRequest, YtDlpStreamResponse, YtDlpUpdateResponse,
+    InstallApkRequest, InstallApkResponse, ListAudioDevicesResponse, LoadTrackRequest,
+    NormalizationRequest, OpenUrlRequest, PauseOnMuteRequest, PositionResponse, Result,
+    ResumeOnBluetoothRequest, SeekRequest, SetAudioDeviceRequest, SkipSilenceRequest, SpeedRequest,
+    VolumeRequest, YouTubeSignInResponse, YtDlpResolveRequest, YtDlpStreamResponse,
+    YtDlpUpdateResponse,
 };
 
 /// Initializes the Android audio plugin bridge against `com.agmusic.audio.AudioPlugin`.
@@ -66,6 +68,41 @@ impl<R: Runtime> AndroidAudio<R> {
     pub fn set_normalization(&self, enabled: bool) -> Result<()> {
         self.0
             .run_mobile_plugin("setNormalization", NormalizationRequest { enabled })
+            .map_err(Into::into)
+    }
+
+    /// Enables or disables skipping silence during playback.
+    pub fn set_skip_silence(&self, enabled: bool) -> Result<()> {
+        self.0
+            .run_mobile_plugin("setSkipSilence", SkipSilenceRequest { enabled })
+            .map_err(Into::into)
+    }
+
+    /// Enables or disables automatic pause when media volume is muted.
+    pub fn set_pause_on_mute(&self, enabled: bool) -> Result<()> {
+        self.0
+            .run_mobile_plugin("setPauseOnMute", PauseOnMuteRequest { enabled })
+            .map_err(Into::into)
+    }
+
+    /// Enables or disables automatic playback resume when a Bluetooth audio device connects.
+    pub fn set_resume_on_bluetooth(&self, enabled: bool) -> Result<()> {
+        self.0
+            .run_mobile_plugin("setResumeOnBluetooth", ResumeOnBluetoothRequest { enabled })
+            .map_err(Into::into)
+    }
+
+    /// Lists available Android audio output devices, including system default.
+    pub fn list_audio_devices(&self) -> Result<ListAudioDevicesResponse> {
+        self.0
+            .run_mobile_plugin("listAudioDevices", ())
+            .map_err(Into::into)
+    }
+
+    /// Selects a preferred Android audio output device (`None` resets to system default).
+    pub fn set_audio_device(&self, device_id: Option<String>) -> Result<()> {
+        self.0
+            .run_mobile_plugin("setAudioDevice", SetAudioDeviceRequest { device_id })
             .map_err(Into::into)
     }
 

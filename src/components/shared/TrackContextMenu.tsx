@@ -1,4 +1,5 @@
 import {
+  Ban,
   Check,
   ChevronRight,
   Disc,
@@ -11,6 +12,7 @@ import {
   Music2,
   Play,
   Plus,
+  ThumbsDown,
   Trash2,
   User,
   X,
@@ -20,6 +22,8 @@ import { useDownloadStore } from '../../stores/useDownloadStore';
 import { useLibraryStore } from '../../stores/useLibraryStore';
 import { useNavigationStore } from '../../stores/useNavigationStore';
 import { usePlayerStore } from '../../stores/usePlayerStore';
+import { useSettingsStore } from '../../stores/useSettingsStore';
+import { useToastStore } from '../../stores/useToastStore';
 import { mediaKey } from '../../stores/utils';
 import { formatDurationMs } from './format';
 
@@ -48,6 +52,11 @@ export function TrackContextMenu() {
   const downloadTrack = useDownloadStore((s) => s.downloadTrack);
   const cancelDownload = useDownloadStore((s) => s.cancelDownload);
   const deleteDownload = useDownloadStore((s) => s.deleteDownload);
+
+  const dislikedTracks = useSettingsStore((s) => s.dislikedTracks);
+  const toggleDislikeTrack = useSettingsStore((s) => s.toggleDislikeTrack);
+  const blockArtist = useSettingsStore((s) => s.blockArtist);
+  const showToast = useToastStore((s) => s.showToast);
 
   const [playlistMenuOpen, setPlaylistMenuOpen] = useState(false);
   const [newPlaylistTitle, setNewPlaylistTitle] = useState('');
@@ -101,6 +110,8 @@ export function TrackContextMenu() {
   const isDownloading =
     downloadItem?.status === 'queued' || downloadItem?.status === 'downloading';
   const isDownloaded = downloadItem?.status === 'completed';
+  const isDisliked = dislikedTracks.includes(mediaKey(track.pluginId, track.id));
+  const primaryArtist = track.artists[0]?.trim() || '';
 
   const handleDownloadAction = () => {
     if (isDownloaded) {
@@ -381,6 +392,40 @@ export function TrackContextMenu() {
                 closeContextMenu();
               }}
             />
+
+            <MenuActionButton
+              icon={
+                <ThumbsDown
+                  className={`h-4 w-4 ${
+                    isDisliked ? 'text-[#D4A359]' : 'text-[#A09A8E]'
+                  }`}
+                  strokeWidth={1.5}
+                />
+              }
+              label={isDisliked ? 'Remove dislike' : 'Dislike track'}
+              onClick={() => {
+                void toggleDislikeTrack(track).then((disliked) => {
+                  showToast(
+                    disliked
+                      ? `Disliked "${track.title}" (hidden from feeds)`
+                      : `Removed dislike for "${track.title}"`,
+                  );
+                });
+                closeContextMenu();
+              }}
+            />
+
+            {primaryArtist && (
+              <MenuActionButton
+                icon={<Ban className="h-4 w-4 text-[#D96B6B]" strokeWidth={1.5} />}
+                label={`Block artist (${primaryArtist})`}
+                onClick={() => {
+                  void blockArtist(primaryArtist);
+                  showToast(`Blocked ${primaryArtist}`);
+                  closeContextMenu();
+                }}
+              />
+            )}
           </div>
         </div>
       </div>

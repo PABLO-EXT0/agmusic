@@ -1,8 +1,8 @@
-use agmusic_plugin_api::{Album, Artist, Playlist, Track};
+use agmusic_plugin_api::{Album, Artist, Playlist, SearchType, Track};
 use serde::Serialize;
 use tauri::State;
 
-use crate::core::{ImportBackupResult, LibraryBackup, UserPlaylist};
+use crate::core::{ImportBackupResult, LibraryBackup, ListeningStats, UserPlaylist};
 use crate::error::{AppError, AppResult};
 use crate::AppState;
 
@@ -22,6 +22,16 @@ pub struct MergePlaylistResult {
     pub playlist: UserPlaylist,
     pub added_count: u32,
     pub skipped_count: u32,
+}
+
+/// Summary returned after importing tracks from CSV text into a local playlist.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportCsvResult {
+    pub playlist: UserPlaylist,
+    pub added_count: u32,
+    pub skipped_count: u32,
+    pub failed_count: u32,
 }
 
 /// Toggles liked status for `track`, returning whether the track is now liked.
@@ -206,6 +216,198 @@ pub async fn merge_playlist_into_local(
 #[tauri::command]
 pub fn deduplicate_user_playlist(state: State<'_, AppState>, playlist_id: String) -> AppResult<u32> {
     state.db.deduplicate_user_playlist(&playlist_id)
+}
+
+/// Moves a track inside a local user playlist from `from_index` to `to_index`.
+#[tauri::command]
+pub fn reorder_user_playlist_tracks(
+    state: State<'_, AppState>,
+    playlist_id: String,
+    from_index: usize,
+    to_index: usize,
+) -> AppResult<()> {
+    state
+        .db
+        .reorder_user_playlist_tracks(&playlist_id, from_index, to_index)
+}
+
+/// Imports a public YouTube or YouTube Music playlist URL into a permanent local user playlist.
+#[tauri::command]
+pub async fn import_playlist_from_url(
+    state: State<'_, AppState>,
+    url: String,
+) -> AppResult<UserPlaylist> {
+    let playlist_id = extract_playlist_id(&url)?;
+    let tracks = state
+        .plugin_host
+        .get_playlist_tracks("ytmusic", &playlist_id)
+        .await?;
+    if tracks.is_empty() {
+        return Err(AppError::InvalidInput(
+            "Playlist returned zero playable tracks".to_string(),
+        ));
+    }
+
+    let short_id: String = playlist_id.chars().take(12).collect();
+    let playlist = Playlist {
+        id: playlist_id,
+        plugin_id: "ytmusic".to_string(),
+        title: format!("YouTube Playlist ({short_id})"),
+        description: Some(format!("Imported from {}", url.trim())),
+        owner: Some("YouTube Music".to_string()),
+        artwork_url: tracks.first().and_then(|t| t.artwork_url.clone()),
+        track_count: u32::try_from(tracks.len()).unwrap_or(u32::MAX),
+    };
+    state.db.save_remote_playlist_as_local(&playlist, &tracks)
+}
+
+/// Exports a local user playlist as an RFC-4180 CSV document.
+#[tauri::command]
+pub fn export_playlist_csv(state: State<'_, AppState>, playlist_id: String) -> AppResult<String> {
+    let tracks = state.db.get_user_playlist_tracks(&playlist_id)?;
+    let mut csv = String::from("title,artists,album,duration_ms,plugin_id,id,artwork_url\n");
+    for track in tracks {
+        let row = [
+            csv_escape(&track.title),
+            csv_escape(&track.artists.join("; ")),
+            csv_escape(track.album.as_deref().unwrap_or("")),
+            csv_escape(&track.duration_ms.to_string()),
+            csv_escape(&track.plugin_id),
+            csv_escape(&track.id),
+            csv_escape(track.artwork_url.as_deref().unwrap_or("")),
+        ];
+        csv.push_str(&row.join(","));
+        csv.push('\n');
+    }
+    Ok(csv)
+}
+
+/// Imports CSV track rows into a new local user playlist, resolving missing track IDs via search.
+#[tauri::command]
+pub async fn import_playlist_csv(
+    state: State<'_, AppState>,
+    title: String,
+    csv: String,
+) -> AppResult<ImportCsvResult> {
+    let trimmed_title = title.trim();
+    if trimmed_title.is_empty() {
+        return Err(AppError::InvalidInput(
+            "playlist title cannot be empty".to_string(),
+        ));
+    }
+    let rows = parse_rfc4180_csv(&csv);
+    if rows.is_empty() {
+        return Err(AppError::InvalidInput("CSV input is empty".to_string()));
+    }
+
+    let first_lower: Vec<String> = rows[0]
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .collect();
+    let has_header = first_lower
+        .first()
+        .is_some_and(|h| matches!(h.as_str(), "title" | "track" | "song" | "name"));
+
+    let col_idx = |names: &[&str], fallback: usize| -> usize {
+        if has_header {
+            first_lower
+                .iter()
+                .position(|h| names.contains(&h.as_str()))
+                .unwrap_or(fallback)
+        } else {
+            fallback
+        }
+    };
+
+    let idx_title = col_idx(&["title", "track", "song", "name"], 0);
+    let idx_artists = col_idx(&["artists", "artist", "artists_name", "author"], 1);
+    let idx_album = col_idx(&["album", "album_name"], 2);
+    let idx_duration = col_idx(&["duration_ms", "duration", "ms"], 3);
+    let idx_plugin = col_idx(&["plugin_id", "source", "provider"], 4);
+    let idx_id = col_idx(&["id", "track_id", "video_id"], 5);
+    let idx_art = col_idx(&["artwork_url", "artwork", "thumbnail", "cover"], 6);
+
+    let data_rows = if has_header { &rows[1..] } else { &rows[..] };
+    let mut resolved_tracks: Vec<Track> = Vec::new();
+    let mut failed_count: u32 = 0;
+
+    for row in data_rows {
+        let row_title = row.get(idx_title).map(|s| s.trim()).unwrap_or("");
+        let row_artists = row.get(idx_artists).map(|s| s.trim()).unwrap_or("");
+        if row_title.is_empty() && row_artists.is_empty() {
+            continue;
+        }
+
+        let plugin_id = row.get(idx_plugin).map(|s| s.trim()).unwrap_or("");
+        let track_id = row.get(idx_id).map(|s| s.trim()).unwrap_or("");
+
+        if !plugin_id.is_empty() && !track_id.is_empty() && !row_title.is_empty() {
+            let artists = split_csv_artists(row_artists);
+            let album = row
+                .get(idx_album)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let duration_ms = row
+                .get(idx_duration)
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(0);
+            let artwork_url = row
+                .get(idx_art)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            resolved_tracks.push(Track {
+                id: track_id.to_string(),
+                plugin_id: plugin_id.to_string(),
+                title: row_title.to_string(),
+                artists,
+                album,
+                album_id: None,
+                duration_ms,
+                isrc: None,
+                artwork_url,
+                explicit: None,
+            });
+            continue;
+        }
+
+        let query = if row_artists.is_empty() {
+            row_title.to_string()
+        } else if row_title.is_empty() {
+            row_artists.to_string()
+        } else {
+            format!("{row_title} {row_artists}")
+        };
+        match state
+            .plugin_host
+            .search(&query, SearchType::Track, None)
+            .await
+        {
+            Ok(res) if !res.tracks.is_empty() => {
+                resolved_tracks.push(res.tracks[0].clone());
+            }
+            _ => {
+                failed_count = failed_count.saturating_add(1);
+            }
+        }
+    }
+
+    let created = state.db.create_user_playlist(trimmed_title, None)?;
+    let (playlist, added_count, skipped_count) = state
+        .db
+        .add_tracks_to_user_playlist_dedup(&created.id, &resolved_tracks, None)?;
+
+    Ok(ImportCsvResult {
+        playlist,
+        added_count,
+        skipped_count,
+        failed_count,
+    })
+}
+
+/// Computes aggregated listening statistics and Wrapped-style top items for `period`.
+#[tauri::command]
+pub fn get_listening_stats(state: State<'_, AppState>, period: String) -> AppResult<ListeningStats> {
+    state.db.get_listening_stats(&period)
 }
 
 /// Exports all liked tracks and local playlists as pretty-printed JSON.
@@ -484,4 +686,152 @@ fn fnv1a_64(bytes: &[u8], salt: u64) -> u64 {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     hash
+}
+
+fn extract_playlist_id(raw: &str) -> AppResult<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidInput(
+            "Playlist URL or ID cannot be empty".to_string(),
+        ));
+    }
+    if let Ok(parsed) = url::Url::parse(trimmed) {
+        if let Some((_, list)) = parsed.query_pairs().find(|(k, v)| k == "list" && !v.trim().is_empty()) {
+            return Ok(list.trim().to_string());
+        }
+        if let Some(seg) = parsed
+            .path_segments()
+            .and_then(|mut s| s.rfind(|part| !part.is_empty()))
+        {
+            if seg.starts_with("PL")
+                || seg.starts_with("OLAK")
+                || seg.starts_with("VL")
+                || seg.starts_with("RD")
+            {
+                return Ok(seg.to_string());
+            }
+        }
+        return Err(AppError::InvalidInput(
+            "Could not find a `list=` playlist parameter in that URL".to_string(),
+        ));
+    }
+    if !trimmed.contains(char::is_whitespace) {
+        return Ok(trimmed.to_string());
+    }
+    Err(AppError::InvalidInput(
+        "Enter a valid YouTube / YouTube Music playlist URL or ID".to_string(),
+    ))
+}
+
+fn csv_escape(field: &str) -> String {
+    if field.contains([',', '"', '\n', '\r']) {
+        let escaped = field.replace('"', "\"\"");
+        format!("\"{escaped}\"")
+    } else {
+        field.to_string()
+    }
+}
+
+fn split_csv_artists(raw: &str) -> Vec<String> {
+    let sep = if raw.contains(';') { ';' } else { ',' };
+    let list: Vec<String> = raw
+        .split(sep)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    if list.is_empty() {
+        vec!["Unknown Artist".to_string()]
+    } else {
+        list
+    }
+}
+
+fn parse_rfc4180_csv(input: &str) -> Vec<Vec<String>> {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut current_row: Vec<String> = Vec::new();
+    let mut current_field = String::new();
+    let mut chars = input.strip_prefix('\u{feff}').unwrap_or(input).chars().peekable();
+    let mut in_quotes = false;
+
+    while let Some(ch) = chars.next() {
+        if in_quotes {
+            if ch == '"' {
+                if chars.peek() == Some(&'"') {
+                    current_field.push('"');
+                    let _ = chars.next();
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                current_field.push(ch);
+            }
+        } else {
+            match ch {
+                '"' if current_field.is_empty() => {
+                    in_quotes = true;
+                }
+                ',' => {
+                    current_row.push(std::mem::take(&mut current_field));
+                }
+                '\r' => {
+                    if chars.peek() == Some(&'\n') {
+                        let _ = chars.next();
+                    }
+                    current_row.push(std::mem::take(&mut current_field));
+                    if current_row.iter().any(|c| !c.trim().is_empty()) {
+                        rows.push(std::mem::take(&mut current_row));
+                    } else {
+                        current_row.clear();
+                    }
+                }
+                '\n' => {
+                    current_row.push(std::mem::take(&mut current_field));
+                    if current_row.iter().any(|c| !c.trim().is_empty()) {
+                        rows.push(std::mem::take(&mut current_row));
+                    } else {
+                        current_row.clear();
+                    }
+                }
+                _ => current_field.push(ch),
+            }
+        }
+    }
+
+    if !current_field.is_empty() || !current_row.is_empty() {
+        current_row.push(current_field);
+        if current_row.iter().any(|c| !c.trim().is_empty()) {
+            rows.push(current_row);
+        }
+    }
+
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_youtube_music_and_watch_playlist_ids() {
+        assert_eq!(
+            extract_playlist_id("https://music.youtube.com/playlist?list=PL123abc").unwrap(),
+            "PL123abc"
+        );
+        assert_eq!(
+            extract_playlist_id("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=OLAK5uy_xyz")
+                .unwrap(),
+            "OLAK5uy_xyz"
+        );
+        assert_eq!(extract_playlist_id("PLdirect99").unwrap(), "PLdirect99");
+        assert!(extract_playlist_id("https://music.youtube.com/watch?v=abc").is_err());
+    }
+
+    #[test]
+    fn parses_rfc4180_quoted_csv_fields() {
+        let raw = "title,artists,album\n\"Hello, \"\"World\"\"\",\"Artist A; Artist B\",Album 1\n";
+        let rows = parse_rfc4180_csv(raw);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1], vec!["Hello, \"World\"", "Artist A; Artist B", "Album 1"]);
+    }
 }

@@ -390,6 +390,7 @@ export function SearchView() {
 
   const downloadPlaylist = useDownloadStore((s) => s.downloadPlaylist);
   const downloadQuality = useSettingsStore((s) => s.downloadQuality);
+  const isTrackHidden = useSettingsStore((s) => s.isTrackHidden);
 
   const [rawQuery, setRawQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -544,6 +545,18 @@ export function SearchView() {
   const offlineMode = useSettingsStore((s) => s.offlineMode);
   const setOfflineMode = useSettingsStore((s) => s.setOfflineMode);
 
+  const visibleSearchTracks = useMemo(
+    () => (searchQuery.data?.tracks ?? []).filter((track) => !isTrackHidden(track)),
+    [searchQuery.data?.tracks, isTrackHidden],
+  );
+  const visibleSelectedPlaylistTracks = useMemo(
+    () =>
+      (playlistTracksQuery.data ?? []).filter(
+        (track) => !isTrackHidden(track),
+      ),
+    [playlistTracksQuery.data, isTrackHidden],
+  );
+
   const handleRefreshSearch = async () => {
     if (selectedPlaylist) {
       await playlistTracksQuery.refetch();
@@ -688,7 +701,7 @@ export function SearchView() {
               <>
                 {searchType === 'all' && (
                   <div className="space-y-7">
-                    {searchQuery.data.tracks.length === 0 &&
+                    {visibleSearchTracks.length === 0 &&
                     searchQuery.data.albums.length === 0 &&
                     searchQuery.data.artists.length === 0 &&
                     searchQuery.data.playlists.length === 0 ? (
@@ -697,10 +710,10 @@ export function SearchView() {
                       </p>
                     ) : (
                       <>
-                        {searchQuery.data.tracks.length > 0 && (
+                        {visibleSearchTracks.length > 0 && (
                           <TrackResultSection
                             title="Songs & Videos"
-                            tracks={searchQuery.data.tracks}
+                            tracks={visibleSearchTracks}
                             onPlayAll={(tracks) => void play(tracks[0], tracks)}
                           />
                         )}
@@ -752,7 +765,7 @@ export function SearchView() {
                 {(searchType === 'track' || searchType === 'video') && (
                   <TrackResultSection
                     title={searchType === 'video' ? 'Videos' : 'Songs'}
-                    tracks={searchQuery.data.tracks}
+                    tracks={visibleSearchTracks}
                     isVideo={searchType === 'video'}
                     onPlayAll={(tracks) => void play(tracks[0], tracks)}
                   />
@@ -798,11 +811,13 @@ export function SearchView() {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  disabled={(playlistTracksQuery.data ?? []).length === 0}
+                  disabled={visibleSelectedPlaylistTracks.length === 0}
                   onClick={() => {
-                    const tracks = playlistTracksQuery.data ?? [];
-                    if (tracks.length > 0) {
-                      void play(tracks[0], tracks);
+                    if (visibleSelectedPlaylistTracks.length > 0) {
+                      void play(
+                        visibleSelectedPlaylistTracks[0],
+                        visibleSelectedPlaylistTracks,
+                      );
                     }
                   }}
                   className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-40"
@@ -813,11 +828,11 @@ export function SearchView() {
 
                 <button
                   type="button"
-                  disabled={(playlistTracksQuery.data ?? []).length === 0}
+                  disabled={visibleSelectedPlaylistTracks.length === 0}
                   onClick={() =>
                     void downloadPlaylist(
                       selectedPlaylist,
-                      playlistTracksQuery.data ?? [],
+                      visibleSelectedPlaylistTracks,
                       downloadQuality,
                     )
                   }
@@ -861,11 +876,11 @@ export function SearchView() {
               </p>
             ) : (
               <div className="rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2">
-                {(playlistTracksQuery.data ?? []).map((track, idx) => (
+                {visibleSelectedPlaylistTracks.map((track, idx) => (
                   <TrackRow
                     key={`${track.pluginId}:${track.id}:${idx}`}
                     track={track}
-                    queue={playlistTracksQuery.data ?? []}
+                    queue={visibleSelectedPlaylistTracks}
                     index={idx}
                   />
                 ))}

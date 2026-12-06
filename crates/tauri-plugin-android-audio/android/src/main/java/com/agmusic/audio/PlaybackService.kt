@@ -1,14 +1,21 @@
 package com.agmusic.audio
 
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -65,7 +72,48 @@ object PlaybackBridgeState {
     val lastError = AtomicReference<String?>(null)
     val autoRetryCount = AtomicInteger(0)
     val normalizationEnabled = AtomicBoolean(false)
+    val skipSilenceEnabled = AtomicBoolean(false)
+    val pauseOnMuteEnabled = AtomicBoolean(false)
+    val resumeOnBluetoothEnabled = AtomicBoolean(false)
+    val preferredAudioDeviceId = AtomicReference<String?>(null)
+
+    @Volatile
+    var activePlayer: ExoPlayer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** Updates silence skipping and applies it to the active [ExoPlayer] on the main looper. */
+    @OptIn(UnstableApi::class)
+    fun applySkipSilence(enabled: Boolean) {
+        skipSilenceEnabled.set(enabled)
+        runOnMainLooper {
+            activePlayer?.skipSilenceEnabled = enabled
+        }
+    }
+
+    /** Resolves and applies the preferred output [AudioDeviceInfo] (or system default) on the main looper. */
+    fun applyPreferredDevice(context: Context, deviceId: String?) {
+        val normalizedId = deviceId?.trim()?.takeIf { it.isNotEmpty() }
+        preferredAudioDeviceId.set(normalizedId)
+        val targetDevice = if (normalizedId == null) {
+            null
+        } else {
+            val audioManager = context.getSystemService(AudioManager::class.java)
+            audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                ?.firstOrNull { it.id.toString() == normalizedId }
+        }
+        runOnMainLooper {
+            activePlayer?.setPreferredAudioDevice(targetDevice)
+        }
+    }
+
+    private fun runOnMainLooper(action: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action()
+        } else {
+            mainHandler.post(action)
+        }
+    }
 
     /** Updates the active audio session ID and re-attaches [LoudnessEnhancer] if needed. */
     @Synchronized
@@ -346,6 +394,9 @@ private class HeaderAwareDataSourceFactory(
 class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var audioManager: AudioManager? = null
+    private var audioDeviceCallback: AudioDeviceCallback? = null
+    private var volumeReceiver: BroadcastReceiver? = null
     @Volatile
     private var isServiceDestroyed = false
 
@@ -372,7 +423,67 @@ class PlaybackService : MediaSessionService() {
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .build()
 
+        PlaybackBridgeState.activePlayer = player
+        player.skipSilenceEnabled = PlaybackBridgeState.skipSilenceEnabled.get()
+        PlaybackBridgeState.preferredAudioDeviceId.get()?.let { preferredId ->
+            PlaybackBridgeState.applyPreferredDevice(applicationContext, preferredId)
+        }
         PlaybackBridgeState.updateAudioSessionId(player.audioSessionId)
+
+        val manager = getSystemService(AudioManager::class.java)
+        audioManager = manager
+
+        val deviceCallback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+                val hasBluetoothOutput = addedDevices.any { device ->
+                    device.isSink && isBluetoothAudioDevice(device.type)
+                }
+                if (hasBluetoothOutput && PlaybackBridgeState.resumeOnBluetoothEnabled.get()) {
+                    mainHandler.post {
+                        if (!isServiceDestroyed && player.mediaItemCount > 0 && !player.isPlaying) {
+                            if (player.playbackState == Player.STATE_IDLE) {
+                                player.prepare()
+                            }
+                            player.play()
+                        }
+                    }
+                }
+                val preferredId = PlaybackBridgeState.preferredAudioDeviceId.get()
+                if (preferredId != null) {
+                    PlaybackBridgeState.applyPreferredDevice(applicationContext, preferredId)
+                }
+            }
+        }
+        audioDeviceCallback = deviceCallback
+        manager?.registerAudioDeviceCallback(deviceCallback, mainHandler)
+
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != "android.media.VOLUME_CHANGED_ACTION") return
+                val streamType = intent.getIntExtra(
+                    "android.media.EXTRA_VOLUME_STREAM_TYPE",
+                    AudioManager.STREAM_MUSIC
+                )
+                if (streamType != AudioManager.STREAM_MUSIC) return
+                val currentManager = audioManager ?: return
+                if (PlaybackBridgeState.pauseOnMuteEnabled.get() &&
+                    currentManager.getStreamVolume(AudioManager.STREAM_MUSIC) == 0
+                ) {
+                    mainHandler.post {
+                        if (!isServiceDestroyed && player.isPlaying) {
+                            player.pause()
+                        }
+                    }
+                }
+            }
+        }
+        volumeReceiver = receiver
+        ContextCompat.registerReceiver(
+            this,
+            receiver,
+            IntentFilter("android.media.VOLUME_CHANGED_ACTION"),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
 
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
@@ -478,9 +589,31 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun isBluetoothAudioDevice(type: Int): Boolean {
+        if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+            return true
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_BLE_SPEAKER) {
+                return true
+            }
+        }
+        return false
+    }
+
     override fun onDestroy() {
         isServiceDestroyed = true
         mainHandler.removeCallbacksAndMessages(null)
+        audioDeviceCallback?.let { callback ->
+            runCatching { audioManager?.unregisterAudioDeviceCallback(callback) }
+            audioDeviceCallback = null
+        }
+        volumeReceiver?.let { receiver ->
+            runCatching { unregisterReceiver(receiver) }
+            volumeReceiver = null
+        }
+        audioManager = null
+        PlaybackBridgeState.activePlayer = null
         PlaybackBridgeState.updateAudioSessionId(C.AUDIO_SESSION_ID_UNSET)
         mediaSession?.run {
             player.release()

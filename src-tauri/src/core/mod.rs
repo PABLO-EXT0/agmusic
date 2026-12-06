@@ -1,13 +1,18 @@
+pub mod cache;
 pub mod db;
+pub mod discord;
 pub mod downloads;
 pub mod secrets;
 pub mod sync;
 
+pub use cache::{CacheManager, CacheStats};
 pub use db::{
     CachedStreamMatch, Database, DeletedDownloadEntry, DeletedEntry, DownloadItem,
-    ExportedUserPlaylist, ImportBackupResult, LibraryBackup, LocalAudioImportEntry,
-    OfflinePlaylist, PlaybackSession, StorageStats, SyncedDownload, SyncedPlaylist, UserPlaylist,
+    ExportedUserPlaylist, ImportBackupResult, LibraryBackup, ListeningStats,
+    LocalAudioImportEntry, OfflinePlaylist, PlaybackSession, StorageStats, SyncedDownload,
+    SyncedPlaylist, TopAlbumStat, TopArtistStat, TopTrackStat, UserPlaylist,
 };
+pub use discord::DiscordRpcService;
 pub use downloads::DownloadManager;
 pub use secrets::{FileSecretStore, HybridSecretStore, MemorySecretStore, SecretStore};
 pub use sync::{CloudSyncManager, CloudSyncPayload, CloudSyncResult, CloudSyncStatus};

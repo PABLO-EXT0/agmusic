@@ -10,12 +10,18 @@ use agmusic_plugin_ytmusic::YtMusicPlugin;
 use tauri::Manager;
 use tracing::warn;
 
-use crate::audio::{start_background_monitor, AudioBackend, PlaybackController, VideoProxy};
+use crate::audio::{
+    start_background_monitor, AudioBackend, PlaybackController, PlaybackLogBuffer,
+    SponsorBlockClient, VideoProxy,
+};
 #[cfg(target_os = "android")]
 use crate::audio::AndroidAudioBackend;
 #[cfg(not(target_os = "android"))]
 use crate::audio::DesktopAudioBackend;
-use crate::core::{CloudSyncManager, Database, DownloadManager, FileSecretStore, SecretStore};
+use crate::core::{
+    CacheManager, CloudSyncManager, Database, DiscordRpcService, DownloadManager, FileSecretStore,
+    SecretStore,
+};
 use crate::plugins::PluginHost;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -29,6 +35,8 @@ pub struct AppState {
     pub playback: Arc<PlaybackController>,
     pub downloads: Arc<DownloadManager>,
     pub sync: Arc<CloudSyncManager>,
+    pub cache: Arc<CacheManager>,
+    pub discord: Arc<DiscordRpcService>,
     pub ytmusic: Arc<YtMusicPlugin>,
     pub video_proxy: Arc<VideoProxy>,
     #[cfg(not(target_os = "android"))]
@@ -88,6 +96,30 @@ pub fn run() {
                 Arc::clone(&downloads),
             )?);
 
+            let cache = Arc::new(CacheManager::new(
+                Arc::clone(&db),
+                app_data_dir.join("cache"),
+            ));
+            let _ = cache.enforce_song_cache_limit();
+
+            let discord = Arc::new(DiscordRpcService::new());
+            let discord_enabled = db
+                .get_setting("discord_rpc_enabled")
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some("true");
+            let discord_app_id = db
+                .get_setting("discord_app_id")
+                .ok()
+                .flatten()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            discord.set_config(discord_enabled, discord_app_id);
+
+            let logs = Arc::new(PlaybackLogBuffer::new());
+            let sponsorblock = Arc::new(SponsorBlockClient::new());
+
             #[cfg(target_os = "android")]
             let backend: Arc<dyn AudioBackend> =
                 Arc::new(AndroidAudioBackend::new(app.handle().clone()));
@@ -96,15 +128,48 @@ pub fn run() {
             #[cfg(not(target_os = "android"))]
             let backend: Arc<dyn AudioBackend> = Arc::clone(&desktop_audio) as Arc<dyn AudioBackend>;
 
-            let playback = Arc::new(PlaybackController::new(
-                Arc::clone(&plugin_host),
-                backend,
-                Arc::clone(&db),
-            ));
+            let playback = Arc::new(
+                PlaybackController::new(
+                    Arc::clone(&plugin_host),
+                    Arc::clone(&backend),
+                    Arc::clone(&db),
+                )
+                .with_services(logs, sponsorblock, Arc::clone(&discord)),
+            );
             if let Err(err) = playback.restore_session() {
                 warn!(error = %err, "failed to restore saved playback session");
             }
             start_background_monitor(Arc::clone(&playback));
+
+            let playback_hydrate = Arc::clone(&playback);
+            let db_hydrate = Arc::clone(&db);
+            tauri::async_runtime::spawn(async move {
+                if let Some(secs) = db_hydrate
+                    .get_setting("crossfade_secs")
+                    .ok()
+                    .flatten()
+                    .and_then(|s| s.trim().parse::<u32>().ok())
+                {
+                    let _ = playback_hydrate.set_crossfade_secs(secs).await;
+                }
+                if db_hydrate.get_setting("skip_silence").ok().flatten().as_deref() == Some("true")
+                {
+                    let _ = playback_hydrate.set_skip_silence(true).await;
+                }
+                if db_hydrate.get_setting("pause_on_mute").ok().flatten().as_deref() == Some("true")
+                {
+                    let _ = playback_hydrate.set_pause_on_mute(true).await;
+                }
+                if db_hydrate
+                    .get_setting("resume_on_bluetooth")
+                    .ok()
+                    .flatten()
+                    .as_deref()
+                    == Some("true")
+                {
+                    let _ = playback_hydrate.set_resume_on_bluetooth(true).await;
+                }
+            });
 
             let video_proxy = Arc::new(VideoProxy::new());
 
@@ -115,6 +180,8 @@ pub fn run() {
                 playback,
                 downloads,
                 sync,
+                cache,
+                discord,
                 ytmusic,
                 video_proxy,
                 #[cfg(not(target_os = "android"))]
@@ -143,6 +210,7 @@ pub fn run() {
             commands::plugins::add_extension_server,
             commands::plugins::remove_extension_server,
             commands::plugins::set_extension_prefer_first,
+            commands::plugins::set_extension_prefer_lossless,
             commands::plugins::test_extension_server,
             commands::playback::play_track,
             commands::playback::toggle_play_pause,
@@ -168,6 +236,18 @@ pub fn run() {
             commands::playback::report_desktop_audio_state,
             commands::playback::get_playback_state,
             commands::playback::resolve_track_video,
+            commands::playback::set_crossfade,
+            commands::playback::set_skip_silence,
+            commands::playback::set_sponsorblock_enabled,
+            commands::playback::set_auto_skip_on_error,
+            commands::playback::set_data_saver,
+            commands::playback::set_pause_on_mute,
+            commands::playback::set_resume_on_bluetooth,
+            commands::playback::list_audio_output_devices,
+            commands::playback::set_audio_output_device,
+            commands::playback::get_playback_logs,
+            commands::playback::clear_playback_logs,
+            commands::playback::set_discord_rpc,
             commands::library::toggle_like_track,
             commands::library::list_liked_tracks,
             commands::library::list_history,
@@ -185,12 +265,17 @@ pub fn run() {
             commands::library::get_user_playlist_tracks,
             commands::library::add_track_to_user_playlist,
             commands::library::remove_track_from_user_playlist,
+            commands::library::reorder_user_playlist_tracks,
             commands::library::import_playlist_to_local,
+            commands::library::import_playlist_from_url,
             commands::library::merge_playlist_into_local,
             commands::library::deduplicate_user_playlist,
             commands::library::export_library_json,
             commands::library::import_library_json,
+            commands::library::export_playlist_csv,
+            commands::library::import_playlist_csv,
             commands::library::import_local_folder,
+            commands::library::get_listening_stats,
             commands::downloads::download_track,
             commands::downloads::download_playlist,
             commands::downloads::cancel_download,
@@ -206,6 +291,9 @@ pub fn run() {
             commands::settings::store_secret,
             commands::settings::has_secret,
             commands::settings::delete_secret,
+            commands::settings::get_cache_stats,
+            commands::settings::set_cache_limits,
+            commands::settings::clear_song_cache,
             commands::sync::get_cloud_sync_status,
             commands::sync::configure_cloud_sync,
             commands::sync::disconnect_cloud_sync,

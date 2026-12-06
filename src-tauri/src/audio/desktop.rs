@@ -4,13 +4,14 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, RwLock, Weak};
 use std::time::{Duration, Instant};
 
 use agmusic_plugin_api::{AudioStream, Track};
 use async_trait::async_trait;
 use reqwest::StatusCode;
+use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::source::SeekError;
 use rodio::{OutputStream, OutputStreamHandle, Sink, Source};
 use symphonia::core::audio::AudioSpec;
@@ -29,10 +30,11 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::audio::controller::BackendPlaybackSnapshot;
-use crate::audio::AudioBackend;
+use crate::audio::{AudioBackend, AudioOutputDevice};
 use crate::error::{AppError, AppResult};
 
 pub const EQ_BAND_FREQUENCIES: [f32; 5] = [60.0, 230.0, 910.0, 3600.0, 14000.0];
+const SILENCE_THRESHOLD: f32 = 0.008;
 const INITIAL_BUFFER_BYTES: u64 = 64 * 1024;
 const STREAM_READY_TIMEOUT: Duration = Duration::from_secs(20);
 const STREAM_IO_TIMEOUT: Duration = Duration::from_secs(15);
@@ -67,6 +69,10 @@ enum AudioActorCmd {
         speed: f32,
         reply: tokio::sync::oneshot::Sender<AppResult<()>>,
     },
+    SetOutputDevice {
+        device_id: Option<String>,
+        reply: tokio::sync::oneshot::Sender<AppResult<()>>,
+    },
     Stop {
         reply: tokio::sync::oneshot::Sender<AppResult<()>>,
     },
@@ -78,6 +84,11 @@ enum AudioActorCmd {
 struct AudioActorState {
     stream_pair: Option<(OutputStream, OutputStreamHandle)>,
     sink: Option<Sink>,
+    fade_out_sink: Option<(Sink, Instant, Duration)>,
+    fade_out_initial_vol: f32,
+    fade_out_cancel: Option<Arc<AtomicBool>>,
+    fade_in: Option<(Instant, Duration)>,
+    selected_device_id: Option<String>,
     active_cancel: Option<Arc<AtomicBool>>,
     duration_ms: u64,
     has_track: bool,
@@ -92,6 +103,11 @@ impl Default for AudioActorState {
         Self {
             stream_pair: None,
             sink: None,
+            fade_out_sink: None,
+            fade_out_initial_vol: 1.0,
+            fade_out_cancel: None,
+            fade_in: None,
+            selected_device_id: None,
             active_cancel: None,
             duration_ms: 0,
             has_track: false,
@@ -111,6 +127,9 @@ pub struct DesktopAudioBackend {
     tx: mpsc::Sender<AudioActorCmd>,
     eq_bands: Arc<RwLock<[f32; 5]>>,
     normalization: Arc<AtomicBool>,
+    skip_silence: Arc<AtomicBool>,
+    crossfade_secs: Arc<AtomicU32>,
+    selected_device_id: Arc<RwLock<Option<String>>>,
     active_stream_cancel: ActiveStreamCancelSlot,
     prebuffer: PrebufferSlot,
     client: reqwest::Client,
@@ -133,6 +152,9 @@ impl DesktopAudioBackend {
         let (tx, rx) = mpsc::channel::<AudioActorCmd>();
         let eq_bands = Arc::new(RwLock::new([0.0; 5]));
         let normalization = Arc::new(AtomicBool::new(false));
+        let skip_silence = Arc::new(AtomicBool::new(false));
+        let crossfade_secs = Arc::new(AtomicU32::new(0));
+        let selected_device_id = Arc::new(RwLock::new(None));
         let active_stream_cancel: ActiveStreamCancelSlot = Arc::new(Mutex::new(None));
         let prebuffer: PrebufferSlot = Arc::new(Mutex::new(None));
         let client = reqwest::Client::builder()
@@ -142,6 +164,8 @@ impl DesktopAudioBackend {
 
         let eq_clone = Arc::clone(&eq_bands);
         let norm_clone = Arc::clone(&normalization);
+        let skip_clone = Arc::clone(&skip_silence);
+        let crossfade_clone = Arc::clone(&crossfade_secs);
         let cancel_slot_clone = Arc::clone(&active_stream_cancel);
         let prebuffer_clone = Arc::clone(&prebuffer);
         let actor_client = client.clone();
@@ -154,6 +178,8 @@ impl DesktopAudioBackend {
                     rx,
                     eq_clone,
                     norm_clone,
+                    skip_clone,
+                    crossfade_clone,
                     actor_client,
                     actor_rt,
                     cancel_slot_clone,
@@ -165,6 +191,9 @@ impl DesktopAudioBackend {
             tx,
             eq_bands,
             normalization,
+            skip_silence,
+            crossfade_secs,
+            selected_device_id,
             active_stream_cancel,
             prebuffer,
             client,
@@ -284,6 +313,70 @@ impl AudioBackend for DesktopAudioBackend {
         Ok(())
     }
 
+    async fn set_skip_silence(&self, enabled: bool) -> AppResult<()> {
+        self.skip_silence.store(enabled, Ordering::Relaxed);
+        Ok(())
+    }
+
+    async fn set_crossfade_secs(&self, secs: u32) -> AppResult<()> {
+        self.crossfade_secs.store(secs.min(12), Ordering::Relaxed);
+        Ok(())
+    }
+
+    async fn list_output_devices(&self) -> AppResult<Vec<AudioOutputDevice>> {
+        let selected = self
+            .selected_device_id
+            .read()
+            .ok()
+            .and_then(|g| g.clone());
+        tokio::task::spawn_blocking(move || {
+            let host = rodio::cpal::default_host();
+            let default_name = host
+                .default_output_device()
+                .and_then(|d| d.name().ok());
+            let Ok(devices) = host.output_devices() else {
+                return Ok(Vec::new());
+            };
+            let mut out = Vec::new();
+            for dev in devices {
+                let Ok(name) = dev.name() else {
+                    continue;
+                };
+                let is_default = default_name.as_deref() == Some(name.as_str());
+                let is_active = match selected.as_deref() {
+                    Some(sel) => sel == name,
+                    None => is_default,
+                };
+                out.push(AudioOutputDevice {
+                    id: name.clone(),
+                    kind: classify_desktop_device_kind(&name),
+                    name,
+                    is_default,
+                    is_active,
+                });
+            }
+            Ok(out)
+        })
+        .await
+        .map_err(|err| AppError::Audio(format!("failed to enumerate audio devices: {err}")))?
+    }
+
+    async fn set_output_device(&self, device_id: Option<String>) -> AppResult<()> {
+        let normalized = device_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let id_for_actor = normalized.clone();
+        self.send_cmd(|reply| AudioActorCmd::SetOutputDevice {
+            device_id: id_for_actor,
+            reply,
+        })
+        .await?;
+        if let Ok(mut guard) = self.selected_device_id.write() {
+            *guard = normalized;
+        }
+        Ok(())
+    }
+
     async fn prebuffer_stream(&self, _track: &Track, stream: &AudioStream) {
         if stream.url.starts_with("file://") {
             return;
@@ -340,10 +433,102 @@ fn guard_actor_op(op: impl FnOnce() -> AppResult<()>) -> AppResult<()> {
     }
 }
 
+fn classify_desktop_device_kind(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    if lower.contains("bluez")
+        || lower.contains("bluetooth")
+        || lower.contains("airpods")
+        || lower.contains("headset")
+        || lower.contains("headphone")
+    {
+        "bluetooth".to_string()
+    } else if lower.contains("usb") || lower.contains("dac") {
+        "usb".to_string()
+    } else if lower.contains("hdmi") || lower.contains("displayport") {
+        "hdmi".to_string()
+    } else {
+        "speaker".to_string()
+    }
+}
+
+fn open_output_stream_pair(
+    device_id: Option<&str>,
+) -> AppResult<(OutputStream, OutputStreamHandle)> {
+    if let Some(target_name) = device_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let host = rodio::cpal::default_host();
+        let devices = host.output_devices().map_err(|err| {
+            AppError::Audio(format!("failed to enumerate audio output devices: {err}"))
+        })?;
+        for dev in devices {
+            if dev.name().ok().as_deref() == Some(target_name) {
+                return OutputStream::try_from_device(&dev).map_err(|err| {
+                    AppError::Audio(format!(
+                        "failed to open audio output device '{target_name}': {err}"
+                    ))
+                });
+            }
+        }
+        return Err(AppError::Audio(format!(
+            "audio output device '{target_name}' not found"
+        )));
+    }
+    OutputStream::try_default().map_err(|err| {
+        AppError::Audio(format!("failed to initialize desktop audio output device: {err}"))
+    })
+}
+
+fn stop_fade_out_sink(actor: &mut AudioActorState) {
+    if let Some(cancel) = actor.fade_out_cancel.take() {
+        cancel.store(true, Ordering::Relaxed);
+    }
+    if let Some((sink, _, _)) = actor.fade_out_sink.take() {
+        sink.stop();
+    }
+    actor.fade_in = None;
+}
+
+fn step_crossfade(actor: &mut AudioActorState) {
+    if let Some((ref old_sink, started, dur)) = actor.fade_out_sink {
+        let elapsed = started.elapsed();
+        let ratio = if dur.is_zero() {
+            1.0
+        } else {
+            (elapsed.as_secs_f32() / dur.as_secs_f32()).clamp(0.0, 1.0)
+        };
+        if ratio >= 1.0 || old_sink.empty() {
+            stop_fade_out_sink(actor);
+        } else {
+            old_sink.set_volume(actor.fade_out_initial_vol * (1.0 - ratio));
+        }
+    }
+
+    if let Some((started, dur)) = actor.fade_in {
+        if let Some(ref sink) = actor.sink {
+            let elapsed = started.elapsed();
+            let ratio = if dur.is_zero() {
+                1.0
+            } else {
+                (elapsed.as_secs_f32() / dur.as_secs_f32()).clamp(0.0, 1.0)
+            };
+            if ratio >= 1.0 {
+                sink.set_volume(actor.volume);
+                actor.fade_in = None;
+            } else {
+                sink.set_volume(actor.volume * (0.1 + 0.9 * ratio));
+            }
+        } else {
+            actor.fade_in = None;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run_audio_actor(
     rx: mpsc::Receiver<AudioActorCmd>,
     eq_bands: Arc<RwLock<[f32; 5]>>,
     normalization: Arc<AtomicBool>,
+    skip_silence: Arc<AtomicBool>,
+    crossfade_secs: Arc<AtomicU32>,
     client: reqwest::Client,
     rt_handle: Option<tokio::runtime::Handle>,
     active_stream_cancel: ActiveStreamCancelSlot,
@@ -351,7 +536,26 @@ fn run_audio_actor(
 ) {
     let mut actor = AudioActorState::default();
 
-    while let Ok(cmd) = rx.recv() {
+    loop {
+        let cmd = if actor.fade_out_sink.is_some() || actor.fade_in.is_some() {
+            match rx.recv_timeout(Duration::from_millis(40)) {
+                Ok(cmd) => {
+                    step_crossfade(&mut actor);
+                    cmd
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    step_crossfade(&mut actor);
+                    continue;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            match rx.recv() {
+                Ok(cmd) => cmd,
+                Err(_) => break,
+            }
+        };
+
         match cmd {
             AudioActorCmd::Load {
                 track,
@@ -365,6 +569,8 @@ fn run_audio_actor(
                         &stream,
                         &eq_bands,
                         &normalization,
+                        &skip_silence,
+                        &crossfade_secs,
                         &client,
                         rt_handle.as_ref(),
                         &active_stream_cancel,
@@ -375,8 +581,10 @@ fn run_audio_actor(
             }
             AudioActorCmd::Pause { reply } => {
                 let res = guard_actor_op(|| {
+                    stop_fade_out_sink(&mut actor);
                     if let Some(sink) = &actor.sink {
                         sink.pause();
+                        sink.set_volume(actor.volume);
                         actor.paused = true;
                     }
                     Ok(())
@@ -407,6 +615,7 @@ fn run_audio_actor(
                 let res = guard_actor_op(|| {
                     let clamped = volume.clamp(0.0, 1.0);
                     actor.volume = clamped;
+                    actor.fade_in = None;
                     if let Some(sink) = &actor.sink {
                         sink.set_volume(clamped);
                     }
@@ -425,9 +634,21 @@ fn run_audio_actor(
                 });
                 let _ = reply.send(res);
             }
+            AudioActorCmd::SetOutputDevice { device_id, reply } => {
+                let res = guard_actor_op(|| {
+                    let pair = open_output_stream_pair(device_id.as_deref())?;
+                    stop_active_sink(&mut actor);
+                    stop_fade_out_sink(&mut actor);
+                    actor.selected_device_id = device_id;
+                    actor.stream_pair = Some(pair);
+                    Ok(())
+                });
+                let _ = reply.send(res);
+            }
             AudioActorCmd::Stop { reply } => {
                 let res = guard_actor_op(|| {
                     stop_active_sink(&mut actor);
+                    stop_fade_out_sink(&mut actor);
                     Ok(())
                 });
                 let _ = reply.send(res);
@@ -448,6 +669,7 @@ fn stop_active_sink(actor: &mut AudioActorState) {
     if let Some(sink) = actor.sink.take() {
         sink.stop();
     }
+    actor.fade_in = None;
     actor.has_track = false;
     actor.paused = false;
     actor.stopped = true;
@@ -476,9 +698,14 @@ fn ensure_output_handle(actor: &mut AudioActorState) -> AppResult<OutputStreamHa
     if let Some((_, handle)) = &actor.stream_pair {
         return Ok(handle.clone());
     }
-    let (stream, handle) = OutputStream::try_default().map_err(|err| {
-        AppError::Audio(format!("failed to initialize desktop audio output device: {err}"))
-    })?;
+    let (stream, handle) = match open_output_stream_pair(actor.selected_device_id.as_deref()) {
+        Ok(pair) => pair,
+        Err(_) if actor.selected_device_id.is_some() => {
+            actor.selected_device_id = None;
+            open_output_stream_pair(None)?
+        }
+        Err(err) => return Err(err),
+    };
     actor.stream_pair = Some((stream, handle.clone()));
     Ok(handle)
 }
@@ -512,45 +739,78 @@ fn handle_load(
     stream: &AudioStream,
     eq_bands: &Arc<RwLock<[f32; 5]>>,
     normalization: &Arc<AtomicBool>,
+    skip_silence: &Arc<AtomicBool>,
+    crossfade_secs: &Arc<AtomicU32>,
     client: &reqwest::Client,
     rt_handle: Option<&tokio::runtime::Handle>,
     active_stream_cancel: &ActiveStreamCancelSlot,
     prebuffer: &PrebufferSlot,
 ) -> AppResult<()> {
-    stop_active_sink(actor);
+    let cf_secs = crossfade_secs.load(Ordering::Relaxed);
+    let can_crossfade = cf_secs > 0
+        && actor.has_track
+        && !actor.paused
+        && !actor.stopped
+        && actor.sink.as_ref().is_some_and(|s| !s.empty());
+
+    stop_fade_out_sink(actor);
+    if !can_crossfade {
+        stop_active_sink(actor);
+    }
     if let Ok(mut slot) = active_stream_cancel.lock() {
         *slot = None;
     }
 
-    let handle = ensure_output_handle(actor)?;
-    let sink = Sink::try_new(&handle)
-        .map_err(|err| AppError::Audio(format!("failed to create audio sink: {err}")))?;
-    sink.set_volume(actor.volume);
+    let handle = match ensure_output_handle(actor) {
+        Ok(h) => h,
+        Err(err) => {
+            stop_active_sink(actor);
+            return Err(err);
+        }
+    };
+    let sink = match Sink::try_new(&handle) {
+        Ok(s) => s,
+        Err(err) => {
+            stop_active_sink(actor);
+            return Err(AppError::Audio(format!("failed to create audio sink: {err}")));
+        }
+    };
+    if can_crossfade {
+        sink.set_volume((actor.volume * 0.1).min(actor.volume));
+    } else {
+        sink.set_volume(actor.volume);
+    }
     sink.set_speed(actor.speed);
 
     let mut cancel = Arc::new(AtomicBool::new(false));
-    let symphonia_src = if stream.url.starts_with("file://") {
-        let parsed = url::Url::parse(&stream.url).map_err(|err| {
-            AppError::Audio(format!("invalid file URL '{}': {err}", stream.url))
-        })?;
-        let path = parsed.to_file_path().map_err(|_| {
-            AppError::Audio(format!("invalid local file path in '{}'", stream.url))
-        })?;
-        let ext = path.extension().and_then(|e| e.to_str()).map(str::to_string);
-        let file = File::open(&path).map_err(|err| {
-            AppError::Audio(format!("failed to open local audio file '{}': {err}", path.display()))
-        })?;
-        let hint = extension_hint_from_stream(stream, ext.as_deref());
-        SymphoniaSource::new(Box::new(file), hint.as_deref())?
+    let src_res = if stream.url.starts_with("file://") {
+        let open_local = || -> AppResult<SymphoniaSource> {
+            let parsed = url::Url::parse(&stream.url).map_err(|err| {
+                AppError::Audio(format!("invalid file URL '{}': {err}", stream.url))
+            })?;
+            let path = parsed.to_file_path().map_err(|_| {
+                AppError::Audio(format!("invalid local file path in '{}'", stream.url))
+            })?;
+            let ext = path.extension().and_then(|e| e.to_str()).map(str::to_string);
+            let file = File::open(&path).map_err(|err| {
+                AppError::Audio(format!(
+                    "failed to open local audio file '{}': {err}",
+                    path.display()
+                ))
+            })?;
+            let hint = extension_hint_from_stream(stream, ext.as_deref());
+            SymphoniaSource::new(Box::new(file), hint.as_deref())
+        };
+        open_local()
     } else {
         let prebuffered = prebuffer.lock().ok().and_then(|mut g| g.take());
-        let reader = match prebuffered {
+        let reader_res = match prebuffered {
             Some((cached_url, r)) if cached_url == stream.url && r.is_ready_for_reuse() => {
                 cancel = Arc::clone(&r.shared.cancel);
                 if let Ok(mut slot) = active_stream_cancel.lock() {
                     *slot = Some(Arc::downgrade(&r.shared));
                 }
-                r
+                Ok(r)
             }
             _ => {
                 let headers = stream.headers.clone().unwrap_or_default();
@@ -561,18 +821,42 @@ fn handle_load(
                     Arc::clone(&cancel),
                     rt_handle,
                     Some(active_stream_cancel),
-                )?
+                )
             }
         };
-        let hint = extension_hint_from_stream(stream, None);
-        SymphoniaSource::new(Box::new(reader), hint.as_deref())?
+        reader_res.and_then(|reader| {
+            let hint = extension_hint_from_stream(stream, None);
+            SymphoniaSource::new(Box::new(reader), hint.as_deref())
+        })
+    };
+
+    let symphonia_src = match src_res {
+        Ok(src) => src,
+        Err(err) => {
+            stop_active_sink(actor);
+            return Err(err);
+        }
     };
 
     let decoded_total_ms = symphonia_src
         .total_duration()
         .map(|d| d.as_millis() as u64);
-    let processed_source =
-        EqNormalizerSource::new(symphonia_src, Arc::clone(eq_bands), Arc::clone(normalization));
+    let processed_source = EqNormalizerSource::new(
+        symphonia_src,
+        Arc::clone(eq_bands),
+        Arc::clone(normalization),
+    )
+    .with_skip_silence(Arc::clone(skip_silence));
+
+    if can_crossfade {
+        let dur = Duration::from_secs(u64::from(cf_secs));
+        if let Some(old_sink) = actor.sink.take() {
+            actor.fade_out_cancel = actor.active_cancel.take();
+            actor.fade_out_initial_vol = actor.volume;
+            actor.fade_out_sink = Some((old_sink, Instant::now(), dur));
+        }
+        actor.fade_in = Some((Instant::now(), dur));
+    }
 
     sink.append(processed_source);
     sink.play();
@@ -1481,17 +1765,20 @@ fn compute_biquad_coeffs(band_idx: usize, freq_hz: f32, gain_db: f32, sample_rat
     }
 }
 
-/// 5-band biquad EQ + soft-knee loudness normalizer wrapping any `rodio::Source<Item = f32>`.
+/// 5-band biquad EQ + soft-knee loudness normalizer + silence skipper wrapping any `rodio::Source<Item = f32>`.
 pub struct EqNormalizerSource<S> {
     inner: S,
     eq_bands: Arc<RwLock<[f32; 5]>>,
     normalization: Arc<AtomicBool>,
+    skip_silence: Arc<AtomicBool>,
     cached_gains: [f32; 5],
     cached_rate: u32,
     coeffs: [BiquadCoeffs; 5],
     channel_states: Vec<[BiquadState; 5]>,
     channel_idx: usize,
     sample_counter: u32,
+    consecutive_silent_samples: usize,
+    pending_frame: VecDeque<f32>,
     env: f32,
 }
 
@@ -1514,14 +1801,23 @@ impl<S: Source<Item = f32>> EqNormalizerSource<S> {
             inner,
             eq_bands,
             normalization,
+            skip_silence: Arc::new(AtomicBool::new(false)),
             cached_gains: initial_gains,
             cached_rate: rate,
             coeffs,
             channel_states: vec![[BiquadState::default(); 5]; channels],
             channel_idx: 0,
             sample_counter: 0,
+            consecutive_silent_samples: 0,
+            pending_frame: VecDeque::with_capacity(channels),
             env: 0.0,
         }
+    }
+
+    /// Attaches a live `skip_silence` atomic toggle to this audio source.
+    pub fn with_skip_silence(mut self, skip_silence: Arc<AtomicBool>) -> Self {
+        self.skip_silence = skip_silence;
+        self
     }
 
     fn refresh_coeffs_if_needed(&mut self, rate: u32) {
@@ -1534,23 +1830,96 @@ impl<S: Source<Item = f32>> EqNormalizerSource<S> {
             }
         }
     }
+
+    fn next_raw_sample(&mut self, rate: u32, channels: usize) -> Option<f32> {
+        if let Some(buffered) = self.pending_frame.pop_front() {
+            return Some(buffered);
+        }
+
+        let sample = self.inner.next()?;
+        if sample.abs() < SILENCE_THRESHOLD {
+            self.consecutive_silent_samples = self.consecutive_silent_samples.saturating_add(1);
+        } else {
+            self.consecutive_silent_samples = 0;
+            return Some(sample);
+        }
+
+        let min_silence_samples = (rate as usize).saturating_mul(channels) / 4;
+        if min_silence_samples == 0
+            || self.consecutive_silent_samples < min_silence_samples
+            || !self.skip_silence.load(Ordering::Relaxed)
+            || self.channel_idx != 0
+        {
+            return Some(sample);
+        }
+
+        // Current sample at channel 0 is silent; complete its frame first to preserve L/R alignment.
+        let mut frame = Vec::with_capacity(channels);
+        frame.push(sample);
+        for _ in 1..channels {
+            let Some(s) = self.inner.next() else {
+                for rem in frame.into_iter().skip(1) {
+                    self.pending_frame.push_back(rem);
+                }
+                return Some(sample);
+            };
+            frame.push(s);
+        }
+        if frame.iter().any(|s| s.abs() >= SILENCE_THRESHOLD) {
+            self.consecutive_silent_samples = 0;
+            let first = frame[0];
+            for rem in frame.into_iter().skip(1) {
+                self.pending_frame.push_back(rem);
+            }
+            return Some(first);
+        }
+
+        // Skip silent frames up to 1s (sample_rate * channels) per callback to stay realtime-safe.
+        let max_skip_samples = (rate as usize).saturating_mul(channels).max(channels);
+        let mut skipped = channels;
+        while skipped < max_skip_samples {
+            frame.clear();
+            for _ in 0..channels {
+                let Some(s) = self.inner.next() else {
+                    return None;
+                };
+                frame.push(s);
+            }
+            if frame.iter().any(|s| s.abs() >= SILENCE_THRESHOLD) {
+                self.consecutive_silent_samples = 0;
+                let first = frame[0];
+                for rem in frame.into_iter().skip(1) {
+                    self.pending_frame.push_back(rem);
+                }
+                return Some(first);
+            }
+            skipped += channels;
+        }
+
+        let first = frame[0];
+        for rem in frame.into_iter().skip(1) {
+            self.pending_frame.push_back(rem);
+        }
+        Some(first)
+    }
 }
 
 impl<S: Source<Item = f32>> Iterator for EqNormalizerSource<S> {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
-        let mut sample = self.inner.next()?;
         let channels = self.inner.channels().max(1) as usize;
         if self.channel_states.len() != channels {
             self.channel_states.resize(channels, [BiquadState::default(); 5]);
         }
 
+        let rate = self.inner.sample_rate().max(1);
         if self.sample_counter == 0 {
-            let rate = self.inner.sample_rate().max(1);
             self.refresh_coeffs_if_needed(rate);
         }
         self.sample_counter = (self.sample_counter + 1) & 127;
+
+        let mut sample = self.next_raw_sample(rate, channels)?;
 
         let ch = self.channel_idx % channels;
         self.channel_idx = (ch + 1) % channels;
@@ -1601,6 +1970,8 @@ impl<S: Source<Item = f32>> Source for EqNormalizerSource<S> {
             *ch_state = [BiquadState::default(); 5];
         }
         self.channel_idx = 0;
+        self.consecutive_silent_samples = 0;
+        self.pending_frame.clear();
         self.env = 0.0;
         Ok(())
     }
@@ -1924,5 +2295,70 @@ mod tests {
             .unwrap()
             .unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
+    }
+
+    struct VecSource {
+        samples: Vec<f32>,
+        idx: usize,
+        channels: u16,
+        sample_rate: u32,
+    }
+
+    impl Iterator for VecSource {
+        type Item = f32;
+        fn next(&mut self) -> Option<f32> {
+            let val = self.samples.get(self.idx).copied()?;
+            self.idx += 1;
+            Some(val)
+        }
+    }
+
+    impl Source for VecSource {
+        fn current_frame_len(&self) -> Option<usize> {
+            None
+        }
+        fn channels(&self) -> u16 {
+            self.channels
+        }
+        fn sample_rate(&self) -> u32 {
+            self.sample_rate
+        }
+        fn total_duration(&self) -> Option<Duration> {
+            None
+        }
+    }
+
+    #[test]
+    fn skip_silence_skips_sustained_silence_and_preserves_audio() {
+        let rate = 8000u32;
+        let mut samples = Vec::new();
+        // 200ms loud audio
+        samples.extend(std::iter::repeat_n(0.4f32, 1600));
+        // 1250ms silence (> 250ms threshold)
+        samples.extend(std::iter::repeat_n(0.0f32, 10000));
+        // 200ms loud audio
+        samples.extend(std::iter::repeat_n(0.4f32, 1600));
+
+        let total_input = samples.len();
+        let eq = Arc::new(RwLock::new([0.0; 5]));
+        let norm = Arc::new(AtomicBool::new(false));
+        let skip = Arc::new(AtomicBool::new(true));
+
+        let out: Vec<f32> = EqNormalizerSource::new(
+            VecSource {
+                samples,
+                idx: 0,
+                channels: 1,
+                sample_rate: rate,
+            },
+            eq,
+            norm,
+        )
+        .with_skip_silence(skip)
+        .collect();
+
+        // Expect ~250ms (2000 samples) + ~200ms*2 loud = ~5200 samples, far less than 13200
+        assert!(out.len() < total_input - 7000, "got {} samples", out.len());
+        assert!(out.iter().filter(|&&s| s.abs() > 0.2).count() >= 3000);
     }
 }
