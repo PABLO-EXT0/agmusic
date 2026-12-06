@@ -247,9 +247,10 @@ jobs:
 
       - name: Build signed Android release APK (aarch64)
         env:
-          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
+          export NDK_HOME="${ANDROID_HOME}/ndk/27.2.12479018"
+          test -d "$NDK_HOME" || (echo "Missing NDK directory: $NDK_HOME" && exit 1)
           npx tauri android build --apk --target aarch64
           mkdir -p dist-artifacts
           APK_OUT="dist-artifacts/AGMusic-${RELEASE_VERSION}-android-arm64.apk"
