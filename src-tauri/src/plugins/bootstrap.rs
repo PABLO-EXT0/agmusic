@@ -71,7 +71,26 @@ pub fn register_builtin_plugins(
     }
 
     #[cfg(not(target_os = "android"))]
-    let _ = app;
+    if let Some(app_handle) = app {
+        use agmusic_plugin_ytmusic::StreamFallbackFn;
+
+        let handle = app_handle.clone();
+        let secret_store = secrets.clone();
+        let fallback: StreamFallbackFn = Arc::new(move |url: String| {
+            let app = handle.clone();
+            let secrets_for_task = secret_store.clone();
+            Box::pin(async move {
+                let cookie = secrets_for_task
+                    .as_ref()
+                    .and_then(|s| s.get_secret(SECRET_YTMUSIC_COOKIE).ok().flatten())
+                    .map(|c| c.trim().to_string())
+                    .filter(|c| !c.is_empty());
+
+                crate::plugins::desktop_ytdlp::resolve_via_desktop_ytdlp(&app, &url, cookie).await
+            })
+        });
+        ytmusic = ytmusic.with_stream_fallback(fallback);
+    }
 
     let ytmusic = Arc::new(ytmusic);
 

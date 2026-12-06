@@ -1,4 +1,6 @@
 pub mod bootstrap;
+#[cfg(not(target_os = "android"))]
+pub mod desktop_ytdlp;
 pub mod host;
 pub mod matcher;
 

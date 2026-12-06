@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { desktopAudioBridge, loadSavedEqBands } from '../../services/desktopAudio';
 import type {
   Album,
   Artist,
@@ -861,6 +862,23 @@ describe('toErrorMessage', () => {
     const unknownMsg = toErrorMessage({ code: 500 });
     expect(unknownMsg).not.toBe('[object Object]');
     expect(unknownMsg).toContain('500');
+  });
+});
+
+describe('desktopAudioBridge equalizer', () => {
+  it('clamps band gains, applies presets, and falls back safely when localStorage is unavailable', () => {
+    const bass = desktopAudioBridge.applyEqPreset('Bass Boost');
+    expect(bass).toEqual([6, 4, 0, 0, 1]);
+
+    const updated = desktopAudioBridge.setEqBand(0, 18);
+    expect(updated[0]).toBe(12);
+
+    const low = desktopAudioBridge.setEqBand(2, -20);
+    expect(low[2]).toBe(-12);
+
+    const flat = desktopAudioBridge.applyEqPreset('Flat');
+    expect(flat).toEqual([0, 0, 0, 0, 0]);
+    expect(loadSavedEqBands()).toEqual([0, 0, 0, 0, 0]);
   });
 });
 

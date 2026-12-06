@@ -1,6 +1,5 @@
 use agmusic_plugin_api::{PlaybackState, RepeatMode, StreamQuality, Track};
 use tauri::{AppHandle, State};
-use tauri_plugin_android_audio::AndroidAudioExt;
 
 use crate::audio::{SleepTimerMode, SleepTimerState};
 use crate::error::{AppError, AppResult};
@@ -126,29 +125,81 @@ pub fn get_sleep_timer(state: State<'_, AppState>) -> AppResult<SleepTimerState>
 /// Opens the system equalizer panel (supported on Android).
 #[tauri::command]
 pub async fn open_equalizer(app: AppHandle) -> AppResult<()> {
-    tokio::task::spawn_blocking(move || app.android_audio().open_equalizer())
-        .await
-        .map_err(|err| AppError::Audio(format!("open equalizer task failed: {err}")))?
-        .map_err(|err| AppError::Audio(err.to_string()))
+    #[cfg(target_os = "android")]
+    {
+        use tauri_plugin_android_audio::AndroidAudioExt;
+        tokio::task::spawn_blocking(move || app.android_audio().open_equalizer())
+            .await
+            .map_err(|err| AppError::Audio(format!("open equalizer task failed: {err}")))?
+            .map_err(|err| AppError::Audio(err.to_string()))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Err(AppError::InvalidInput(
+            "System equalizer panel is handled in-app on desktop".to_string(),
+        ))
+    }
 }
 
 /// Opens system battery optimization settings (supported on Android).
 #[tauri::command]
 pub async fn open_battery_optimization_settings(app: AppHandle) -> AppResult<()> {
-    tokio::task::spawn_blocking(move || app.android_audio().open_battery_optimization_settings())
-        .await
-        .map_err(|err| AppError::Audio(format!("open battery settings task failed: {err}")))?
-        .map_err(|err| AppError::Audio(err.to_string()))
+    #[cfg(target_os = "android")]
+    {
+        use tauri_plugin_android_audio::AndroidAudioExt;
+        tokio::task::spawn_blocking(move || app.android_audio().open_battery_optimization_settings())
+            .await
+            .map_err(|err| AppError::Audio(format!("open battery settings task failed: {err}")))?
+            .map_err(|err| AppError::Audio(err.to_string()))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Err(AppError::InvalidInput(
+            "Battery optimization settings are only applicable on Android".to_string(),
+        ))
+    }
 }
 
-/// Updates the embedded `yt-dlp` runtime (supported on Android) and returns status.
+/// Updates the embedded `yt-dlp` runtime (Android and desktop) and returns status.
 #[tauri::command]
 pub async fn update_ytdlp(app: AppHandle) -> AppResult<String> {
-    let res = tokio::task::spawn_blocking(move || app.android_audio().update_ytdlp())
-        .await
-        .map_err(|err| AppError::Audio(format!("update yt-dlp task failed: {err}")))?
-        .map_err(|err| AppError::Audio(err.to_string()))?;
-    Ok(res.status)
+    #[cfg(target_os = "android")]
+    {
+        use tauri_plugin_android_audio::AndroidAudioExt;
+        let res = tokio::task::spawn_blocking(move || app.android_audio().update_ytdlp())
+            .await
+            .map_err(|err| AppError::Audio(format!("update yt-dlp task failed: {err}")))?
+            .map_err(|err| AppError::Audio(err.to_string()))?;
+        Ok(res.status)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        crate::plugins::desktop_ytdlp::update_desktop_ytdlp(&app).await
+    }
+}
+
+/// Reports live HTML5/WebAudio playback state back to the desktop backend.
+#[tauri::command]
+pub fn report_desktop_audio_state(
+    state: State<'_, AppState>,
+    position_ms: u64,
+    duration_ms: u64,
+    is_playing: bool,
+    ended: bool,
+) -> AppResult<()> {
+    #[cfg(not(target_os = "android"))]
+    {
+        state
+            .desktop_audio
+            .report_state(position_ms, duration_ms, is_playing, ended);
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = (state, position_ms, duration_ms, is_playing, ended);
+    }
+    Ok(())
 }
 
 /// Returns the current [`PlaybackState`] snapshot, syncing position with the backend when playing.

@@ -13,6 +13,7 @@ import { SettingsView } from './components/shared/SettingsView';
 import { ToastHost } from './components/shared/ToastHost';
 import { TrackContextMenu } from './components/shared/TrackContextMenu';
 import { usePlatform } from './hooks/usePlatform';
+import { desktopAudioBridge, initDesktopAudioBridge } from './services/desktopAudio';
 import { isTauriRuntime } from './services/tauri';
 import { useDownloadStore } from './stores/useDownloadStore';
 import { useLibraryStore } from './stores/useLibraryStore';
@@ -93,6 +94,16 @@ export function App() {
     loadDownloads,
     loadSettings,
   ]);
+
+  useEffect(() => {
+    if (!inTauri || isAndroid) {
+      return;
+    }
+    void initDesktopAudioBridge();
+    return () => {
+      desktopAudioBridge.destroy();
+    };
+  }, [inTauri, isAndroid]);
 
   useEffect(() => {
     if (!inTauri || offlineMode) {
@@ -245,7 +256,7 @@ export function App() {
                 AGMusic
               </span>
               <span className="rounded-full bg-zinc-900 px-2.5 py-0.5 text-[11px] text-zinc-400">
-                {isAndroid ? 'Android' : isLinuxDesktop ? 'Linux' : 'Mobile'}
+                {isAndroid ? 'Android' : isLinuxDesktop ? 'Linux' : 'Desktop'}
               </span>
             </header>
           )}

@@ -184,11 +184,75 @@ pub async fn sign_in_ytmusic(app: AppHandle, state: State<'_, AppState>) -> AppR
 
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (app, state);
-        Err(AppError::InvalidInput(
-            "In-app sign-in is only available on Android; paste a cookie in Settings on desktop"
-                .to_string(),
-        ))
+        use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+        const LOGIN_WINDOW_LABEL: &str = "ytmusic-login";
+        let login_url = tauri::Url::parse("https://music.youtube.com")
+            .map_err(|err| AppError::InvalidInput(format!("invalid YTMusic URL: {err}")))?;
+
+        if let Some(existing) = app.get_webview_window(LOGIN_WINDOW_LABEL) {
+            let _ = existing.close();
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        }
+
+        let window = WebviewWindowBuilder::new(&app, LOGIN_WINDOW_LABEL, WebviewUrl::External(login_url.clone()))
+            .title("Sign in to YouTube Music")
+            .inner_size(960.0, 720.0)
+            .center()
+            .build()
+            .map_err(|err| AppError::InvalidInput(format!("failed to open login window: {err}")))?;
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(300);
+        let mut captured_cookie = None;
+
+        while tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+
+            let Some(win) = app.get_webview_window(LOGIN_WINDOW_LABEL) else {
+                return Err(AppError::InvalidInput(
+                    "YouTube Music sign-in cancelled".to_string(),
+                ));
+            };
+
+            let current_host = win
+                .url()
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_string))
+                .unwrap_or_default();
+
+            if current_host.ends_with("youtube.com") {
+                if let Ok(cookies) = win.cookies_for_url(login_url.clone()) {
+                    let has_auth = cookies.iter().any(|c| {
+                        let name = c.name();
+                        (name == "SAPISID" || name == "__Secure-3PAPISID")
+                            && !c.value().trim().is_empty()
+                    });
+                    if has_auth {
+                        let header = cookies
+                            .iter()
+                            .filter(|c| !c.name().is_empty() && !c.value().is_empty())
+                            .map(|c| format!("{}={}", c.name(), c.value()))
+                            .collect::<Vec<_>>()
+                            .join("; ");
+                        if !header.is_empty() {
+                            captured_cookie = Some(header);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        let _ = window.close();
+
+        let trimmed = captured_cookie
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty())
+            .ok_or_else(|| AppError::InvalidInput("YouTube Music sign-in timed out".to_string()))?;
+
+        state.secrets.set_secret(SECRET_YTMUSIC_COOKIE, &trimmed)?;
+        state.ytmusic.set_cookie(Some(trimmed)).await;
+        Ok(true)
     }
 }
 

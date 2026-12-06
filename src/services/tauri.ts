@@ -525,3 +525,18 @@ export function resumeAllDownloads(
     quality: quality ?? null,
   });
 }
+
+/** Reports desktop HTML5/WebAudio playback timing back to Rust backend state. */
+export function reportDesktopAudioState(
+  positionMs: number,
+  durationMs: number,
+  isPlaying: boolean,
+  ended: boolean,
+): Promise<void> {
+  return tauriInvoke<void>('report_desktop_audio_state', {
+    positionMs,
+    durationMs,
+    isPlaying,
+    ended,
+  });
+}

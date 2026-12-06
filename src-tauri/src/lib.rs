@@ -14,7 +14,7 @@ use crate::audio::{start_background_monitor, AudioBackend, PlaybackController};
 #[cfg(target_os = "android")]
 use crate::audio::AndroidAudioBackend;
 #[cfg(not(target_os = "android"))]
-use crate::audio::SimulatedAudioBackend;
+use crate::audio::DesktopAudioBackend;
 use crate::core::{Database, DownloadManager, SecretStore};
 use crate::plugins::PluginHost;
 
@@ -31,6 +31,8 @@ pub struct AppState {
     pub playback: Arc<PlaybackController>,
     pub downloads: Arc<DownloadManager>,
     pub ytmusic: Arc<YtMusicPlugin>,
+    #[cfg(not(target_os = "android"))]
+    pub desktop_audio: Arc<DesktopAudioBackend>,
 }
 
 /// Initializes logging, SQLite storage, secret storage, built-in plugins, download manager,
@@ -81,7 +83,9 @@ pub fn run() {
             let backend: Arc<dyn AudioBackend> =
                 Arc::new(AndroidAudioBackend::new(app.handle().clone()));
             #[cfg(not(target_os = "android"))]
-            let backend: Arc<dyn AudioBackend> = Arc::new(SimulatedAudioBackend::default());
+            let desktop_audio = Arc::new(DesktopAudioBackend::new(app.handle().clone()));
+            #[cfg(not(target_os = "android"))]
+            let backend: Arc<dyn AudioBackend> = Arc::clone(&desktop_audio) as Arc<dyn AudioBackend>;
 
             let playback = Arc::new(PlaybackController::new(
                 Arc::clone(&plugin_host),
@@ -100,6 +104,8 @@ pub fn run() {
                 playback,
                 downloads,
                 ytmusic,
+                #[cfg(not(target_os = "android"))]
+                desktop_audio,
             });
             Ok(())
         })
@@ -140,6 +146,7 @@ pub fn run() {
             commands::playback::open_equalizer,
             commands::playback::open_battery_optimization_settings,
             commands::playback::update_ytdlp,
+            commands::playback::report_desktop_audio_state,
             commands::playback::get_playback_state,
             commands::library::toggle_like_track,
             commands::library::list_liked_tracks,

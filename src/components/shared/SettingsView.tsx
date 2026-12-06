@@ -31,6 +31,7 @@ import { useSettingsStore } from '../../stores/useSettingsStore';
 import { useToastStore } from '../../stores/useToastStore';
 import { useUpdateStore } from '../../stores/useUpdateStore';
 import type { StreamQuality } from '../../types';
+import { EqualizerModal } from './EqualizerModal';
 import { formatBytes } from './LibraryView';
 import { PluginsView } from './PluginsView';
 
@@ -183,6 +184,7 @@ export function SettingsView() {
   const [importJsonInput, setImportJsonInput] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
   const [importingFolder, setImportingFolder] = useState(false);
+  const [eqOpen, setEqOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const invalidateYtQueries = () => {
@@ -422,50 +424,58 @@ export function SettingsView() {
           )}
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className={`grid gap-3 ${isAndroid ? 'sm:grid-cols-2' : ''}`}>
           <div className="flex flex-col justify-between gap-3 rounded-xl border border-white/10 bg-zinc-950/60 p-3.5">
             <div>
               <p className="text-sm font-medium text-zinc-100">
-                System Equalizer
+                {isAndroid ? 'System Equalizer' : 'Desktop Equalizer'}
               </p>
               <p className="mt-0.5 text-xs text-zinc-400">
                 {isAndroid
                   ? 'Launch Android system audio effects and equalizer.'
-                  : 'Available on Android devices using the native audio session.'}
+                  : 'Open the 5-band live WebAudio equalizer and presets.'}
               </p>
             </div>
             <button
               type="button"
-              disabled={!inTauri || !isAndroid || busy}
-              onClick={() => void openEqualizer()}
+              disabled={!inTauri || busy}
+              onClick={() => {
+                if (isAndroid) {
+                  void openEqualizer();
+                } else {
+                  setEqOpen(true);
+                }
+              }}
               className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/10 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Sliders className="h-4 w-4 text-emerald-400" />
-              <span>Open System Equalizer</span>
+              <span>{isAndroid ? 'Open System Equalizer' : 'Open Equalizer'}</span>
             </button>
           </div>
 
-          <div className="flex flex-col justify-between gap-3 rounded-xl border border-white/10 bg-zinc-950/60 p-3.5">
-            <div>
-              <p className="text-sm font-medium text-zinc-100">
-                Battery Optimization
-              </p>
-              <p className="mt-0.5 text-xs text-zinc-400">
-                Allow unrestricted background usage to prevent Vivo/FuntouchOS
-                or OEM battery savers from stopping playback when the screen
-                turns off.
-              </p>
+          {isAndroid && (
+            <div className="flex flex-col justify-between gap-3 rounded-xl border border-white/10 bg-zinc-950/60 p-3.5">
+              <div>
+                <p className="text-sm font-medium text-zinc-100">
+                  Battery Optimization
+                </p>
+                <p className="mt-0.5 text-xs text-zinc-400">
+                  Allow unrestricted background usage to prevent Vivo/FuntouchOS
+                  or OEM battery savers from stopping playback when the screen
+                  turns off.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={!inTauri || busy}
+                onClick={() => void openBatteryOptimization()}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/10 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <BatteryCharging className="h-4 w-4 text-emerald-400" />
+                <span>Disable Battery Optimization</span>
+              </button>
             </div>
-            <button
-              type="button"
-              disabled={!inTauri || !isAndroid || busy}
-              onClick={() => void openBatteryOptimization()}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/10 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              <BatteryCharging className="h-4 w-4 text-emerald-400" />
-              <span>Disable Battery Optimization</span>
-            </button>
-          </div>
+          )}
         </div>
 
         <div className="flex flex-col justify-between gap-3 rounded-xl border border-white/10 bg-zinc-950/60 p-3.5 sm:flex-row sm:items-center">
@@ -476,7 +486,7 @@ export function SettingsView() {
             <p className="text-xs text-zinc-400">
               {isAndroid
                 ? 'Update the embedded Android yt-dlp extractor for reliable stream resolution.'
-                : 'Built-in Android yt-dlp updater is available on Android devices.'}
+                : 'Download or update the standalone yt-dlp fallback binary for reliable stream resolution.'}
             </p>
             {ytdlpStatus && (
               <p className="mt-1 font-mono text-xs text-emerald-300">
@@ -486,7 +496,7 @@ export function SettingsView() {
           </div>
           <button
             type="button"
-            disabled={!inTauri || !isAndroid || busy}
+            disabled={!inTauri || busy}
             onClick={() => void updateYtDlp()}
             className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl border border-white/10 bg-zinc-900 px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-45"
           >
@@ -522,51 +532,47 @@ export function SettingsView() {
           download and reduce YouTube bot-check interruptions during playback.
         </p>
 
-        {isAndroid && (
-          <div className="flex flex-wrap gap-2.5">
-            {!hasYtmusicCookie ? (
+        <div className="flex flex-wrap gap-2.5">
+          {!hasYtmusicCookie ? (
+            <button
+              type="button"
+              disabled={!inTauri || busy}
+              onClick={() => void handleSignIn()}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-45"
+            >
+              <LogIn className="h-4 w-4" />
+              <span>Sign in to YouTube Music</span>
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveTab('library')}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400"
+              >
+                <ListMusic className="h-4 w-4" />
+                <span>Browse YouTube Playlists</span>
+              </button>
               <button
                 type="button"
                 disabled={!inTauri || busy}
-                onClick={() => void handleSignIn()}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-45"
+                onClick={() => void handleClearCookie()}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 transition hover:bg-red-500/20 disabled:opacity-40"
               >
-                <LogIn className="h-4 w-4" />
-                <span>Sign in to YouTube Music</span>
+                <LogOut className="h-4 w-4" />
+                <span>Sign Out</span>
               </button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('library')}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400"
-                >
-                  <ListMusic className="h-4 w-4" />
-                  <span>Browse YouTube Playlists</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!inTauri || busy}
-                  onClick={() => void handleClearCookie()}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 transition hover:bg-red-500/20 disabled:opacity-40"
-                >
-                  <LogOut className="h-4 w-4" />
-                  <span>Sign Out</span>
-                </button>
-              </>
-            )}
-          </div>
-        )}
+            </>
+          )}
+        </div>
 
         <form
           onSubmit={(e) => void handleSaveCookie(e)}
           className="space-y-2"
         >
-          {isAndroid && (
-            <p className="text-[11px] font-medium text-zinc-500">
-              Or paste Cookie header manually
-            </p>
-          )}
+          <p className="text-[11px] font-medium text-zinc-500">
+            Or paste Cookie header manually
+          </p>
           <div className="flex flex-col gap-2.5 sm:flex-row">
             <div className="relative flex-1">
               <input
@@ -685,19 +691,17 @@ export function SettingsView() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {isAndroid && (
-              <button
-                type="button"
-                disabled={!inTauri || backupBusy || importingFolder}
-                onClick={() => void handleImportAudioFolder()}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-40"
-              >
-                <FolderPlus className="h-4 w-4" />
-                <span>
-                  {importingFolder ? 'Importing Folder...' : 'Import Audio Folder'}
-                </span>
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={!inTauri || backupBusy || importingFolder}
+              onClick={() => void handleImportAudioFolder()}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-40"
+            >
+              <FolderPlus className="h-4 w-4" />
+              <span>
+                {importingFolder ? 'Importing Folder...' : 'Import Audio Folder'}
+              </span>
+            </button>
             <button
               type="button"
               disabled={!inTauri || backupBusy}
@@ -851,6 +855,8 @@ export function SettingsView() {
       <section className="rounded-2xl border border-white/10 bg-zinc-900/40">
         <PluginsView />
       </section>
+
+      <EqualizerModal open={eqOpen} onClose={() => setEqOpen(false)} />
     </div>
   );
 }

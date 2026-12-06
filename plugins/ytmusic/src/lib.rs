@@ -1256,10 +1256,10 @@ mod tests {
         assert!(matches!(err, PluginError::NotFound(_)));
 
         let yt_track = Track {
-            id: "FYsWM8BR9YM".into(),
+            id: "00000000000".into(),
             plugin_id: "ytmusic".into(),
-            title: "YEAT - All Money".into(),
-            artists: vec!["YEAT".into()],
+            title: "Unavailable Test Track".into(),
+            artists: vec!["Test Artist".into()],
             album: None,
             album_id: None,
             duration_ms: 164_000,
@@ -1273,8 +1273,8 @@ mod tests {
             .expect("fallback should resolve stream when network is unavailable");
         assert_eq!(
             stream.url,
-            "https://fallback.invalid/audio?src=https://www.youtube.com/watch?v=FYsWM8BR9YM"
+            "https://fallback.invalid/audio?src=https://www.youtube.com/watch?v=00000000000"
         );
-        assert_eq!(stream.resolved_track_id.as_deref(), Some("FYsWM8BR9YM"));
+        assert_eq!(stream.resolved_track_id.as_deref(), Some("00000000000"));
     }
 }
