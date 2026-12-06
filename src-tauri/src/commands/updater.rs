@@ -288,6 +288,7 @@ mod tests {
                 },
                 "android-aarch64": {
                     "url": "https://example.invalid/agmusic.apk",
+                    "signature": "",
                     "sha256": "deadbeef"
                 }
             }
@@ -297,5 +298,11 @@ mod tests {
         assert!(feed.platforms.contains_key("linux-x86_64"));
         let android = feed.platforms.get("android-aarch64").unwrap();
         assert_eq!(android.sha256.as_deref(), Some("deadbeef"));
+
+        // tauri-plugin-updater v2 requires every platform object in latest.json to carry a string `signature`.
+        let raw: serde_json::Value = serde_json::from_str(json).unwrap();
+        for (_target, entry) in raw["platforms"].as_object().unwrap() {
+            assert!(entry["signature"].is_string());
+        }
     }
 }

@@ -328,6 +328,7 @@ jobs:
                 },
                 "android-aarch64": {
                   url: `${req("BASE_URL")}/${req("APK_NAME")}`,
+                  signature: "",
                   sha256: req("APK_SHA"),
                 },
               },
