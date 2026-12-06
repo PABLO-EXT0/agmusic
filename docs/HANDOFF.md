@@ -79,6 +79,7 @@ Keys stored in SQLite `settings` and synchronized via `CloudSyncPayload.settings
 - `pause_on_mute`
 - `resume_on_bluetooth`
 - `skip_silence`
+- `close_to_tray`
 - `discord_rpc_enabled`
 - `discord_app_id`
 - `song_cache_limit_mb`
@@ -109,10 +110,12 @@ Keys stored in SQLite `settings` and synchronized via `CloudSyncPayload.settings
   - Audio behavior & playback ergonomics: configurable Crossfade (0–12s), Skip Silence, SponsorBlock auto-skip, Auto-skip on error, Data Saver, Pause on Mute, Resume on Bluetooth (Android), `-10s`/`+10s` seek buttons, Lossless / Hi-Res (FLAC/ALAC) extension support, Audio Output Device switcher, and Playback Logs dialog
   - Library, storage & stats (excluding Jellyfin/Navidrome): Song & artwork cache limits/clearing, Library track filter chips + sort + custom drag/move playlist ordering, YouTube Music URL playlist import, RFC-4180 CSV import/export, Blocked artists / Disliked songs + Hide Explicit / Video Songs / Shorts filters, and Listening Stats & Wrapped summary
   - Integrations: Desktop Discord Rich Presence (`discord-rich-presence`)
-- **Wave 2.1 (Current Release — Video, Android Reliability, Discord & Multi-Select)**:
+- **Wave 2.1 (Shipped in v0.1.23 — Video, Android Reliability, Discord & Multi-Select)**:
   - Dedicated Cross-Platform Video Playback Fix (Linux AppImage `ffmpeg`/`yt-dlp` env sanitization + MJPEG `<canvas>` reader, InnerTube `IOS` client + 403 range probe, Android WebView mixed content + autoplay, Windows/Android `<video>` clock extrapolation)
   - Android locked/minimized background transition WakeLock (`Vesper:TransitionWakeLock`), chunk read-retry recovery, 3x backoff retries, and notification Play button recovery (`"reload"` at saved position)
   - Discord Rich Presence: hardcoded App ID `1579132044141662360`, `"In Vesper"` idle state with app logo, and clickable `vortexmc.space` button
   - UI fixes: PlayerBar desktop responsive flex layout eliminating bottom-right control overlap + Multi-Select (`Select` / `Select all` + floating `BulkSelectionBar`) to add multiple tracks to playlists at once
+- **Wave 2.2 (Current Release — Desktop System Tray)**:
+  - Desktop system tray (`tray-icon` in `src-tauri/src/lib.rs`) with `Show Vesper`, `Play / Pause`, `Next Track`, and `Quit Vesper` menu items; left-clicking/double-clicking tray restores window; closing the main desktop window hides Vesper to tray by default (`close_to_tray` setting synced via GitHub Gist) so Vesper is only exited via tray `Quit Vesper` (or disabling `Close to system tray` in Settings).
 - **Next Waves (Planned)**:
   - Wave 3: Synced lyrics upgrades (word-by-word karaoke timing, smooth scroll animations, live lyrics translation), personalized discovery (`recommendations`, `charts`, `moods & genres`), `Music DNA` & share links, and theme/layout customization options

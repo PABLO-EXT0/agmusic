@@ -163,6 +163,7 @@ export function SettingsView() {
   const dataSaver = useSettingsStore((s) => s.dataSaver);
   const pauseOnMute = useSettingsStore((s) => s.pauseOnMute);
   const resumeOnBluetooth = useSettingsStore((s) => s.resumeOnBluetooth);
+  const closeToTray = useSettingsStore((s) => s.closeToTray);
   const discordRpcEnabled = useSettingsStore((s) => s.discordRpcEnabled);
   const discordAppId = useSettingsStore((s) => s.discordAppId);
   const songCacheLimitMb = useSettingsStore((s) => s.songCacheLimitMb);
@@ -195,6 +196,7 @@ export function SettingsView() {
   const setDataSaver = useSettingsStore((s) => s.setDataSaver);
   const setPauseOnMute = useSettingsStore((s) => s.setPauseOnMute);
   const setResumeOnBluetooth = useSettingsStore((s) => s.setResumeOnBluetooth);
+  const setCloseToTray = useSettingsStore((s) => s.setCloseToTray);
   const setDiscordRpc = useSettingsStore((s) => s.setDiscordRpc);
   const loadAudioOutputDevices = useSettingsStore(
     (s) => s.loadAudioOutputDevices,
@@ -928,6 +930,17 @@ export function SettingsView() {
               <span>{isAndroid ? 'Open system equalizer' : 'Open equalizer'}</span>
             </button>
           </div>
+
+          {!isAndroid && (
+            <div className="rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5">
+              <ToggleRow
+                label="Close to system tray"
+                description="Keep Vesper playing in the background tray when closing the window. Use the tray menu to quit."
+                checked={closeToTray}
+                onChange={(next) => void setCloseToTray(next)}
+              />
+            </div>
+          )}
 
           {isAndroid && (
             <div className="flex flex-col justify-between gap-3 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3.5">

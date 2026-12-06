@@ -1418,4 +1418,12 @@ describe('useSyncStore', () => {
     expect(useSelectionStore.getState().selectionMode).toBe(false);
     expect(Object.keys(useSelectionStore.getState().selectedByKey)).toHaveLength(0);
   });
+
+  it('defaults closeToTray to true and persists updates via setCloseToTray', async () => {
+    expect(useSettingsStore.getState().closeToTray).toBe(true);
+    await useSettingsStore.getState().setCloseToTray(false);
+    expect(useSettingsStore.getState().closeToTray).toBe(false);
+    expect(tauriService.setSetting).toHaveBeenCalledWith('close_to_tray', 'false');
+    await useSettingsStore.getState().setCloseToTray(true);
+  });
 });

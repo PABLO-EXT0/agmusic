@@ -27,6 +27,85 @@ use crate::plugins::PluginHost;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use crate::core::{HybridSecretStore, OsKeyringSecretStore};
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn restore_main_window(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn setup_desktop_tray(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+    let show_item = MenuItem::with_id(app, "tray_show", "Show Vesper", true, None::<&str>)?;
+    let play_pause_item =
+        MenuItem::with_id(app, "tray_play_pause", "Play / Pause", true, None::<&str>)?;
+    let next_item = MenuItem::with_id(app, "tray_next", "Next Track", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let quit_item = MenuItem::with_id(app, "tray_quit", "Quit Vesper", true, None::<&str>)?;
+
+    let menu = Menu::with_items(
+        app,
+        &[
+            &show_item,
+            &play_pause_item,
+            &next_item,
+            &separator,
+            &quit_item,
+        ],
+    )?;
+
+    let mut builder = TrayIconBuilder::with_id("vesper-tray")
+        .tooltip("Vesper")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app_handle, event| match event.id().as_ref() {
+            "tray_show" => restore_main_window(app_handle),
+            "tray_play_pause" => {
+                let handle = app_handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = handle.state::<AppState>().playback.toggle_play_pause().await;
+                });
+            }
+            "tray_next" => {
+                let handle = app_handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = handle.state::<AppState>().playback.next_track().await;
+                });
+            }
+            "tray_quit" => {
+                app_handle.state::<AppState>().discord.clear();
+                app_handle.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| match event {
+            TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            }
+            | TrayIconEvent::DoubleClick {
+                button: MouseButton::Left,
+                ..
+            } => {
+                restore_main_window(tray.app_handle());
+            }
+            _ => {}
+        });
+
+    if let Some(icon) = app.default_window_icon().cloned() {
+        builder = builder.icon(icon);
+    }
+
+    let _tray = builder.build(app)?;
+    Ok(())
+}
+
 /// Shared application state managed by Tauri and injected into IPC command handlers.
 pub struct AppState {
     pub db: Arc<Database>,
@@ -190,7 +269,34 @@ pub fn run() {
                 #[cfg(not(target_os = "android"))]
                 desktop_audio,
             });
+
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            if let Err(err) = setup_desktop_tray(app) {
+                warn!(error = %err, "failed to initialize system tray icon");
+            }
+
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    let close_to_tray = window
+                        .state::<AppState>()
+                        .db
+                        .get_setting("close_to_tray")
+                        .ok()
+                        .flatten()
+                        .as_deref()
+                        != Some("false");
+                    if close_to_tray {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+            }
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            let _ = (window, event);
         })
         .invoke_handler(tauri::generate_handler![
             commands::plugins::list_plugins,

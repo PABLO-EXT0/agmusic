@@ -58,6 +58,7 @@ const SETTING_AUTO_SKIP_ON_ERROR = 'auto_skip_on_error';
 const SETTING_DATA_SAVER = 'data_saver';
 const SETTING_PAUSE_ON_MUTE = 'pause_on_mute';
 const SETTING_RESUME_ON_BLUETOOTH = 'resume_on_bluetooth';
+const SETTING_CLOSE_TO_TRAY = 'close_to_tray';
 const SETTING_DISCORD_RPC_ENABLED = 'discord_rpc_enabled';
 const SETTING_DISCORD_APP_ID = 'discord_app_id';
 const SETTING_SONG_CACHE_LIMIT_MB = 'song_cache_limit_mb';
@@ -238,6 +239,7 @@ export interface SettingsStoreState {
   dataSaver: boolean;
   pauseOnMute: boolean;
   resumeOnBluetooth: boolean;
+  closeToTray: boolean;
   discordRpcEnabled: boolean;
   discordAppId: string;
   songCacheLimitMb: number;
@@ -279,6 +281,7 @@ export interface SettingsStoreState {
   setDataSaver: (enabled: boolean) => Promise<void>;
   setPauseOnMute: (enabled: boolean) => Promise<void>;
   setResumeOnBluetooth: (enabled: boolean) => Promise<void>;
+  setCloseToTray: (enabled: boolean) => Promise<void>;
   setDiscordRpc: (enabled: boolean, appId?: string) => Promise<void>;
   loadAudioOutputDevices: () => Promise<AudioOutputDevice[]>;
   selectAudioOutputDevice: (id: string | null) => Promise<void>;
@@ -364,6 +367,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
     dataSaver: false,
     pauseOnMute: false,
     resumeOnBluetooth: false,
+    closeToTray: true,
     discordRpcEnabled: false,
     discordAppId: '',
     songCacheLimitMb: 512,
@@ -404,6 +408,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
           dataSaverRaw,
           pauseOnMuteRaw,
           resumeOnBtRaw,
+          closeToTrayRaw,
           discordRpcRaw,
           discordAppIdRaw,
           songLimitRaw,
@@ -430,6 +435,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
           getSetting(SETTING_DATA_SAVER),
           getSetting(SETTING_PAUSE_ON_MUTE),
           getSetting(SETTING_RESUME_ON_BLUETOOTH),
+          getSetting(SETTING_CLOSE_TO_TRAY),
           getSetting(SETTING_DISCORD_RPC_ENABLED),
           getSetting(SETTING_DISCORD_APP_ID),
           getSetting(SETTING_SONG_CACHE_LIMIT_MB),
@@ -464,6 +470,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
           dataSaver: parseBool(dataSaverRaw, false),
           pauseOnMute: parseBool(pauseOnMuteRaw, false),
           resumeOnBluetooth: parseBool(resumeOnBtRaw, false),
+          closeToTray: parseBool(closeToTrayRaw, true),
           discordRpcEnabled: parseBool(discordRpcRaw, false),
           discordAppId: discordAppIdRaw ?? '',
           songCacheLimitMb: parseIntClamped(songLimitRaw, 512, 32, 10240),
@@ -743,6 +750,11 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
       } catch (err) {
         set({ error: toErrorMessage(err) });
       }
+    },
+
+    setCloseToTray: async (enabled) => {
+      set({ closeToTray: enabled, error: null });
+      await persistSetting(SETTING_CLOSE_TO_TRAY, String(enabled));
     },
 
     setDiscordRpc: async (enabled, appId) => {

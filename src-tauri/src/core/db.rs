@@ -172,6 +172,7 @@ pub const SYNCABLE_SETTING_KEYS: &[&str] = &[
     "pause_on_mute",
     "resume_on_bluetooth",
     "skip_silence",
+    "close_to_tray",
     "discord_rpc_enabled",
     "discord_app_id",
     "song_cache_limit_mb",
