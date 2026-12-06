@@ -27,6 +27,7 @@ import { useSettingsStore } from '../../stores/useSettingsStore';
 import { mediaKey } from '../../stores/utils';
 import type { Album, Playlist, StreamQuality, Track } from '../../types';
 import { formatStreamQualityBadge } from './format';
+import { SelectTracksButton } from './BulkSelectionBar';
 import { PullToRefresh } from './PullToRefresh';
 import { TrackRow } from './TrackRow';
 
@@ -266,7 +267,8 @@ export function HomeView() {
             <span>Back to Home</span>
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <SelectTracksButton tracks={tracks} />
             <button
               type="button"
               disabled={tracks.length === 0}
@@ -470,14 +472,17 @@ export function HomeView() {
               <h2 className="text-base font-semibold text-[#F4F1EA]">
                 Recent tracks
               </h2>
-              <button
-                type="button"
-                onClick={() => void play(recentTracks[0], recentTracks)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
-              >
-                <Play className="h-3.5 w-3.5 fill-current text-[#D4AF6A]" strokeWidth={1.5} />
-                <span>Play all</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <SelectTracksButton tracks={recentTracks} />
+                <button
+                  type="button"
+                  onClick={() => void play(recentTracks[0], recentTracks)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current text-[#D4AF6A]" strokeWidth={1.5} />
+                  <span>Play all</span>
+                </button>
+              </div>
             </div>
             <div className="grid grid-cols-1 gap-1.5 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2 lg:grid-cols-2">
               {recentTracks.map((track, idx) => (

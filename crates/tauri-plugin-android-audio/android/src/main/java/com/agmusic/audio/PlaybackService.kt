@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
@@ -244,7 +245,18 @@ private class YouTubeRangeDataSource(
             }
 
             val toRead = minOf(readLength.toLong(), chunkRemaining).toInt()
-            val bytesRead = upstream.read(buffer, offset, toRead)
+            val bytesRead = try {
+                upstream.read(buffer, offset, toRead)
+            } catch (e: IOException) {
+                closeChunk()
+                if (currentPos < endPos) {
+                    openNextChunk()
+                    val retryToRead = minOf(readLength.toLong(), chunkRemaining).toInt()
+                    upstream.read(buffer, offset, retryToRead)
+                } else {
+                    throw e
+                }
+            }
             if (bytesRead == C.RESULT_END_OF_INPUT) {
                 val readFromChunk = chunkBytesRead
                 closeChunk()
@@ -397,8 +409,31 @@ class PlaybackService : MediaSessionService() {
     private var audioManager: AudioManager? = null
     private var audioDeviceCallback: AudioDeviceCallback? = null
     private var volumeReceiver: BroadcastReceiver? = null
+    private var transitionWakeLock: PowerManager.WakeLock? = null
     @Volatile
     private var isServiceDestroyed = false
+
+    private fun acquireTransitionWakeLock() {
+        val powerManager = getSystemService(PowerManager::class.java) ?: return
+        val lock = transitionWakeLock ?: powerManager.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "Vesper:TransitionWakeLock"
+        ).apply {
+            setReferenceCounted(false)
+            transitionWakeLock = this
+        }
+        runCatching { lock.acquire(15_000L) }
+    }
+
+    private fun releaseTransitionWakeLock() {
+        runCatching {
+            transitionWakeLock?.let { lock ->
+                if (lock.isHeld) {
+                    lock.release()
+                }
+            }
+        }
+    }
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -488,8 +523,12 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 Log.e(TAG, "ExoPlayer error: ${error.errorCodeName} - ${error.message}", error)
-                if (PlaybackBridgeState.autoRetryCount.getAndIncrement() < 1) {
-                    mainHandler.post {
+                val retryDelaysMs = longArrayOf(500L, 1_500L, 3_000L)
+                val attempt = PlaybackBridgeState.autoRetryCount.getAndIncrement()
+                if (attempt < retryDelaysMs.size) {
+                    acquireTransitionWakeLock()
+                    val delayMs = retryDelaysMs[attempt]
+                    mainHandler.postDelayed({
                         if (!isServiceDestroyed) {
                             runCatching {
                                 val pos = player.currentPosition.coerceAtLeast(0L)
@@ -498,9 +537,11 @@ class PlaybackService : MediaSessionService() {
                                 player.playWhenReady = true
                             }
                         }
-                    }
+                    }, delayMs)
                 } else {
                     PlaybackBridgeState.lastError.set(error.message ?: error.errorCodeName)
+                    acquireTransitionWakeLock()
+                    PlaybackBridgeState.pendingAction.set("reload")
                 }
             }
 
@@ -509,6 +550,9 @@ class PlaybackService : MediaSessionService() {
                 if (playbackState == Player.STATE_READY) {
                     PlaybackBridgeState.autoRetryCount.set(0)
                     PlaybackBridgeState.lastError.set(null)
+                    releaseTransitionWakeLock()
+                } else if (playbackState == Player.STATE_ENDED) {
+                    acquireTransitionWakeLock()
                 }
             }
 
@@ -522,6 +566,7 @@ class PlaybackService : MediaSessionService() {
                 return super.getAvailableCommands()
                     .buildUpon()
                     .addAll(
+                        Player.COMMAND_PLAY_PAUSE,
                         Player.COMMAND_SEEK_TO_NEXT,
                         Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
                         Player.COMMAND_SEEK_TO_PREVIOUS,
@@ -532,6 +577,7 @@ class PlaybackService : MediaSessionService() {
 
             override fun isCommandAvailable(command: Int): Boolean {
                 return when (command) {
+                    Player.COMMAND_PLAY_PAUSE,
                     Player.COMMAND_SEEK_TO_NEXT,
                     Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
                     Player.COMMAND_SEEK_TO_PREVIOUS,
@@ -540,19 +586,53 @@ class PlaybackService : MediaSessionService() {
                 }
             }
 
+            private fun handlePlayOrRecover() {
+                if (player.mediaItemCount == 0 ||
+                    (player.playerError != null && PlaybackBridgeState.lastError.get() != null)
+                ) {
+                    acquireTransitionWakeLock()
+                    PlaybackBridgeState.pendingAction.set("reload")
+                    return
+                }
+                if (player.playerError != null || player.playbackState == Player.STATE_IDLE) {
+                    PlaybackBridgeState.autoRetryCount.set(0)
+                    player.seekTo(player.currentPosition.coerceAtLeast(0L))
+                    player.prepare()
+                } else if (player.playbackState == Player.STATE_ENDED) {
+                    player.seekTo(0L)
+                }
+                super.play()
+            }
+
+            override fun play() {
+                handlePlayOrRecover()
+            }
+
+            override fun setPlayWhenReady(playWhenReady: Boolean) {
+                if (playWhenReady) {
+                    handlePlayOrRecover()
+                } else {
+                    super.setPlayWhenReady(false)
+                }
+            }
+
             override fun seekToNext() {
+                acquireTransitionWakeLock()
                 PlaybackBridgeState.pendingAction.set("next")
             }
 
             override fun seekToNextMediaItem() {
+                acquireTransitionWakeLock()
                 PlaybackBridgeState.pendingAction.set("next")
             }
 
             override fun seekToPrevious() {
+                acquireTransitionWakeLock()
                 PlaybackBridgeState.pendingAction.set("prev")
             }
 
             override fun seekToPreviousMediaItem() {
+                acquireTransitionWakeLock()
                 PlaybackBridgeState.pendingAction.set("prev")
             }
         }
@@ -604,6 +684,8 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         isServiceDestroyed = true
         mainHandler.removeCallbacksAndMessages(null)
+        releaseTransitionWakeLock()
+        transitionWakeLock = null
         audioDeviceCallback?.let { callback ->
             runCatching { audioManager?.unregisterAudioDeviceCallback(callback) }
             audioDeviceCallback = null

@@ -1,5 +1,5 @@
 /// Default Discord Application ID used when the user has not supplied a custom client ID.
-pub const DEFAULT_DISCORD_APP_ID: &str = "1312849203847290880";
+pub const DEFAULT_DISCORD_APP_ID: &str = "1579132044141662360";
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod platform {
@@ -14,6 +14,12 @@ mod platform {
 
     use super::DEFAULT_DISCORD_APP_ID;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    const VESPER_APP_NAME: &str = "Vesper";
+    const VESPER_LOGO_URL: &str =
+        "https://raw.githubusercontent.com/PABLO-EXT0/agmusic/main/src-tauri/icons/icon.png";
+    const WEBSITE_BUTTON_LABEL: &str = "vortexmc.space";
+    const WEBSITE_BUTTON_URL: &str = "https://vortexmc.space";
 
     const RECONNECT_BACKOFF: Duration = Duration::from_secs(15);
 
@@ -30,6 +36,7 @@ mod platform {
             duration_ms: u64,
             position_ms: u64,
         },
+        SetIdle,
         Clear,
     }
 
@@ -80,7 +87,7 @@ mod platform {
             }
         }
 
-        /// Publishes the currently playing track to Discord, or clears presence on pause/stop.
+        /// Publishes the currently playing track to Discord, or switches to idle `"In Vesper"` when paused/stopped.
         pub fn update_track(
             &self,
             track: Option<&Track>,
@@ -92,7 +99,7 @@ mod platform {
                 return;
             }
             let Some(t) = track.filter(|_| is_playing) else {
-                let _ = self.tx.send(DiscordCmd::Clear);
+                let _ = self.tx.send(DiscordCmd::SetIdle);
                 return;
             };
             let artist = if t.artists.is_empty() {
@@ -110,9 +117,70 @@ mod platform {
             });
         }
 
+        /// Publishes the idle `"In Vesper"` status with the Vesper logo when RPC is enabled.
+        pub fn set_idle(&self) {
+            if !self.enabled.load(Ordering::Relaxed) {
+                return;
+            }
+            let _ = self.tx.send(DiscordCmd::SetIdle);
+        }
+
         /// Clears any active Discord Rich Presence activity.
         pub fn clear(&self) {
             let _ = self.tx.send(DiscordCmd::Clear);
+        }
+    }
+
+    fn ensure_connected(
+        client: &mut Option<DiscordIpcClient>,
+        connected: &mut bool,
+        last_connect_attempt: &mut Option<Instant>,
+        app_id: &str,
+    ) -> bool {
+        if *connected {
+            return true;
+        }
+        let should_try = last_connect_attempt
+            .map(|t| t.elapsed() >= RECONNECT_BACKOFF)
+            .unwrap_or(true);
+        if !should_try {
+            return false;
+        }
+        *last_connect_attempt = Some(Instant::now());
+        if client.is_none() {
+            *client = Some(DiscordIpcClient::new(app_id));
+        }
+        if let Some(c) = client.as_mut() {
+            match c.connect() {
+                Ok(()) => {
+                    *connected = true;
+                    return true;
+                }
+                Err(err) => {
+                    debug!(error = %err, "Discord IPC unavailable; skipping presence update");
+                }
+            }
+        }
+        false
+    }
+
+    fn publish_idle_activity(c: &mut DiscordIpcClient, connected: &mut bool) {
+        let act = activity::Activity::new()
+            .activity_type(activity::ActivityType::Playing)
+            .name(VESPER_APP_NAME)
+            .details("In Vesper")
+            .assets(
+                activity::Assets::new()
+                    .large_image(VESPER_LOGO_URL)
+                    .large_text(VESPER_APP_NAME),
+            )
+            .buttons(vec![activity::Button::new(
+                WEBSITE_BUTTON_LABEL,
+                WEBSITE_BUTTON_URL,
+            )]);
+        if let Err(err) = c.set_activity(act) {
+            debug!(error = %err, "failed to update idle Discord Rich Presence");
+            *connected = false;
         }
     }
 
@@ -122,6 +190,7 @@ mod platform {
         let mut client: Option<DiscordIpcClient> = None;
         let mut connected = false;
         let mut last_connect_attempt: Option<Instant> = None;
+        let mut has_active_track = false;
 
         while let Ok(cmd) = rx.recv() {
             match cmd {
@@ -129,9 +198,11 @@ mod platform {
                     enabled: next_enabled,
                     app_id: next_id,
                 } => {
+                    let was_enabled = enabled;
+                    let id_changed = next_id != app_id;
                     enabled = next_enabled;
                     enabled_flag.store(next_enabled, Ordering::Relaxed);
-                    if next_id != app_id {
+                    if id_changed {
                         app_id = next_id;
                         if let Some(mut old) = client.take() {
                             if connected {
@@ -143,18 +214,49 @@ mod platform {
                         last_connect_attempt = None;
                     }
                     if !enabled {
+                        has_active_track = false;
                         if let Some(c) = client.as_mut() {
                             if connected {
                                 let _ = c.clear_activity();
                             }
                         }
+                    } else if (!was_enabled || id_changed)
+                        && !has_active_track
+                        && ensure_connected(
+                            &mut client,
+                            &mut connected,
+                            &mut last_connect_attempt,
+                            &app_id,
+                        )
+                    {
+                        if let Some(c) = client.as_mut() {
+                            publish_idle_activity(c, &mut connected);
+                        }
                     }
                 }
                 DiscordCmd::Clear => {
+                    has_active_track = false;
                     if let Some(c) = client.as_mut() {
                         if connected && c.clear_activity().is_err() {
                             connected = false;
                         }
+                    }
+                }
+                DiscordCmd::SetIdle => {
+                    has_active_track = false;
+                    if !enabled {
+                        continue;
+                    }
+                    if !ensure_connected(
+                        &mut client,
+                        &mut connected,
+                        &mut last_connect_attempt,
+                        &app_id,
+                    ) {
+                        continue;
+                    }
+                    if let Some(c) = client.as_mut() {
+                        publish_idle_activity(c, &mut connected);
                     }
                 }
                 DiscordCmd::UpdateTrack {
@@ -168,29 +270,14 @@ mod platform {
                     if !enabled {
                         continue;
                     }
-
-                    if !connected {
-                        let should_try = last_connect_attempt
-                            .map(|t| t.elapsed() >= RECONNECT_BACKOFF)
-                            .unwrap_or(true);
-                        if !should_try {
-                            continue;
-                        }
-                        last_connect_attempt = Some(Instant::now());
-                        if client.is_none() {
-                            client = Some(DiscordIpcClient::new(&app_id));
-                        }
-                        if let Some(c) = client.as_mut() {
-                            match c.connect() {
-                                Ok(()) => {
-                                    connected = true;
-                                }
-                                Err(err) => {
-                                    debug!(error = %err, "Discord IPC unavailable; skipping presence update");
-                                    continue;
-                                }
-                            }
-                        }
+                    has_active_track = true;
+                    if !ensure_connected(
+                        &mut client,
+                        &mut connected,
+                        &mut last_connect_attempt,
+                        &app_id,
+                    ) {
+                        continue;
                     }
 
                     if let Some(c) = client.as_mut() {
@@ -199,6 +286,7 @@ mod platform {
 
                         let mut act = activity::Activity::new()
                             .activity_type(activity::ActivityType::Listening)
+                            .name(VESPER_APP_NAME)
                             .details(title.as_str())
                             .state(artist.as_str());
 
@@ -212,23 +300,28 @@ mod platform {
                             act = act.timestamps(activity::Timestamps::new().start(start_ms));
                         }
 
-                        let mut assets = activity::Assets::new();
-                        let mut has_assets = false;
-                        if let Some(art) = artwork_url
+                        let large_art = artwork_url
                             .as_deref()
                             .map(str::trim)
                             .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
-                        {
-                            assets = assets.large_image(art);
-                            has_assets = true;
-                        }
-                        if let Some(alb) = album.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
-                            assets = assets.large_text(alb);
-                            has_assets = true;
-                        }
-                        if has_assets {
-                            act = act.assets(assets);
-                        }
+                            .unwrap_or(VESPER_LOGO_URL);
+                        let large_caption = album
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|a| !a.is_empty())
+                            .unwrap_or(VESPER_APP_NAME);
+
+                        let assets = activity::Assets::new()
+                            .large_image(large_art)
+                            .large_text(large_caption)
+                            .small_image(VESPER_LOGO_URL)
+                            .small_text(VESPER_APP_NAME);
+                        act = act
+                            .assets(assets)
+                            .buttons(vec![activity::Button::new(
+                                WEBSITE_BUTTON_LABEL,
+                                WEBSITE_BUTTON_URL,
+                            )]);
 
                         if let Err(err) = c.set_activity(act) {
                             debug!(error = %err, "failed to update Discord Rich Presence");
@@ -293,6 +386,9 @@ mod platform {
         ) {
         }
 
+        /// No-op idle presence update on mobile platforms.
+        pub fn set_idle(&self) {}
+
         /// No-op presence clear on mobile platforms.
         pub fn clear(&self) {}
     }
@@ -322,14 +418,17 @@ mod tests {
 
     #[test]
     fn discord_service_toggles_and_updates_non_blocking_without_discord() {
+        assert_eq!(DEFAULT_DISCORD_APP_ID, "1579132044141662360");
         let svc = DiscordRpcService::new();
         assert!(!svc.is_enabled());
 
         let track = sample_track();
         svc.update_track(Some(&track), true, 243_000, 12_000);
+        svc.set_idle();
 
-        svc.set_config(true, Some("123456789012345678".into()));
+        svc.set_config(true, Some("1579132044141662360".into()));
         assert!(svc.is_enabled());
+        svc.set_idle();
         svc.update_track(Some(&track), true, 243_000, 15_000);
         svc.update_track(Some(&track), false, 243_000, 15_000);
         svc.clear();

@@ -83,6 +83,17 @@ const PLAYER_CLIENTS: &[PlayerClientProfile] = &[
         device_model: None,
         android_sdk_version: None,
     },
+    PlayerClientProfile {
+        client_id: "5",
+        name: "IOS",
+        version: "20.10.4",
+        user_agent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        os_name: "iPhone",
+        os_version: "18.3.2.22D82",
+        device_make: Some("Apple"),
+        device_model: Some("iPhone16,2"),
+        android_sdk_version: None,
+    },
 ];
 
 /// Resolved direct H.264/MP4 video stream URL and playback metadata.
@@ -849,6 +860,27 @@ async fn fetch_profile_video_stream(
     let mut headers = HashMap::new();
     headers.insert("User-Agent".to_string(), profile.user_agent.to_string());
 
+    let probe = http
+        .get(&selected.url)
+        .header(reqwest::header::USER_AGENT, profile.user_agent)
+        .header(reqwest::header::RANGE, "bytes=0-1023")
+        .timeout(std::time::Duration::from_secs(6))
+        .send()
+        .await
+        .map_err(|err| {
+            PluginError::Network(format!(
+                "video stream probe failed for `{}` on `{video_id}`: {err}",
+                profile.name
+            ))
+        })?;
+    if !probe.status().is_success() {
+        return Err(PluginError::Network(format!(
+            "video stream probe returned HTTP {} for `{}` on `{video_id}`",
+            probe.status(),
+            profile.name
+        )));
+    }
+
     Ok(VideoStream {
         url: selected.url.clone(),
         mime_type: selected.mime_type.clone(),
@@ -1345,10 +1377,27 @@ async fn run_ytdlp_json(
     }
     args.push(watch_url);
 
-    let output = tokio::process::Command::new("yt-dlp")
-        .args(&args)
-        .output()
-        .await;
+    let mut ytdlp_cmd = tokio::process::Command::new("yt-dlp");
+    for var in [
+        "LD_LIBRARY_PATH",
+        "LD_PRELOAD",
+        "APPIMAGE",
+        "APPDIR",
+        "GST_PLUGIN_PATH",
+        "GST_PLUGIN_SYSTEM_PATH",
+        "GST_PLUGIN_SCANNER",
+        "PYTHONHOME",
+        "PYTHONPATH",
+    ] {
+        ytdlp_cmd.env_remove(var);
+    }
+    if let Ok(orig_ld) = std::env::var("APPIMAGE_ORIG_LD_LIBRARY_PATH") {
+        let trimmed = orig_ld.trim();
+        if !trimmed.is_empty() {
+            ytdlp_cmd.env("LD_LIBRARY_PATH", trimmed);
+        }
+    }
+    let output = ytdlp_cmd.args(&args).output().await;
 
     if let Some(ref path) = cookie_path {
         let _ = std::fs::remove_file(path);
@@ -2973,7 +3022,7 @@ mod tests {
 
     #[test]
     fn player_clients_match_2026_profiles_in_order() {
-        assert_eq!(PLAYER_CLIENTS.len(), 3);
+        assert_eq!(PLAYER_CLIENTS.len(), 4);
 
         let android_vr = &PLAYER_CLIENTS[0];
         assert_eq!(android_vr.client_id, "28");
@@ -2999,6 +3048,11 @@ mod tests {
         assert_eq!(tv_simply.client_id, "75");
         assert_eq!(tv_simply.name, "TVHTML5_SIMPLY");
         assert_eq!(tv_simply.version, "1.0");
+
+        let ios = &PLAYER_CLIENTS[3];
+        assert_eq!(ios.client_id, "5");
+        assert_eq!(ios.name, "IOS");
+        assert_eq!(ios.version, "20.10.4");
     }
 
     #[test]

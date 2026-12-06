@@ -30,6 +30,7 @@ import { usePluginStore } from '../../stores/usePluginStore';
 import { useSettingsStore } from '../../stores/useSettingsStore';
 import type { Album, Artist, Playlist, SearchType, Track } from '../../types';
 import { formatDurationMs } from './format';
+import { SelectTracksButton } from './BulkSelectionBar';
 import { PullToRefresh } from './PullToRefresh';
 import { TrackRow } from './TrackRow';
 
@@ -214,14 +215,17 @@ function TrackResultSection({
             </span>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => onPlayAll(tracks)}
-          className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
-        >
-          <Play className="h-3 w-3 fill-current text-[#D4AF6A]" strokeWidth={1.5} />
-          <span>Play all</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <SelectTracksButton tracks={tracks} />
+          <button
+            type="button"
+            onClick={() => onPlayAll(tracks)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
+          >
+            <Play className="h-3 w-3 fill-current text-[#D4AF6A]" strokeWidth={1.5} />
+            <span>Play all</span>
+          </button>
+        </div>
       </div>
 
       <div className="rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2">
@@ -809,6 +813,7 @@ export function SearchView() {
               </button>
 
               <div className="flex flex-wrap items-center gap-2">
+                <SelectTracksButton tracks={visibleSelectedPlaylistTracks} />
                 <button
                   type="button"
                   disabled={visibleSelectedPlaylistTracks.length === 0}

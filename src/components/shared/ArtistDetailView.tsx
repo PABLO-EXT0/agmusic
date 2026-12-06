@@ -13,6 +13,7 @@ import { useLibraryStore } from '../../stores/useLibraryStore';
 import { useNavigationStore } from '../../stores/useNavigationStore';
 import { usePlayerStore } from '../../stores/usePlayerStore';
 import type { Album, Artist } from '../../types';
+import { SelectTracksButton } from './BulkSelectionBar';
 import { TrackRow } from './TrackRow';
 
 export interface ArtistDetailViewProps {
@@ -193,7 +194,10 @@ export function ArtistDetailView({
       ) : (
         <div className="space-y-8">
           <section className="space-y-3">
-            <h2 className="text-base font-semibold text-[#F4F1EA]">Top songs</h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-[#F4F1EA]">Top songs</h2>
+              <SelectTracksButton tracks={topTracks} />
+            </div>
             {topTracks.length === 0 ? (
               <p className="rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-4 py-6 text-center text-sm text-[#A09A8E]">
                 No top songs available

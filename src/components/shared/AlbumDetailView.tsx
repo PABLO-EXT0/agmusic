@@ -15,6 +15,7 @@ import { usePlayerStore } from '../../stores/usePlayerStore';
 import { useSettingsStore } from '../../stores/useSettingsStore';
 import type { Album } from '../../types';
 import { formatDurationMs } from './format';
+import { SelectTracksButton } from './BulkSelectionBar';
 import { TrackRow } from './TrackRow';
 
 export interface AlbumDetailViewProps {
@@ -163,6 +164,8 @@ export function AlbumDetailView({
                 <span>Download album</span>
               </button>
             )}
+
+            <SelectTracksButton tracks={tracks} />
           </div>
         </div>
       </div>

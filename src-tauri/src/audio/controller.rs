@@ -676,8 +676,8 @@ impl PlaybackController {
                     guard.clone()
                 };
                 self.persist_session_from_state(&snapshot);
-                self.discord.clear();
-                Ok(snapshot)
+                self.discord.set_idle();
+                return Ok(snapshot);
             }
         }
     }
@@ -894,8 +894,25 @@ impl PlaybackController {
             guard.clone()
         };
         self.persist_session_from_state(&snapshot);
-        self.discord.clear();
+        self.discord.set_idle();
         Ok(snapshot)
+    }
+
+    /// Re-resolves and reloads the current track at its last known playback position (Android recovery).
+    pub async fn reload_current_track_at_position(&self) -> AppResult<PlaybackState> {
+        let (queue_index, saved_pos_ms) = {
+            let guard = self
+                .state
+                .read()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            (guard.queue_index, guard.position_ms)
+        };
+        let idx = queue_index.unwrap_or(0);
+        self.play_at_index(idx, None).await?;
+        if saved_pos_ms > 2_000 {
+            let _ = self.seek_to(saved_pos_ms).await;
+        }
+        self.get_state()
     }
 
     /// Sets playback speed (`0.5`..=`2.0`) on the active [`AudioBackend`].
@@ -1276,6 +1293,10 @@ impl PlaybackController {
                     let _ = self.prev_track().await;
                     return;
                 }
+                Some("reload") => {
+                    let _ = self.reload_current_track_at_position().await;
+                    return;
+                }
                 _ => {}
             }
 
@@ -1501,7 +1522,7 @@ impl PlaybackController {
                     guard.clone()
                 };
                 self.persist_session_from_state(&snapshot);
-                self.discord.clear();
+                self.discord.set_idle();
                 return;
             }
         }

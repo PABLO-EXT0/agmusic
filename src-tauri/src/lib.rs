@@ -116,6 +116,9 @@ pub fn run() {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
             discord.set_config(discord_enabled, discord_app_id);
+            if discord_enabled {
+                discord.set_idle();
+            }
 
             let logs = Arc::new(PlaybackLogBuffer::new());
             let sponsorblock = Arc::new(SponsorBlockClient::new());

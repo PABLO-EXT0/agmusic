@@ -9,7 +9,7 @@ interface VideoStageProps {
 
 /**
  * Renders the active track's live video feed:
- * - `mode === 'mjpeg'` (Linux WebKitGTK): continuous `<img>` MJPEG stream
+ * - `mode === 'mjpeg'` (Linux WebKitGTK): continuous fetch-to-canvas MJPEG decoder with img fallback
  * - `mode === 'mp4'` (Windows & Android): `<video muted playsInline>` synced to playback position
  */
 export function VideoStage({ className = '' }: VideoStageProps) {
@@ -21,16 +21,142 @@ export function VideoStage({ className = '' }: VideoStageProps) {
   const playbackSpeed = useSettingsStore((s) => s.playbackSpeed);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastSyncSampleRef = useRef<{ posMs: number; atMs: number }>({
+    posMs: 0,
+    atMs: 0,
+  });
   const [streamError, setStreamError] = useState<string | null>(null);
 
   const track = playback.currentTrack;
   const isPlaying = playback.status === 'playing';
+  const canDecodeCanvas = typeof createImageBitmap === 'function';
 
   useEffect(() => {
     setStreamError(null);
   }, [videoInfo?.url]);
 
-  // Synchronize <video> play/pause, rate, and timecode with Rust audio playback state.
+  useEffect(() => {
+    lastSyncSampleRef.current = {
+      posMs: playback.positionMs,
+      atMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+    };
+  }, [playback.positionMs, playback.status]);
+
+  // Linux WebKitGTK: decode MJPEG multipart stream via fetch() + ReadableStream onto <canvas>.
+  useEffect(() => {
+    if (videoInfo?.mode !== 'mjpeg' || !videoInfo.url || !canDecodeCanvas || !isPlaying) {
+      return;
+    }
+
+    const controller = new AbortController();
+    let streamUrl = videoInfo.url;
+    try {
+      const parsed = new URL(videoInfo.url);
+      parsed.searchParams.set(
+        'start_ms',
+        String(Math.max(0, Math.round(lastSyncSampleRef.current.posMs))),
+      );
+      streamUrl = parsed.toString();
+    } catch {
+      // Keep original URL if relative or malformed.
+    }
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(streamUrl, { signal: controller.signal });
+        if (!res.ok || !res.body) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const reader = res.body.getReader();
+        let buffer = new Uint8Array(0);
+        let drawing = false;
+
+        while (!cancelled) {
+          const { done, value } = await reader.read();
+          if (done || cancelled) {
+            break;
+          }
+          if (!value || value.length === 0) {
+            continue;
+          }
+
+          const merged = new Uint8Array(buffer.length + value.length);
+          merged.set(buffer, 0);
+          merged.set(value, buffer.length);
+          buffer = merged;
+
+          // Extract complete JPEG frames marked by SOI (0xFF 0xD8) .. EOI (0xFF 0xD9).
+          let latestFrame: Uint8Array | null = null;
+          while (buffer.length >= 4) {
+            let soi = -1;
+            for (let i = 0; i < buffer.length - 1; i++) {
+              if (buffer[i] === 0xff && buffer[i + 1] === 0xd8) {
+                soi = i;
+                break;
+              }
+            }
+            if (soi < 0) {
+              buffer = buffer.slice(-1);
+              break;
+            }
+            if (soi > 0) {
+              buffer = buffer.subarray(soi);
+            }
+            let eoi = -1;
+            for (let i = 2; i < buffer.length - 1; i++) {
+              if (buffer[i] === 0xff && buffer[i + 1] === 0xd9) {
+                eoi = i + 2;
+                break;
+              }
+            }
+            if (eoi < 0) {
+              break;
+            }
+            latestFrame = buffer.slice(0, eoi);
+            buffer = buffer.subarray(eoi);
+          }
+
+          if (latestFrame && !drawing && !cancelled) {
+            drawing = true;
+            const frameCopy = new Uint8Array(latestFrame);
+            const blob = new Blob([frameCopy.buffer], { type: 'image/jpeg' });
+            void createImageBitmap(blob)
+              .then((bitmap) => {
+                const canvas = canvasRef.current;
+                if (!cancelled && canvas) {
+                  if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+                    canvas.width = bitmap.width;
+                    canvas.height = bitmap.height;
+                  }
+                  const ctx = canvas.getContext('2d');
+                  if (ctx) {
+                    ctx.drawImage(bitmap, 0, 0);
+                  }
+                }
+                bitmap.close();
+              })
+              .catch(() => {})
+              .finally(() => {
+                drawing = false;
+              });
+          }
+        }
+      } catch (err) {
+        if (!cancelled && (err as { name?: string })?.name !== 'AbortError') {
+          setStreamError('Video feed disconnected');
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [videoInfo?.mode, videoInfo?.url, canDecodeCanvas, isPlaying]);
+
+  // Synchronize <video> play/pause, rate, and extrapolated timecode without 1s seek thrashing.
   useEffect(() => {
     const el = videoRef.current;
     if (!el || videoInfo?.mode !== 'mp4') {
@@ -39,10 +165,22 @@ export function VideoStage({ className = '' }: VideoStageProps) {
 
     el.playbackRate = playbackSpeed;
 
-    const targetSeconds = Math.max(0, playback.positionMs / 1000);
-    if (el.readyState >= 1 && Math.abs(el.currentTime - targetSeconds) > 0.65) {
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const elapsedSinceSampleMs = isPlaying
+      ? Math.max(0, nowMs - lastSyncSampleRef.current.atMs) * playbackSpeed
+      : 0;
+    const expectedSeconds = Math.max(
+      0,
+      (lastSyncSampleRef.current.posMs + elapsedSinceSampleMs) / 1000,
+    );
+
+    if (
+      el.readyState >= 1 &&
+      !el.seeking &&
+      Math.abs(el.currentTime - expectedSeconds) > 2.0
+    ) {
       try {
-        el.currentTime = targetSeconds;
+        el.currentTime = expectedSeconds;
       } catch {
         // Ignore seek errors before buffer is ready.
       }
@@ -125,12 +263,20 @@ export function VideoStage({ className = '' }: VideoStageProps) {
       className={`relative aspect-video w-full overflow-hidden rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0A0A09] ${className}`}
     >
       {videoInfo.mode === 'mjpeg' ? (
-        <img
-          src={videoInfo.url}
-          alt={`${track.title} video`}
-          onError={() => setStreamError('Video feed disconnected')}
-          className="h-full w-full object-contain"
-        />
+        canDecodeCanvas ? (
+          <canvas
+            ref={canvasRef}
+            aria-label={`${track.title} video`}
+            className="h-full w-full object-contain"
+          />
+        ) : (
+          <img
+            src={videoInfo.url}
+            alt={`${track.title} video`}
+            onError={() => setStreamError('Video feed disconnected')}
+            className="h-full w-full object-contain"
+          />
+        )
       ) : (
         <video
           ref={videoRef}
@@ -141,11 +287,16 @@ export function VideoStage({ className = '' }: VideoStageProps) {
           onLoadedMetadata={(e) => {
             const el = e.currentTarget;
             const targetSeconds = Math.max(0, playback.positionMs / 1000);
-            if (Math.abs(el.currentTime - targetSeconds) > 0.5) {
+            if (!el.seeking && Math.abs(el.currentTime - targetSeconds) > 1.0) {
               el.currentTime = targetSeconds;
             }
             if (isPlaying) {
               void el.play().catch(() => {});
+            }
+          }}
+          onCanPlay={(e) => {
+            if (isPlaying && e.currentTarget.paused) {
+              void e.currentTarget.play().catch(() => {});
             }
           }}
           onError={() => setStreamError('Unable to decode MP4 video stream')}

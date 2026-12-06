@@ -324,10 +324,10 @@ export function PlayerBar() {
         </section>
       )}
 
-      <footer className="border-t border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3 py-2.5 md:px-5 md:py-3">
-        <div className="mx-auto flex max-w-7xl flex-col gap-2.5 md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)] md:items-center md:gap-4">
+      <footer className="border-t border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3 py-2.5 md:px-4 md:py-3">
+        <div className="mx-auto flex max-w-7xl flex-col gap-2.5 md:flex-row md:items-center md:justify-between md:gap-3">
           {/* Track metadata & mobile sheet trigger */}
-          <div className="flex min-w-0 items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center justify-between gap-2 md:min-w-0 md:flex-1 md:max-w-[260px] xl:max-w-[320px]">
             {isMobileLayout ? (
               <button
                 type="button"
@@ -411,8 +411,11 @@ export function PlayerBar() {
           </div>
 
           {/* Transport & thin brushed-gold scrubber */}
-          <div className="flex min-w-0 flex-col items-center gap-1.5">
-            <div className="flex items-center gap-1 sm:gap-2">
+          <div
+            data-testid="player-center-controls"
+            className="flex min-w-0 flex-col items-center gap-1.5 md:min-w-0 md:flex-1 md:max-w-[440px]"
+          >
+            <div className="flex items-center gap-0.5 sm:gap-1 xl:gap-1.5">
               <button
                 type="button"
                 aria-label="Toggle shuffle"
@@ -452,7 +455,7 @@ export function PlayerBar() {
                 className="inline-flex h-8 items-center gap-0.5 rounded-[8px] px-1.5 text-[11px] font-medium tabular-nums text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA] disabled:opacity-40"
               >
                 <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.5} />
-                <span>-10s</span>
+                <span className="hidden xl:inline">-10s</span>
               </button>
 
               <button
@@ -488,7 +491,7 @@ export function PlayerBar() {
                 }}
                 className="inline-flex h-8 items-center gap-0.5 rounded-[8px] px-1.5 text-[11px] font-medium tabular-nums text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA] disabled:opacity-40"
               >
-                <span>+10s</span>
+                <span className="hidden xl:inline">+10s</span>
                 <RotateCw className="h-3.5 w-3.5" strokeWidth={1.5} />
               </button>
 
@@ -548,7 +551,10 @@ export function PlayerBar() {
 
           {/* Desktop Song|Video segmented switch, like, lyrics, queue, EQ & volume */}
           {!isMobileLayout && (
-            <div className="flex min-w-0 items-center justify-end gap-1.5">
+            <div
+              data-testid="player-right-controls"
+              className="flex shrink-0 items-center justify-end gap-0.5 xl:gap-1"
+            >
               <div
                 role="group"
                 aria-label="Media mode"
@@ -558,7 +564,7 @@ export function PlayerBar() {
                   type="button"
                   aria-pressed={mediaMode === 'song'}
                   onClick={() => void setMediaMode('song', false)}
-                  className={`rounded-[6px] px-2.5 py-1 text-xs font-medium transition-colors ${
+                  className={`rounded-[6px] px-2 py-0.5 text-[11px] font-medium transition-colors xl:px-2.5 xl:py-1 xl:text-xs ${
                     mediaMode === 'song'
                       ? 'bg-[#1C1B18] text-[#F4F1EA]'
                       : 'text-[#A09A8E] hover:text-[#F4F1EA]'
@@ -570,7 +576,7 @@ export function PlayerBar() {
                   type="button"
                   aria-pressed={mediaMode === 'video'}
                   onClick={() => void setMediaMode('video', true)}
-                  className={`rounded-[6px] px-2.5 py-1 text-xs font-medium transition-colors ${
+                  className={`rounded-[6px] px-2 py-0.5 text-[11px] font-medium transition-colors xl:px-2.5 xl:py-1 xl:text-xs ${
                     mediaMode === 'video'
                       ? 'bg-[#1C1B18] text-[#D4AF6A]'
                       : 'text-[#A09A8E] hover:text-[#F4F1EA]'
@@ -585,7 +591,7 @@ export function PlayerBar() {
                   type="button"
                   aria-label="Expand video stage"
                   onClick={() => setVideoExpanded(true)}
-                  className="flex h-8 w-8 items-center justify-center rounded-[8px] border border-[rgba(212,175,106,0.36)] bg-[#131210] text-[#D4AF6A] transition-colors hover:bg-[#1C1B18]"
+                  className="flex h-7 w-7 items-center justify-center rounded-[8px] border border-[rgba(212,175,106,0.36)] bg-[#131210] text-[#D4AF6A] transition-colors hover:bg-[#1C1B18] xl:h-8 xl:w-8"
                 >
                   <ChevronUp className="h-4 w-4" strokeWidth={1.5} />
                 </button>
@@ -598,7 +604,7 @@ export function PlayerBar() {
                     aria-label={isLiked ? 'Unlike track' : 'Like track'}
                     aria-pressed={isLiked}
                     onClick={() => void toggleLike(track)}
-                    className={`flex h-8 w-8 items-center justify-center rounded-[8px] transition-colors hover:bg-[#1C1B18] ${
+                    className={`flex h-7 w-7 items-center justify-center rounded-[8px] transition-colors hover:bg-[#1C1B18] xl:h-8 xl:w-8 ${
                       isLiked ? 'text-[#D4AF6A]' : 'text-[#A09A8E] hover:text-[#F4F1EA]'
                     }`}
                   >
@@ -612,7 +618,7 @@ export function PlayerBar() {
                     type="button"
                     aria-label="Open lyrics"
                     onClick={() => void fetchLyrics(track)}
-                    className="flex h-8 w-8 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
+                    className="flex h-7 w-7 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA] xl:h-8 xl:w-8"
                   >
                     <MicVocal className="h-4 w-4" strokeWidth={1.5} />
                   </button>
@@ -623,7 +629,7 @@ export function PlayerBar() {
                 type="button"
                 aria-label="Open queue"
                 onClick={() => setActiveTab('queue')}
-                className={`flex h-8 w-8 items-center justify-center rounded-[8px] transition-colors hover:bg-[#1C1B18] ${
+                className={`flex h-7 w-7 items-center justify-center rounded-[8px] transition-colors hover:bg-[#1C1B18] xl:h-8 xl:w-8 ${
                   activeTab === 'queue'
                     ? 'text-[#D4AF6A]'
                     : 'text-[#A09A8E] hover:text-[#F4F1EA]'
@@ -642,7 +648,7 @@ export function PlayerBar() {
                     setEqOpen(true);
                   }
                 }}
-                className="flex h-8 w-8 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
+                className="flex h-7 w-7 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA] xl:h-8 xl:w-8"
               >
                 <Sliders className="h-4 w-4" strokeWidth={1.5} />
               </button>
@@ -652,7 +658,7 @@ export function PlayerBar() {
                 aria-label="Open playback logs"
                 title="Playback logs"
                 onClick={() => setLogsOpen(true)}
-                className="flex h-8 w-8 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
+                className="hidden h-7 w-7 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA] lg:flex xl:h-8 xl:w-8"
               >
                 <ScrollText className="h-4 w-4" strokeWidth={1.5} />
               </button>
@@ -668,7 +674,7 @@ export function PlayerBar() {
                       : 'Audio output device'
                   }
                   onClick={handleToggleDevicePopover}
-                  className={`flex h-8 items-center gap-1 rounded-[8px] px-1.5 text-xs transition-colors hover:bg-[#1C1B18] ${
+                  className={`flex h-7 items-center gap-1 rounded-[8px] px-1.5 text-xs transition-colors hover:bg-[#1C1B18] xl:h-8 ${
                     devicePopoverOpen || activeOutputDevice
                       ? 'text-[#D4AF6A]'
                       : 'text-[#A09A8E] hover:text-[#F4F1EA]'
@@ -676,7 +682,7 @@ export function PlayerBar() {
                 >
                   <Speaker className="h-4 w-4" strokeWidth={1.5} />
                   {activeOutputDevice && (
-                    <span className="hidden max-w-[84px] truncate text-[11px] font-medium xl:inline">
+                    <span className="hidden max-w-[76px] truncate text-[11px] font-medium xl:inline">
                       {activeOutputDevice.name}
                     </span>
                   )}
@@ -772,7 +778,7 @@ export function PlayerBar() {
                 type="button"
                 aria-label={playback.volume === 0 ? 'Unmute' : 'Mute'}
                 onClick={() => void changeVolume(playback.volume === 0 ? 0.8 : 0)}
-                className="flex h-8 w-8 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
+                className="flex h-7 w-7 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA] xl:h-8 xl:w-8"
               >
                 {playback.volume === 0 ? (
                   <VolumeX className="h-4 w-4" strokeWidth={1.5} />
@@ -792,7 +798,7 @@ export function PlayerBar() {
                 style={{
                   background: `linear-gradient(to right, #D4AF6A ${volumePct}%, rgba(244, 241, 234, 0.14) ${volumePct}%)`,
                 }}
-                className="vesper-range h-[3px] w-20 rounded-full lg:w-24"
+                className="vesper-range hidden h-[3px] w-14 rounded-full lg:block xl:w-20"
               />
             </div>
           )}

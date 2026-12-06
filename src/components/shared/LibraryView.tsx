@@ -55,6 +55,7 @@ import type {
 } from '../../types';
 import { triggerHaptic } from '../../utils/haptics';
 import { isLosslessOrHighQuality } from './format';
+import { SelectTracksButton } from './BulkSelectionBar';
 import { ListeningStatsView } from './ListeningStatsView';
 import { PullToRefresh } from './PullToRefresh';
 import { TrackRow } from './TrackRow';
@@ -1157,7 +1158,8 @@ export function LibraryView() {
                     : `${filteredLikedTracks.length} of ${likedTracks.length} liked`}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <SelectTracksButton tracks={filteredLikedTracks} />
                 <button
                   type="button"
                   disabled={filteredLikedTracks.length === 0}
@@ -1244,6 +1246,7 @@ export function LibraryView() {
                   <span>All playlists</span>
                 </button>
                 <div className="flex flex-wrap items-center gap-2">
+                  <SelectTracksButton tracks={filteredUserPlaylistTracks} />
                   <button
                     type="button"
                     disabled={activeUserPlaylistTracks.length === 0 || exportingCsv}
@@ -1433,7 +1436,8 @@ export function LibraryView() {
                   <ArrowLeft className="h-4 w-4" strokeWidth={1.5} />
                   <span>All playlists</span>
                 </button>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <SelectTracksButton tracks={filteredOfflinePlaylistTracks} />
                   <button
                     type="button"
                     disabled={filteredOfflinePlaylistTracks.length === 0}
@@ -1526,6 +1530,7 @@ export function LibraryView() {
                   <span>All playlists</span>
                 </button>
                 <div className="flex flex-wrap items-center gap-2">
+                  <SelectTracksButton tracks={filteredRemotePlaylistTracks} />
                   <button
                     type="button"
                     disabled={savingRemote || activeRemoteTracks.length === 0}
@@ -2603,7 +2608,8 @@ export function LibraryView() {
                   : `${filteredHistoryTracks.length} of ${history.length} played`}
               </span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <SelectTracksButton tracks={filteredHistoryTracks} />
               <button
                 type="button"
                 disabled={filteredHistoryTracks.length === 0}

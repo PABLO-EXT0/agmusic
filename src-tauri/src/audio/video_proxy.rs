@@ -603,6 +603,28 @@ async fn serve_video_proxy(
     Ok(())
 }
 
+fn sanitize_child_env(cmd: &mut tokio::process::Command) {
+    for var in [
+        "LD_LIBRARY_PATH",
+        "LD_PRELOAD",
+        "APPIMAGE",
+        "APPDIR",
+        "GST_PLUGIN_PATH",
+        "GST_PLUGIN_SYSTEM_PATH",
+        "GST_PLUGIN_SCANNER",
+        "PYTHONHOME",
+        "PYTHONPATH",
+    ] {
+        cmd.env_remove(var);
+    }
+    if let Ok(orig_ld) = std::env::var("APPIMAGE_ORIG_LD_LIBRARY_PATH") {
+        let trimmed = orig_ld.trim();
+        if !trimmed.is_empty() {
+            cmd.env("LD_LIBRARY_PATH", trimmed);
+        }
+    }
+}
+
 async fn serve_mjpeg_stream(
     socket: &mut TcpStream,
     port: u16,
@@ -613,6 +635,7 @@ async fn serve_mjpeg_stream(
     let local_video_url = format!("http://127.0.0.1:{port}/video/{id}");
 
     let mut cmd = tokio::process::Command::new("ffmpeg");
+    sanitize_child_env(&mut cmd);
     cmd.args([
         "-hide_banner",
         "-loglevel",
@@ -652,6 +675,14 @@ async fn serve_mjpeg_stream(
         }
     };
 
+    let stderr_handle = child.stderr.take().map(|mut stderr| {
+        tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let _ = tokio::io::AsyncReadExt::read_to_end(&mut stderr, &mut buf).await;
+            String::from_utf8_lossy(&buf).trim().to_string()
+        })
+    });
+
     let Some(mut stdout) = child.stdout.take() else {
         write_simple_response(socket, "500 Internal Server Error", "ffmpeg stdout missing").await?;
         return Ok(());
@@ -661,12 +692,22 @@ async fn serve_mjpeg_stream(
     let first_n = match stdout.read(&mut buf).await {
         Ok(n) if n > 0 => n,
         _ => {
-            write_simple_response(
-                socket,
-                "502 Bad Gateway",
-                "ffmpeg produced no video frames",
-            )
-            .await?;
+            let err_detail = if let Some(handle) = stderr_handle {
+                tokio::time::timeout(std::time::Duration::from_secs(1), handle)
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let msg = if err_detail.is_empty() {
+                "ffmpeg produced no video frames".to_string()
+            } else {
+                tracing::warn!(stderr = %err_detail, "ffmpeg produced no video frames");
+                format!("ffmpeg produced no video frames: {err_detail}")
+            };
+            write_simple_response(socket, "502 Bad Gateway", &msg).await?;
             return Ok(());
         }
     };
@@ -676,19 +717,21 @@ async fn serve_mjpeg_stream(
         Cache-Control: no-cache, no-store\r\n\
         Access-Control-Allow-Origin: *\r\n\
         Connection: close\r\n\r\n";
-    if socket.write_all(hdr.as_bytes()).await.is_err() {
+    if socket.write_all(hdr.as_bytes()).await.is_err() || socket.flush().await.is_err() {
         return Ok(());
     }
 
     if buf[..first_n].starts_with(b"--ffmpeg") {
-        if socket.write_all(&buf[..first_n]).await.is_err() {
+        if socket.write_all(&buf[..first_n]).await.is_err() || socket.flush().await.is_err() {
             return Ok(());
         }
         loop {
             match stdout.read(&mut buf).await {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    if socket.write_all(&buf[..n]).await.is_err() {
+                    if socket.write_all(&buf[..n]).await.is_err()
+                        || socket.flush().await.is_err()
+                    {
                         break;
                     }
                 }
@@ -706,6 +749,7 @@ async fn serve_mjpeg_stream(
                 if socket.write_all(frame_hdr.as_bytes()).await.is_err()
                     || socket.write_all(&frame).await.is_err()
                     || socket.write_all(b"\r\n").await.is_err()
+                    || socket.flush().await.is_err()
                 {
                     return Ok(());
                 }

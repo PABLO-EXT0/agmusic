@@ -1587,7 +1587,7 @@ export function SettingsView() {
           <div className="divide-y divide-[rgba(244,241,234,0.08)]">
             <ToggleRow
               label="Share now playing status on Discord"
-              description="Display the active track, artist, and elapsed timestamp in your Discord profile"
+              description="Display your active track, elapsed timestamp, or 'In Vesper' idle status on Discord"
               checked={discordRpcEnabled}
               onChange={(next) =>
                 void setDiscordRpc(next, discordAppIdInput.trim())
@@ -1615,7 +1615,7 @@ export function SettingsView() {
                   type="text"
                   value={discordAppIdInput}
                   onChange={(e) => setDiscordAppIdInput(e.target.value)}
-                  placeholder="Leave blank for Vesper default Application ID"
+                  placeholder="Default: 1579132044141662360 (leave blank for built-in Vesper)"
                   className="min-h-[40px] flex-1 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2 font-mono text-xs text-[#F4F1EA] placeholder:text-[#6D685E] outline-none focus:border-[rgba(212,175,106,0.5)]"
                 />
                 <button

@@ -13,6 +13,7 @@ import { LyricsDrawer, SearchView } from './components/shared/SearchView';
 import { SettingsView } from './components/shared/SettingsView';
 import { ToastHost } from './components/shared/ToastHost';
 import { TrackContextMenu } from './components/shared/TrackContextMenu';
+import { BulkSelectionBar } from './components/shared/BulkSelectionBar';
 import { VesperMark } from './components/shared/VesperMark';
 import { usePlatform } from './hooks/usePlatform';
 import { desktopAudioBridge, initDesktopAudioBridge } from './services/desktopAudio';
@@ -372,6 +373,7 @@ export function App() {
 
       <LyricsDrawer />
       <NowPlayingSheet />
+      <BulkSelectionBar />
       <TrackContextMenu />
       <ToastHost />
     </div>

@@ -1,6 +1,7 @@
 package com.agmusic.app
 
 import android.os.Bundle
+import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -11,6 +12,8 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    webView.settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+    webView.settings.mediaPlaybackRequiresUserGesture = false
     webViewRef = WeakReference(webView)
   }
 

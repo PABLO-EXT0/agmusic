@@ -118,6 +118,7 @@ import { useLibraryStore } from '../useLibraryStore';
 import { useNavigationStore } from '../useNavigationStore';
 import { usePlayerStore } from '../usePlayerStore';
 import { usePluginStore } from '../usePluginStore';
+import { useSelectionStore } from '../useSelectionStore';
 import { useSettingsStore } from '../useSettingsStore';
 import { canAutoDownloadSyncedTracks, useSyncStore } from '../useSyncStore';
 import { useToastStore } from '../useToastStore';
@@ -1394,5 +1395,27 @@ describe('useSyncStore', () => {
     });
     await useSyncStore.getState().disconnect();
     expect(useSyncStore.getState().status.configured).toBe(false);
+  });
+
+  it('toggles multi-select mode, selects individual and all tracks, and clears on exit', () => {
+    useSelectionStore.getState().exitSelectionMode();
+    expect(useSelectionStore.getState().selectionMode).toBe(false);
+    expect(Object.keys(useSelectionStore.getState().selectedByKey)).toHaveLength(0);
+
+    useSelectionStore.getState().enterSelectionMode();
+    expect(useSelectionStore.getState().selectionMode).toBe(true);
+
+    useSelectionStore.getState().toggleTrack(SAMPLE_TRACK);
+    expect(Object.keys(useSelectionStore.getState().selectedByKey)).toHaveLength(1);
+
+    useSelectionStore.getState().selectAll([SAMPLE_TRACK, SECOND_TRACK]);
+    expect(Object.keys(useSelectionStore.getState().selectedByKey)).toHaveLength(2);
+
+    useSelectionStore.getState().toggleTrack(SAMPLE_TRACK);
+    expect(Object.keys(useSelectionStore.getState().selectedByKey)).toHaveLength(1);
+
+    useSelectionStore.getState().exitSelectionMode();
+    expect(useSelectionStore.getState().selectionMode).toBe(false);
+    expect(Object.keys(useSelectionStore.getState().selectedByKey)).toHaveLength(0);
   });
 });

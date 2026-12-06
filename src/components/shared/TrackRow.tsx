@@ -15,6 +15,7 @@ import { useDownloadStore } from '../../stores/useDownloadStore';
 import { useLibraryStore } from '../../stores/useLibraryStore';
 import { useNavigationStore } from '../../stores/useNavigationStore';
 import { usePlayerStore } from '../../stores/usePlayerStore';
+import { useSelectionStore } from '../../stores/useSelectionStore';
 import { mediaKey } from '../../stores/utils';
 import type { Track } from '../../types';
 import { triggerHaptic } from '../../utils/haptics';
@@ -75,6 +76,12 @@ export const TrackRow = memo(function TrackRow({
   const downloadTrack = useDownloadStore((s) => s.downloadTrack);
   const cancelDownload = useDownloadStore((s) => s.cancelDownload);
 
+  const selectionMode = useSelectionStore((s) => s.selectionMode);
+  const isSelected = useSelectionStore((s) =>
+    Boolean(s.selectedByKey[mediaKey(track.pluginId, track.id)]),
+  );
+  const toggleTrackSelection = useSelectionStore((s) => s.toggleTrack);
+
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressTriggeredRef = useRef(false);
 
@@ -88,6 +95,9 @@ export const TrackRow = memo(function TrackRow({
   useEffect(() => clearLongPress, []);
 
   const handleTouchStart = () => {
+    if (selectionMode) {
+      return;
+    }
     clearLongPress();
     longPressTriggeredRef.current = false;
     longPressTimerRef.current = setTimeout(() => {
@@ -100,6 +110,10 @@ export const TrackRow = memo(function TrackRow({
   const handleRowPlay = () => {
     if (longPressTriggeredRef.current) {
       longPressTriggeredRef.current = false;
+      return;
+    }
+    if (selectionMode) {
+      toggleTrackSelection(track);
       return;
     }
     void usePlayerStore.getState().play(track, queue);
@@ -147,16 +161,31 @@ export const TrackRow = memo(function TrackRow({
       className={`group flex min-h-[44px] items-center justify-between gap-2 rounded-[8px] border px-2 transition-colors ${
         compact ? 'py-1.5' : 'py-2'
       } ${
-        isActive
-          ? 'border-[rgba(212,175,106,0.36)] bg-[#1C1B18]'
-          : 'border-transparent hover:border-[rgba(244,241,234,0.06)] hover:bg-[#1C1B18]/75'
+        selectionMode && isSelected
+          ? 'border-[rgba(212,175,106,0.45)] bg-[rgba(212,175,106,0.12)]'
+          : isActive
+            ? 'border-[rgba(212,175,106,0.36)] bg-[#1C1B18]'
+            : 'border-transparent hover:border-[rgba(244,241,234,0.06)] hover:bg-[#1C1B18]/75'
       }`}
     >
       <button
         type="button"
+        aria-pressed={selectionMode ? isSelected : undefined}
         onClick={handleRowPlay}
         className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left"
       >
+        {selectionMode && (
+          <span
+            aria-hidden="true"
+            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] border transition-colors ${
+              isSelected
+                ? 'border-[#D4AF6A] bg-[#D4AF6A] text-[#0A0A09]'
+                : 'border-[rgba(244,241,234,0.28)] bg-[#0E0D0B] text-transparent'
+            }`}
+          >
+            <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+          </span>
+        )}
         {index !== undefined && (
           <span className="flex w-6 shrink-0 items-center justify-center text-xs tabular-nums text-[#6D685E]">
             {isActive ? (
