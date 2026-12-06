@@ -302,32 +302,44 @@ jobs:
           BASE_URL="https://github.com/${REPO}/releases/download/${RELEASE_TAG}"
           PUB_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
+          export NOTES_TEXT APPIMAGE_NAME APPIMAGE_SIG EXE_NAME EXE_SIG APK_NAME APK_SHA BASE_URL PUB_DATE
+
           node -e '
             const fs = require("fs");
+            const req = (k) => {
+              const v = process.env[k];
+              if (typeof v !== "string" || !v.trim()) {
+                throw new Error(`Missing or empty env var for latest.json: ${k}`);
+              }
+              return v;
+            };
             const data = {
-              version: process.env.RELEASE_VERSION,
-              notes: process.env.NOTES_TEXT,
-              pub_date: process.env.PUB_DATE,
+              version: req("RELEASE_VERSION"),
+              notes: process.env.NOTES_TEXT || "",
+              pub_date: req("PUB_DATE"),
               platforms: {
                 "linux-x86_64": {
-                  url: `${process.env.BASE_URL}/${process.env.APPIMAGE_NAME}`,
-                  signature: process.env.APPIMAGE_SIG,
+                  url: `${req("BASE_URL")}/${req("APPIMAGE_NAME")}`,
+                  signature: req("APPIMAGE_SIG"),
                 },
                 "windows-x86_64": {
-                  url: `${process.env.BASE_URL}/${process.env.EXE_NAME}`,
-                  signature: process.env.EXE_SIG,
+                  url: `${req("BASE_URL")}/${req("EXE_NAME")}`,
+                  signature: req("EXE_SIG"),
                 },
                 "android-aarch64": {
-                  url: `${process.env.BASE_URL}/${process.env.APK_NAME}`,
-                  sha256: process.env.APK_SHA,
+                  url: `${req("BASE_URL")}/${req("APK_NAME")}`,
+                  sha256: req("APK_SHA"),
                 },
               },
             };
             fs.writeFileSync("final-release/latest.json", JSON.stringify(data, null, 2) + "\n");
           '
+          cat final-release/latest.json
 
           echo "$NOTES_TEXT" > "$RUNNER_TEMP/notes.md"
           gh release create "$RELEASE_TAG" final-release/* \
+            --repo "$REPO" \
+            --target "$GITHUB_SHA" \
             --title "AGMusic ${RELEASE_TAG}" \
             --notes-file "$RUNNER_TEMP/notes.md" \
             --latest
