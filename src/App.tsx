@@ -32,7 +32,7 @@ declare global {
 
 /** Root adaptive application shell switching cleanly between Desktop and Mobile layouts. */
 export function App() {
-  const { isMobileLayout, isAndroid } = usePlatform();
+  const { isMobileLayout, isAndroid, isLinuxDesktop } = usePlatform();
 
   const activeTab = useNavigationStore((s) => s.activeTab);
   const detailRoute = useNavigationStore((s) => s.detailRoute);
@@ -246,10 +246,10 @@ export function App() {
   }
 
   return (
-    <div className="pt-safe flex h-dvh flex-col overflow-hidden bg-page text-fg">
+    <div className="pt-safe flex h-dvh flex-col overflow-hidden bg-zinc-950 text-zinc-100">
       {!inTauri && (
-        <div className="flex items-center gap-2 border-b border-accent/30 bg-accent/15 px-4 py-2 text-xs text-accent">
-          <Info className="h-4 w-4 shrink-0 text-accent" />
+        <div className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-200">
+          <Info className="h-4 w-4 shrink-0 text-amber-400" />
           <span>
             Browser preview mode: Tauri native IPC is unavailable. Launch via{' '}
             <code className="rounded bg-black/30 px-1 py-0.5 font-mono">
@@ -289,25 +289,30 @@ export function App() {
           />
         )}
 
-        <main className="min-w-0 flex-1 overflow-y-auto">
+        <main className="min-w-0 flex-1 overflow-y-auto bg-gradient-to-b from-zinc-900/40 to-zinc-950">
           {isMobileLayout && (
-            <header className="pt-1 px-4 pb-1">
-              <span className="t-title text-lg text-fg">AGMusic</span>
+            <header className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+              <span className="text-base font-semibold tracking-tight text-zinc-100">
+                AGMusic
+              </span>
+              <span className="rounded-full bg-zinc-900 px-2.5 py-0.5 text-[11px] text-zinc-400">
+                {isAndroid ? 'Android' : isLinuxDesktop ? 'Linux' : 'Desktop'}
+              </span>
             </header>
           )}
 
           {offlineMode && (
-            <div className="flex items-center justify-between gap-2 border-b border-accent/30 bg-accent/15 px-4 py-2 text-xs text-accent">
+            <div className="flex items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-200">
               <span className="flex items-center gap-2 truncate">
-                <WifiOff className="h-3.5 w-3.5 shrink-0 text-accent" />
+                <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-400" />
                 <span className="truncate">
-                  Offline mode: playing downloaded tracks only
+                  Offline-Only Mode — playing downloaded tracks only
                 </span>
               </span>
               <button
                 type="button"
                 onClick={() => void setOfflineMode(false)}
-                className="shrink-0 rounded-md border border-line px-2.5 py-1 text-xs font-medium text-fg hover:bg-hover"
+                className="shrink-0 rounded-lg bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-500/30"
               >
                 Go Online
               </button>
@@ -315,9 +320,9 @@ export function App() {
           )}
 
           {updateInfo?.available && !updateDismissed && (
-            <div className="flex items-center justify-between gap-3 border-b border-accent/30 bg-accent/15 px-4 py-2 text-xs text-accent">
+            <div className="flex items-center justify-between gap-3 border-b border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-100">
               <span className="flex min-w-0 items-center gap-2">
-                <ArrowUpCircle className="h-4 w-4 shrink-0 text-accent" />
+                <ArrowUpCircle className="h-4 w-4 shrink-0 text-emerald-400" />
                 <span className="truncate">
                   AGMusic v{updateInfo.latestVersion ?? 'latest'} is available
                   (current v{updateInfo.currentVersion})
@@ -328,18 +333,18 @@ export function App() {
                   type="button"
                   disabled={updateInstalling}
                   onClick={() => void installUpdate()}
-                  className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-page transition disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50"
                 >
                   {updateInstalling && (
                     <Loader2 className="h-3 w-3 animate-spin" />
                   )}
-                  <span>{updateInstalling ? 'Updating' : 'Update now'}</span>
+                  <span>{updateInstalling ? 'Updating...' : 'Update Now'}</span>
                 </button>
                 <button
                   type="button"
                   aria-label="Dismiss update banner"
                   onClick={dismissUpdateBanner}
-                  className="rounded-md p-1 text-muted hover:text-fg"
+                  className="rounded p-1 text-emerald-200 hover:bg-emerald-500/20"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>

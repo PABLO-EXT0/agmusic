@@ -404,7 +404,6 @@ fn build_snapshot(actor: &AudioActorState) -> BackendPlaybackSnapshot {
         is_playing,
         ended,
         pending_action: None,
-        error: None,
     }
 }
 
@@ -520,17 +519,6 @@ pub struct SymphoniaSource {
     total_duration: Option<Duration>,
 }
 
-/// Symphonia's default codecs plus our Opus decoder (Symphonia 0.5 has none).
-fn codec_registry() -> &'static symphonia::core::codecs::CodecRegistry {
-    static REG: std::sync::OnceLock<symphonia::core::codecs::CodecRegistry> = std::sync::OnceLock::new();
-    REG.get_or_init(|| {
-        let mut reg = symphonia::core::codecs::CodecRegistry::new();
-        symphonia::default::register_enabled_codecs(&mut reg);
-        reg.register_all::<super::opus_codec::OpusSymphoniaDecoder>();
-        reg
-    })
-}
-
 impl SymphoniaSource {
     /// Probes and opens `media` as a float-32 `rodio::Source` using `symphonia`.
     pub fn new(media: Box<dyn MediaSource>, ext_hint: Option<&str>) -> AppResult<Self> {
@@ -566,7 +554,7 @@ impl SymphoniaSource {
             Duration::from_secs(t.seconds) + Duration::from_nanos((t.frac * 1e9) as u64)
         });
 
-        let mut decoder = codec_registry()
+        let mut decoder = symphonia::default::get_codecs()
             .make(&codec_params, &DecoderOptions::default())
             .map_err(|err| AppError::Audio(format!("unsupported audio codec: {err}")))?;
 

@@ -1,4 +1,5 @@
 import {
+  ChevronUp,
   Heart,
   Loader2,
   MicVocal,
@@ -21,7 +22,6 @@ import { usePlayerStore } from '../../stores/usePlayerStore';
 import { mediaKey } from '../../stores/utils';
 import { triggerHaptic } from '../../utils/haptics';
 import { formatDurationMs } from './format';
-import { rangeFill } from './ui';
 
 const MINI_SWIPE_THRESHOLD_PX = 60;
 
@@ -156,155 +156,101 @@ export function PlayerBar() {
 
   const trackInfoContent = (
     <>
-      <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-md bg-raised ring-1 ring-line md:h-14 md:w-14">
+      <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-zinc-800">
         {track?.artworkUrl ? (
-          <img src={track.artworkUrl} alt="" className="h-full w-full object-cover" />
+          <img
+            src={track.artworkUrl}
+            alt={track.title}
+            className="h-full w-full object-cover"
+          />
         ) : (
-          <Music2 className="h-5 w-5 text-muted" strokeWidth={1.5} />
+          <Music2 className="h-5 w-5 text-zinc-500" />
         )}
       </div>
+
       <div className="min-w-0 flex-1 text-left">
-        <p className="truncate text-sm font-medium text-fg">
+        <p className="truncate text-sm font-semibold text-zinc-100">
           {track ? track.title : 'Nothing playing'}
         </p>
-        <p className="truncate text-xs text-muted">
-          {track ? track.artists.join(', ') : 'Pick a track to start'}
+        <p className="truncate text-xs text-zinc-400">
+          {track ? track.artists.join(', ') : 'Select a track to start playback'}
         </p>
-        {stream && !isMobileLayout && (
-          <p className="num mt-0.5 truncate text-[11px] text-muted">
-            {stream.mimeType.replace('audio/', '')} · {stream.bitrate} kbps · {stream.resolverPluginId}
-          </p>
+        {stream && (
+          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+            <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-300">
+              {stream.resolverPluginId} · {stream.mimeType} · {stream.bitrate} kbps
+            </span>
+          </div>
         )}
       </div>
     </>
   );
 
-  const playButton = (
-    <button
-      type="button"
-      aria-label={isPlaying ? 'Pause' : 'Play'}
-      onClick={() => {
-        triggerHaptic('medium');
-        void togglePlayPause();
-      }}
-      disabled={!track && playback.queue.length === 0}
-      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent text-page disabled:opacity-40"
-    >
-      {isLoading ? (
-        <Loader2 className="h-5 w-5 animate-spin" />
-      ) : isPlaying ? (
-        <Pause className="h-5 w-5 fill-current" />
-      ) : (
-        <Play className="h-5 w-5 translate-x-0.5 fill-current" />
-      )}
-    </button>
-  );
+  return (
+    <footer className="border-t border-white/10 bg-zinc-950/95 px-3 py-2.5 backdrop-blur-md md:px-5 md:py-3">
+      <div className="mx-auto flex max-w-7xl flex-col gap-2.5 md:grid md:grid-cols-[1fr_1.4fr_1fr] md:items-center md:gap-4">
+        {/* Track metadata & resolved stream badge */}
+        <div className="flex min-w-0 items-center justify-between gap-3">
+          {isMobileLayout ? (
+            <button
+              type="button"
+              aria-label="Open now playing"
+              onTouchStart={handleMiniTouchStart}
+              onTouchMove={handleMiniTouchMove}
+              onTouchEnd={handleMiniTouchEnd}
+              onTouchCancel={handleMiniTouchCancel}
+              onClick={() => {
+                if (suppressOpenClickRef.current) {
+                  suppressOpenClickRef.current = false;
+                  return;
+                }
+                openNowPlaying();
+              }}
+              style={{
+                transform:
+                  swipeOffsetX !== 0 ? `translateX(${swipeOffsetX}px)` : undefined,
+                transition: swipeOffsetX !== 0 ? 'none' : 'transform 180ms ease-out',
+              }}
+              className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-0.5 pr-1 text-left transition active:bg-zinc-900"
+            >
+              {trackInfoContent}
+              <ChevronUp className="h-4 w-4 shrink-0 text-zinc-400" />
+            </button>
+          ) : (
+            <div className="flex min-w-0 items-center gap-3">
+              {trackInfoContent}
+            </div>
+          )}
 
-  const ctl = 'flex h-9 w-9 items-center justify-center rounded-lg transition-colors';
-
-  /* Mobile: one slim row, progress as a hairline on top of the bar. */
-  if (isMobileLayout) {
-    return (
-      <footer className="relative border-t border-line bg-panel">
-        <div
-          aria-hidden
-          className="absolute inset-x-0 top-0 h-0.5 bg-line"
-        >
-          <div
-            className="h-full bg-accent"
-            style={{ width: `${durationMs ? (positionMs / durationMs) * 100 : 0}%` }}
-          />
-        </div>
-        <div className="flex items-center gap-1 px-3 py-2">
-          <button
-            type="button"
-            aria-label="Open now playing"
-            onTouchStart={handleMiniTouchStart}
-            onTouchMove={handleMiniTouchMove}
-            onTouchEnd={handleMiniTouchEnd}
-            onTouchCancel={handleMiniTouchCancel}
-            onClick={() => {
-              if (suppressOpenClickRef.current) {
-                suppressOpenClickRef.current = false;
-                return;
-              }
-              openNowPlaying();
-            }}
-            style={{
-              transform: swipeOffsetX !== 0 ? `translateX(${swipeOffsetX}px)` : undefined,
-              transition: swipeOffsetX !== 0 ? 'none' : 'transform 180ms ease-out',
-            }}
-            className="flex min-w-0 flex-1 items-center gap-3 text-left"
-          >
-            {trackInfoContent}
-          </button>
-          {track && (
+          {isMobileLayout && track && (
             <button
               type="button"
               aria-label="Open lyrics"
               onClick={() => void fetchLyrics(track)}
-              className={`${ctl} text-muted hover:text-fg`}
+              className="rounded-lg p-2 text-zinc-400 hover:bg-zinc-800 hover:text-emerald-300"
             >
-              <MicVocal className="h-4 w-4" strokeWidth={1.5} />
-            </button>
-          )}
-          {playButton}
-          <button
-            type="button"
-            aria-label="Next track"
-            onClick={() => {
-              triggerHaptic('light');
-              void next();
-            }}
-            disabled={!track && playback.queue.length === 0}
-            className={`${ctl} text-fg disabled:opacity-40`}
-          >
-            <SkipForward className="h-5 w-5 fill-current" />
-          </button>
-        </div>
-      </footer>
-    );
-  }
-
-  return (
-    <footer className="border-t border-line bg-panel px-5 py-3">
-      <div className="mx-auto grid max-w-[1600px] grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1fr)] items-center gap-6">
-        {/* Track */}
-        <div className="flex min-w-0 items-center gap-1">
-          <button
-            type="button"
-            aria-label="Open full player"
-            disabled={!track}
-            onClick={openNowPlaying}
-            className="flex min-w-0 flex-1 items-center gap-3 rounded-lg p-1 text-left enabled:hover:bg-hover"
-          >
-            {trackInfoContent}
-          </button>
-          {track && (
-            <button
-              type="button"
-              aria-label={isLiked ? 'Unlike track' : 'Like track'}
-              aria-pressed={isLiked}
-              onClick={() => void toggleLike(track)}
-              className={`${ctl} ${isLiked ? 'text-accent' : 'text-muted hover:text-fg'}`}
-            >
-              <Heart className={`h-4 w-4 ${isLiked ? 'fill-current' : ''}`} strokeWidth={1.5} />
+              <MicVocal className="h-4 w-4" />
             </button>
           )}
         </div>
 
-        {/* Transport + scrubber */}
-        <div className="flex flex-col items-center gap-1">
-          <div className="flex items-center gap-2">
+        {/* Transport & seek slider */}
+        <div className="flex flex-col items-center gap-1.5">
+          <div className="flex items-center gap-2 sm:gap-3">
             <button
               type="button"
               aria-label="Toggle shuffle"
               aria-pressed={playback.shuffle}
               onClick={() => void toggleShuffle()}
-              className={`${ctl} ${playback.shuffle ? 'text-accent' : 'text-muted hover:text-fg'}`}
+              className={`rounded-lg p-2 transition ${
+                playback.shuffle
+                  ? 'text-emerald-400'
+                  : 'text-zinc-400 hover:text-zinc-100'
+              }`}
             >
-              <Shuffle className="h-4 w-4" strokeWidth={1.5} />
+              <Shuffle className="h-4 w-4" />
             </button>
+
             <button
               type="button"
               aria-label="Previous track"
@@ -313,11 +259,30 @@ export function PlayerBar() {
                 void prev();
               }}
               disabled={!track}
-              className={`${ctl} text-fg hover:bg-hover disabled:opacity-40`}
+              className="rounded-lg p-2 text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-40"
             >
               <SkipBack className="h-4 w-4 fill-current" />
             </button>
-            {playButton}
+
+            <button
+              type="button"
+              aria-label={isPlaying ? 'Pause' : 'Play'}
+              onClick={() => {
+                triggerHaptic('medium');
+                void togglePlayPause();
+              }}
+              disabled={!track && playback.queue.length === 0}
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-500 text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
+            >
+              {isLoading ? (
+                <Loader2 className="h-5 w-5 animate-spin" />
+              ) : isPlaying ? (
+                <Pause className="h-5 w-5 fill-current" />
+              ) : (
+                <Play className="h-5 w-5 translate-x-0.5 fill-current" />
+              )}
+            </button>
+
             <button
               type="button"
               aria-label="Next track"
@@ -326,77 +291,102 @@ export function PlayerBar() {
                 void next();
               }}
               disabled={!track && playback.queue.length === 0}
-              className={`${ctl} text-fg hover:bg-hover disabled:opacity-40`}
+              className="rounded-lg p-2 text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-40"
             >
               <SkipForward className="h-4 w-4 fill-current" />
             </button>
+
             <button
               type="button"
               aria-label={`Repeat mode: ${playback.repeatMode}`}
               onClick={() => void cycleRepeatMode()}
-              className={`${ctl} ${playback.repeatMode !== 'off' ? 'text-accent' : 'text-muted hover:text-fg'}`}
+              className={`rounded-lg p-2 transition ${
+                playback.repeatMode !== 'off'
+                  ? 'text-emerald-400'
+                  : 'text-zinc-400 hover:text-zinc-100'
+              }`}
             >
               {playback.repeatMode === 'one' ? (
-                <Repeat1 className="h-4 w-4" strokeWidth={1.5} />
+                <Repeat1 className="h-4 w-4" />
               ) : (
-                <Repeat className="h-4 w-4" strokeWidth={1.5} />
+                <Repeat className="h-4 w-4" />
               )}
             </button>
           </div>
 
-          <div className="flex w-full max-w-xl items-center gap-3">
-            <span className="num w-10 text-right text-xs text-muted">{formatDurationMs(positionMs)}</span>
+          <div className="flex w-full items-center gap-2">
+            <span className="w-10 text-right font-mono text-[11px] text-zinc-400">
+              {formatDurationMs(positionMs)}
+            </span>
             <input
               type="range"
               aria-label="Seek playback position"
               min={0}
               max={durationMs || 100}
               value={durationMs ? positionMs : 0}
-              style={rangeFill(durationMs ? positionMs : 0, durationMs || 100)}
               disabled={!track || durationMs === 0}
               onChange={(e) => void seek(Number(e.target.value))}
-              className="w-full"
+              className="h-1.5 w-full cursor-pointer accent-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
             />
-            <span className="num w-10 text-xs text-muted">{formatDurationMs(durationMs)}</span>
+            <span className="w-10 font-mono text-[11px] text-zinc-400">
+              {formatDurationMs(durationMs)}
+            </span>
           </div>
         </div>
 
-        {/* Lyrics + volume */}
-        <div className="flex items-center justify-end gap-1">
-          {track && (
+        {/* Desktop like, lyrics & volume actions */}
+        {!isMobileLayout && (
+          <div className="flex items-center justify-end gap-2">
+            {track && (
+              <>
+                <button
+                  type="button"
+                  aria-label={isLiked ? 'Unlike track' : 'Like track'}
+                  aria-pressed={isLiked}
+                  onClick={() => void toggleLike(track)}
+                  className={`rounded-lg p-2 transition hover:bg-zinc-800 ${
+                    isLiked ? 'text-rose-500' : 'text-zinc-400 hover:text-rose-400'
+                  }`}
+                >
+                  <Heart className={`h-4 w-4 ${isLiked ? 'fill-current' : ''}`} />
+                </button>
+
+                <button
+                  type="button"
+                  aria-label="Open lyrics"
+                  onClick={() => void fetchLyrics(track)}
+                  className="rounded-lg p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-emerald-300"
+                >
+                  <MicVocal className="h-4 w-4" />
+                </button>
+              </>
+            )}
+
             <button
               type="button"
-              aria-label="Open lyrics"
-              onClick={() => void fetchLyrics(track)}
-              className={`${ctl} text-muted hover:bg-hover hover:text-fg`}
+              aria-label={playback.volume === 0 ? 'Unmute' : 'Mute'}
+              onClick={() => void changeVolume(playback.volume === 0 ? 0.8 : 0)}
+              className="rounded-lg p-1.5 text-zinc-400 transition hover:text-zinc-100"
             >
-              <MicVocal className="h-4 w-4" strokeWidth={1.5} />
+              {playback.volume === 0 ? (
+                <VolumeX className="h-4 w-4" />
+              ) : (
+                <Volume2 className="h-4 w-4" />
+              )}
             </button>
-          )}
-          <button
-            type="button"
-            aria-label={playback.volume === 0 ? 'Unmute' : 'Mute'}
-            onClick={() => void changeVolume(playback.volume === 0 ? 0.8 : 0)}
-            className={`${ctl} text-muted hover:text-fg`}
-          >
-            {playback.volume === 0 ? (
-              <VolumeX className="h-4 w-4" strokeWidth={1.5} />
-            ) : (
-              <Volume2 className="h-4 w-4" strokeWidth={1.5} />
-            )}
-          </button>
-          <input
-            type="range"
-            aria-label="Volume"
-            min={0}
-            max={1}
-            step={0.01}
-            value={playback.volume}
-            style={rangeFill(playback.volume, 1)}
-            onChange={(e) => void changeVolume(Number(e.target.value))}
-            className="w-28"
-          />
-        </div>
+
+            <input
+              type="range"
+              aria-label="Volume"
+              min={0}
+              max={1}
+              step={0.01}
+              value={playback.volume}
+              onChange={(e) => void changeVolume(Number(e.target.value))}
+              className="h-1.5 w-24 cursor-pointer accent-emerald-500"
+            />
+          </div>
+        )}
       </div>
     </footer>
   );

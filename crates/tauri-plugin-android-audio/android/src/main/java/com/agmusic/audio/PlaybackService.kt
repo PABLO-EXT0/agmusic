@@ -59,8 +59,6 @@ object StreamHeadersStore {
 object PlaybackBridgeState {
     val audioSessionId = AtomicInteger(C.AUDIO_SESSION_ID_UNSET)
     val pendingAction = AtomicReference<String?>(null)
-    /** Last ExoPlayer error for the current item (sticky until the next load) so Rust can recover/surface it. */
-    val lastError = AtomicReference<String?>(null)
     val normalizationEnabled = AtomicBoolean(false)
     private var loudnessEnhancer: LoudnessEnhancer? = null
 
@@ -353,10 +351,6 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 Log.e(TAG, "ExoPlayer error: ${error.errorCodeName} - ${error.message}", error)
-                // Include the cause text so "Response code: 403" reaches Rust's auth-error detection.
-                PlaybackBridgeState.lastError.set(
-                    "${error.errorCodeName}: ${error.message} ${error.cause?.message ?: ""}".trim()
-                )
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {

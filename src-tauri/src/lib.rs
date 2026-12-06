@@ -15,7 +15,7 @@ use crate::audio::{start_background_monitor, AudioBackend, PlaybackController};
 use crate::audio::AndroidAudioBackend;
 #[cfg(not(target_os = "android"))]
 use crate::audio::DesktopAudioBackend;
-use crate::core::{VideoProxy, CloudSyncManager, Database, DownloadManager, FileSecretStore, SecretStore};
+use crate::core::{CloudSyncManager, Database, DownloadManager, FileSecretStore, SecretStore};
 use crate::plugins::PluginHost;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -30,7 +30,6 @@ pub struct AppState {
     pub downloads: Arc<DownloadManager>,
     pub sync: Arc<CloudSyncManager>,
     pub ytmusic: Arc<YtMusicPlugin>,
-    pub video_proxy: Arc<VideoProxy>,
     #[cfg(not(target_os = "android"))]
     pub desktop_audio: Arc<DesktopAudioBackend>,
 }
@@ -114,7 +113,6 @@ pub fn run() {
                 downloads,
                 sync,
                 ytmusic,
-                video_proxy: Arc::new(tauri::async_runtime::block_on(VideoProxy::start())?),
                 #[cfg(not(target_os = "android"))]
                 desktop_audio,
             });
@@ -152,7 +150,6 @@ pub fn run() {
             commands::playback::clear_queue,
             commands::playback::set_playback_speed,
             commands::playback::set_normalization,
-            commands::playback::resolve_video_stream,
             commands::playback::set_sleep_timer,
             commands::playback::get_sleep_timer,
             commands::playback::open_equalizer,

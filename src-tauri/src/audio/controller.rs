@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -22,7 +22,6 @@ const SESSION_SAVE_INTERVAL: Duration = Duration::from_secs(5);
 const BACKEND_SYNC_CACHE_MS: Duration = Duration::from_millis(1_500);
 const SETTING_AUTOPLAY: &str = "autoplay";
 const PLAYBACK_403_MAX_RETRIES: usize = 3;
-const MID_STREAM_MAX_RECOVERIES: u32 = 3;
 const PLAYBACK_403_RETRY_BACKOFFS_MS: [u64; 3] = [250, 700, 1_500];
 
 /// Live playback state snapshot returned by [`AudioBackend::get_snapshot`].
@@ -33,8 +32,6 @@ pub struct BackendPlaybackSnapshot {
     pub is_playing: bool,
     pub ended: bool,
     pub pending_action: Option<String>,
-    /// Native player error for the current item (Android ExoPlayer); None when healthy.
-    pub error: Option<String>,
 }
 
 /// Sleep timer scheduling mode.
@@ -205,8 +202,6 @@ pub struct PlaybackController {
     sleep_timer: RwLock<SleepTimerInner>,
     last_session_save: RwLock<Option<Instant>>,
     last_backend_sync: RwLock<Option<Instant>>,
-    /// Mid-stream recoveries used for the current track (reset on every new play).
-    stream_recoveries: AtomicU32,
     play_generation: AtomicU64,
 }
 
@@ -224,7 +219,6 @@ impl PlaybackController {
             sleep_timer: RwLock::new(SleepTimerInner::default()),
             last_session_save: RwLock::new(None),
             last_backend_sync: RwLock::new(None),
-            stream_recoveries: AtomicU32::new(0),
             play_generation: AtomicU64::new(0),
         }
     }
@@ -776,10 +770,6 @@ impl PlaybackController {
             if let Ok(mut sync_guard) = self.last_backend_sync.write() {
                 *sync_guard = Some(Instant::now());
             }
-            if let Some(err) = snap.error.as_deref() {
-                self.recover_stream_error(err, snap.position_ms).await;
-                return;
-            }
             match snap.pending_action.as_deref() {
                 Some("next") => {
                     let _ = self.next_track().await;
@@ -921,7 +911,6 @@ impl PlaybackController {
         quality: Option<StreamQuality>,
     ) -> AppResult<PlaybackState> {
         let my_gen = self.play_generation.fetch_add(1, Ordering::SeqCst) + 1;
-        self.stream_recoveries.store(0, Ordering::SeqCst);
         let track = {
             let mut guard = self
                 .state
@@ -1073,9 +1062,14 @@ impl PlaybackController {
     }
 
     fn prefetch_next_track(&self, current_index: usize, quality: StreamQuality) {
-        // Skip when offline or Data Saver is on (setting is owned by the Data Saver feature).
-        let on = |key: &str| self.db.get_setting(key).ok().flatten().as_deref() == Some("true");
-        if on("offline_mode") || on("data_saver") {
+        if self
+            .db
+            .get_setting("offline_mode")
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("true")
+        {
             return;
         }
 
@@ -1147,51 +1141,6 @@ impl PlaybackController {
                         .await;
                 }
             });
-        }
-    }
-
-    /// Native player died mid-stream (e.g. signed URL expired/403 at ~1:00): re-resolve and resume
-    /// at `position_ms`, up to [`MID_STREAM_MAX_RECOVERIES`] times, then surface the error to the UI.
-    async fn recover_stream_error(&self, native_err: &str, position_ms: u64) {
-        let (track, quality, gen) = {
-            let Ok(guard) = self.state.read() else { return };
-            let Some(track) = guard.current_track.clone() else { return };
-            if !matches!(guard.status, PlaybackStatus::Playing | PlaybackStatus::Paused) {
-                return;
-            }
-            let is_offline = guard.current_stream.as_ref().is_some_and(|s| s.resolver_plugin_id == "offline");
-            if is_offline {
-                drop(guard);
-                self.record_error(format!("Playback error: {native_err}"));
-                return;
-            }
-            (track, StreamQuality::default(), self.play_generation.load(Ordering::SeqCst))
-        };
-        let attempt = self.stream_recoveries.fetch_add(1, Ordering::SeqCst);
-        if attempt >= MID_STREAM_MAX_RECOVERIES {
-            self.record_error(format!("Playback error: {native_err}"));
-            return;
-        }
-        warn!(track_id = %track.id, attempt = attempt + 1, error = native_err, "native player error mid-stream; re-resolving and resuming");
-        self.plugin_host.notify_stream_rejected(&track.plugin_id, &track.id).await;
-        let result: AppResult<()> = async {
-            let stream = self.plugin_host.resolve_stream(&track, quality).await?;
-            if self.play_generation.load(Ordering::SeqCst) != gen {
-                return Ok(());
-            }
-            self.backend.load_and_play(&track, &stream).await?;
-            if position_ms > 0 {
-                self.backend.seek(position_ms).await?;
-            }
-            if let Ok(mut guard) = self.state.write() {
-                guard.status = PlaybackStatus::Playing;
-                guard.current_stream = Some(stream);
-            }
-            Ok(())
-        }
-        .await;
-        if let Err(err) = result {
-            self.record_error(err.to_string());
         }
     }
 
@@ -1566,7 +1515,6 @@ mod tests {
                 is_playing: true,
                 ended: false,
                 pending_action: None,
-                error: None,
             })),
             db,
         );
@@ -1774,7 +1722,6 @@ mod tests {
             is_playing: true,
             ended: false,
             pending_action: None,
-            error: None,
         }));
         let ctrl = PlaybackController::new(host, backend.clone(), db);
         ctrl.play_track(t1.clone(), Some(vec![t1]), None)
@@ -1790,7 +1737,6 @@ mod tests {
             is_playing: false,
             ended: true,
             pending_action: None,
-            error: None,
         });
         ctrl.tick_monitor().await;
         assert_eq!(ctrl.get_state().unwrap().status, PlaybackStatus::Paused);
@@ -1804,7 +1750,6 @@ mod tests {
             is_playing: false,
             ended: true,
             pending_action: None,
-            error: None,
         });
         ctrl.tick_monitor().await;
         let after_autoplay = ctrl.get_state().unwrap();

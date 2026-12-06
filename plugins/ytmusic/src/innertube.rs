@@ -455,28 +455,6 @@ impl InnerTubeClient {
         }
     }
 
-    /// Resolves a muxed audio+video MP4 URL for the Song/Video switch (the `AudioStream` type is
-    /// reused: it already carries url, mime, expiry and the User-Agent the CDN expects).
-    pub(crate) async fn resolve_video_stream(&self, video_id: &str) -> PluginResult<AudioStream> {
-        let cookie = self.cookie.read().await.clone();
-        let vd = self.visitor_data.read().await.clone();
-        let (res, _) = race_clients_with(
-            &self.http,
-            video_id,
-            StreamQuality::High,
-            vd,
-            cookie.as_deref(),
-            pick_video_stream,
-        )
-        .await;
-        if res.is_ok() || cookie.is_none() {
-            return res;
-        }
-        race_clients_with(&self.http, video_id, StreamQuality::High, None, None, pick_video_stream)
-            .await
-            .0
-    }
-
     async fn post_web_remix(&self, url: &str, body: &Value) -> PluginResult<Value> {
         let cookie = self.cookie.read().await.clone();
         let request = self
@@ -542,26 +520,12 @@ fn apply_cookie_auth(
     request
 }
 
-/// Maps a raw `/player` payload to a stream; lets audio and video resolution share the client race.
-type PayloadPicker = fn(&Value, &PlayerClientProfile, &str, StreamQuality) -> PluginResult<AudioStream>;
-
 async fn race_player_clients(
     http: &Client,
     video_id: &str,
     quality: StreamQuality,
     cached_visitor_data: Option<String>,
     cookie: Option<&str>,
-) -> (PluginResult<AudioStream>, Option<String>) {
-    race_clients_with(http, video_id, quality, cached_visitor_data, cookie, pick_audio_stream).await
-}
-
-async fn race_clients_with(
-    http: &Client,
-    video_id: &str,
-    quality: StreamQuality,
-    cached_visitor_data: Option<String>,
-    cookie: Option<&str>,
-    pick: PayloadPicker,
 ) -> (PluginResult<AudioStream>, Option<String>) {
     let mut set = tokio::task::JoinSet::new();
     for profile in PLAYER_CLIENTS {
@@ -581,7 +545,6 @@ async fn race_clients_with(
                 quality,
                 used_vd.as_deref(),
                 ck.as_deref(),
-                pick,
             )
             .await;
             (profile.name, res, used_vd)
@@ -668,7 +631,6 @@ async fn fetch_profile_stream(
     quality: StreamQuality,
     visitor_data: Option<&str>,
     cookie: Option<&str>,
-    pick: PayloadPicker,
 ) -> PluginResult<AudioStream> {
     let body = build_player_request_body(video_id, profile, visitor_data);
     let mut request = http
@@ -690,16 +652,7 @@ async fn fetch_profile_stream(
         .map_err(|err| PluginError::Network(format!("InnerTube player request failed: {err}")))?;
 
     let payload = parse_http_json(response).await?;
-    pick(&payload, profile, video_id, quality)
-}
-
-fn pick_audio_stream(
-    payload: &Value,
-    profile: &PlayerClientProfile,
-    video_id: &str,
-    quality: StreamQuality,
-) -> PluginResult<AudioStream> {
-    let formats = extract_adaptive_audio_formats(payload);
+    let formats = extract_adaptive_audio_formats(&payload);
     let selected = select_best_audio_format(&formats, quality).ok_or_else(|| {
         let reason = payload
             .pointer("/playabilityStatus/reason")
@@ -710,89 +663,21 @@ fn pick_audio_stream(
             profile.name
         ))
     })?;
-    Ok(build_stream(selected.url.clone(), selected.mime_type.clone(), selected.bitrate_bps, profile, video_id))
-}
 
-/// Picks the video for the muted Song/Video view. Prefers adaptive video-only H.264 MP4 <= 480p
-/// (itag 134/135): the muxed itag 18/22 URLs return 403 without a PO token, adaptive ones do not.
-/// Falls back to muxed MP4 from `streamingData.formats`.
-pub(crate) fn pick_muxed_video_format(payload: &Value) -> Option<(String, String, u32)> {
-    let adaptive = payload
-        .pointer("/streamingData/adaptiveFormats")
-        .and_then(Value::as_array)
-        .and_then(|fs| {
-            fs.iter()
-                .filter_map(|f| {
-                    let mime = f.get("mimeType").and_then(Value::as_str)?;
-                    let url = f.get("url").and_then(Value::as_str).filter(|u| !u.is_empty())?;
-                    let height = f.get("height").and_then(Value::as_u64).unwrap_or(0);
-                    if !mime.starts_with("video/mp4") || !mime.contains("avc1") || mime.contains("mp4a") || height > 480 {
-                        return None;
-                    }
-                    let bitrate = f.get("bitrate").and_then(Value::as_u64).unwrap_or(0) as u32;
-                    Some((height, url.to_string(), mime.to_string(), bitrate))
-                })
-                .max_by_key(|(height, ..)| *height)
-                .map(|(_, url, mime, bitrate)| (url, mime, bitrate))
-        });
-    if adaptive.is_some() {
-        return adaptive;
-    }
-    payload
-        .pointer("/streamingData/formats")
-        .and_then(Value::as_array)?
-        .iter()
-        .filter_map(|f| {
-            let mime = f.get("mimeType").and_then(Value::as_str)?;
-            let url = f.get("url").and_then(Value::as_str).filter(|u| !u.is_empty())?;
-            // Muxed = "video/mp4; codecs=\"avc1..., mp4a...\""; the WebView plays H.264/AAC everywhere.
-            if !mime.starts_with("video/mp4") || !mime.contains("mp4a") {
-                return None;
-            }
-            let height = f.get("height").and_then(Value::as_u64).unwrap_or(0);
-            let bitrate = f.get("bitrate").and_then(Value::as_u64).unwrap_or(0) as u32;
-            Some((height, url.to_string(), mime.to_string(), bitrate))
-        })
-        .max_by_key(|(height, ..)| *height)
-        .map(|(_, url, mime, bitrate)| (url, mime, bitrate))
-}
-
-fn pick_video_stream(
-    payload: &Value,
-    profile: &PlayerClientProfile,
-    video_id: &str,
-    _quality: StreamQuality,
-) -> PluginResult<AudioStream> {
-    let (url, mime, bitrate) = pick_muxed_video_format(payload).ok_or_else(|| {
-        PluginError::NotFound(format!(
-            "client `{}` returned no muxed video stream for `{video_id}`",
-            profile.name
-        ))
-    })?;
-    Ok(build_stream(url, mime, bitrate, profile, video_id))
-}
-
-fn build_stream(
-    url: String,
-    mime_type: String,
-    bitrate_bps: u32,
-    profile: &PlayerClientProfile,
-    video_id: &str,
-) -> AudioStream {
-    let expires_at = extract_expire_timestamp(&url)
+    let expires_at = extract_expire_timestamp(&selected.url)
         .or_else(|| Some(Utc::now().timestamp() + DEFAULT_STREAM_TTL_SECONDS));
     let mut headers = HashMap::new();
     headers.insert("User-Agent".to_string(), profile.user_agent.to_string());
 
-    AudioStream {
-        url,
-        mime_type,
-        bitrate: bps_to_kbps(bitrate_bps),
+    Ok(AudioStream {
+        url: selected.url.clone(),
+        mime_type: selected.mime_type.clone(),
+        bitrate: bps_to_kbps(selected.bitrate_bps),
         expires_at,
         headers: Some(headers),
         resolver_plugin_id: PLUGIN_ID.to_string(),
         resolved_track_id: Some(video_id.to_string()),
-    }
+    })
 }
 
 /// Extracts `SAPISID` (or `__Secure-3PAPISID`) from a standard HTTP `Cookie` header string.
@@ -1085,12 +970,8 @@ pub(crate) fn extract_adaptive_audio_formats(payload: &Value) -> Vec<AdaptiveAud
 
 fn codec_preference_rank(mime_type: &str) -> u8 {
     let lower = mime_type.to_ascii_lowercase();
-    // Android: prefer AAC/m4a (ExoPlayer's best-tested path; the Opus/WebM stream stalled at ~1:01 on v0.1.16/17).
-    let (webm, mp4) = if cfg!(target_os = "android") { (1, 2) } else { (2, 1) };
-    if lower.starts_with("audio/webm") {
-        webm // Desktop: Opus has better quality per bit than AAC
-    } else if lower.starts_with("audio/mp4") {
-        mp4
+    if lower.starts_with("audio/mp4") || lower.starts_with("audio/webm") {
+        1
     } else {
         0
     }
@@ -1103,6 +984,22 @@ pub(crate) fn select_best_audio_format(
 ) -> Option<&AdaptiveAudioFormat> {
     if formats.is_empty() {
         return None;
+    }
+
+    #[cfg(all(not(target_os = "android"), not(test)))]
+    {
+        let mp4_formats: Vec<AdaptiveAudioFormat> = formats
+            .iter()
+            .filter(|f| f.mime_type.to_ascii_lowercase().starts_with("audio/mp4"))
+            .cloned()
+            .collect();
+        if !mp4_formats.is_empty() {
+            if let Some(best_mp4) = select_best_audio_format_inner(&mp4_formats, quality) {
+                return formats
+                    .iter()
+                    .find(|f| f.url == best_mp4.url && f.bitrate_bps == best_mp4.bitrate_bps);
+            }
+        }
     }
 
     select_best_audio_format_inner(formats, quality)
@@ -1146,12 +1043,9 @@ fn select_best_audio_format_inner(
                 })
             })
         }
-        // Echo Music's rule: Opus gets a 10 kbps head start, so 256k Opus (itag 774) beats 256k AAC (141).
-        StreamQuality::High => formats.iter().max_by_key(|f| {
-            let rank = codec_preference_rank(&f.mime_type);
-            let opus = f.mime_type.to_ascii_lowercase().starts_with("audio/webm");
-            (f.bitrate_bps + if opus && !cfg!(target_os = "android") { 10_240 } else { 0 }, rank)
-        }),
+        StreamQuality::High => formats
+            .iter()
+            .max_by_key(|f| (f.bitrate_bps, codec_preference_rank(&f.mime_type))),
     }
 }
 
@@ -1160,7 +1054,7 @@ async fn resolve_via_ytdlp(video_id: &str, cookie: Option<&str>) -> PluginResult
     let watch_url = format!("https://music.youtube.com/watch?v={video_id}");
     let mut args = vec![
         "-f".to_string(),
-        "bestaudio[acodec=opus]/bestaudio/best".to_string(),
+        "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best".to_string(),
         "-j".to_string(),
         "--no-playlist".to_string(),
         "--no-update".to_string(),
@@ -2724,26 +2618,6 @@ fn slugify(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn picks_tallest_muxed_mp4_and_skips_video_only() {
-        let payload = json!({"streamingData": {"formats": [
-            {"mimeType": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"", "url": "u18", "height": 360},
-            {"mimeType": "video/mp4; codecs=\"avc1.64001F, mp4a.40.2\"", "url": "u22", "height": 720},
-            {"mimeType": "video/mp4; codecs=\"avc1.64001F\"", "url": "vonly", "height": 1080},
-            {"mimeType": "video/webm; codecs=\"vp9, opus\"", "url": "webm", "height": 1080}
-        ]}});
-        assert_eq!(pick_muxed_video_format(&payload).map(|f| f.0), Some("u22".to_string()));
-        let adaptive = json!({"streamingData": {"formats": [
-            {"mimeType": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"", "url": "u18", "height": 360}
-        ], "adaptiveFormats": [
-            {"mimeType": "video/mp4; codecs=\"avc1.4d401e\"", "url": "a480", "height": 480},
-            {"mimeType": "video/mp4; codecs=\"avc1.64001F\"", "url": "a720", "height": 720},
-            {"mimeType": "video/webm; codecs=\"vp9\"", "url": "w", "height": 360}
-        ]}});
-        assert_eq!(pick_muxed_video_format(&adaptive).map(|f| f.0), Some("a480".to_string()));
-        assert!(pick_muxed_video_format(&json!({})).is_none());
-    }
 
     #[test]
     fn player_clients_match_2026_profiles_in_order() {

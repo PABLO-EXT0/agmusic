@@ -3,8 +3,6 @@ pub mod android;
 pub mod controller;
 #[cfg(not(target_os = "android"))]
 pub mod desktop;
-#[cfg(not(target_os = "android"))]
-mod opus_codec;
 
 #[cfg(target_os = "android")]
 pub use android::AndroidAudioBackend;

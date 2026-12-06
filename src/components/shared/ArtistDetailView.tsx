@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import {
+  ArrowLeft,
   Bookmark,
   BookmarkCheck,
   Disc,
@@ -12,9 +13,7 @@ import { useLibraryStore } from '../../stores/useLibraryStore';
 import { useNavigationStore } from '../../stores/useNavigationStore';
 import { usePlayerStore } from '../../stores/usePlayerStore';
 import type { Album, Artist } from '../../types';
-import { BackButton, DetailHeader, MediaCard, Shelf } from './Media';
 import { TrackRow } from './TrackRow';
-import { btnPrimary, btnSecondary, page, sectionTitle } from './ui';
 
 export interface ArtistDetailViewProps {
   pluginId: string;
@@ -37,18 +36,38 @@ function ReleaseGrid({
   }
 
   return (
-    <Shelf title={title}>
-      {items.map((album) => (
-        <MediaCard
-          key={`${album.pluginId}:${album.id}`}
-          title={album.title}
-          subtitle={album.releaseYear ? String(album.releaseYear) : album.artists.join(', ')}
-          artworkUrl={album.artworkUrl}
-          Fallback={Disc}
-          onOpen={() => onOpenAlbum(album)}
-        />
-      ))}
-    </Shelf>
+    <section className="space-y-3">
+      <h2 className="text-base font-semibold text-zinc-100">{title}</h2>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        {items.map((album) => (
+          <button
+            key={`${album.pluginId}:${album.id}`}
+            type="button"
+            onClick={() => onOpenAlbum(album)}
+            className="group rounded-2xl border border-white/10 bg-zinc-900/60 p-3 text-left transition hover:border-emerald-500/40 hover:bg-zinc-900"
+          >
+            <div className="mb-2.5 flex aspect-square items-center justify-center overflow-hidden rounded-xl bg-zinc-800">
+              {album.artworkUrl ? (
+                <img
+                  src={album.artworkUrl}
+                  alt={album.title}
+                  loading="lazy"
+                  className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                />
+              ) : (
+                <Disc className="h-8 w-8 text-zinc-500" />
+              )}
+            </div>
+            <p className="truncate text-sm font-medium text-zinc-100">
+              {album.title}
+            </p>
+            <p className="truncate text-xs text-zinc-400">
+              {album.releaseYear ?? album.artists.join(', ')}
+            </p>
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -90,76 +109,99 @@ export function ArtistDetailView({
   const singles = artistQuery.data?.singles ?? [];
 
   return (
-    <div className={`${page} space-y-8`}>
-      <BackButton onClick={onBack} />
+    <div className="mx-auto max-w-5xl space-y-6 p-4 md:p-6">
+      <button
+        type="button"
+        onClick={onBack}
+        className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-zinc-900 px-3.5 py-2 text-sm font-medium text-zinc-200 transition hover:bg-zinc-800"
+      >
+        <ArrowLeft className="h-4 w-4" />
+        <span>Back</span>
+      </button>
 
-      <DetailHeader
-        eyebrow="Artist"
-        title={artist?.name ?? 'Loading artist'}
-        meta={
-          artist?.followers !== undefined
-            ? `${artist.followers.toLocaleString()} followers`
-            : undefined
-        }
-        art={
-          artist?.artworkUrl ? (
-            <img src={artist.artworkUrl} alt={artist.name} className="object-cover" />
+      {/* Artist header */}
+      <div className="flex flex-col items-center gap-5 rounded-3xl border border-white/10 bg-zinc-900/60 p-5 text-center sm:flex-row sm:items-end sm:p-6 sm:text-left">
+        <div className="flex h-32 w-32 shrink-0 items-center justify-center overflow-hidden rounded-full bg-zinc-800 shadow-lg sm:h-36 sm:w-36">
+          {artist?.artworkUrl ? (
+            <img
+              src={artist.artworkUrl}
+              alt={artist.name}
+              className="h-full w-full object-cover"
+            />
           ) : (
-            <span className="flex items-center justify-center text-muted">
-              <User className="h-12 w-12" strokeWidth={1.5} />
-            </span>
-          )
-        }
-        actions={
-          <>
+            <User className="h-12 w-12 text-zinc-500" />
+          )}
+        </div>
+
+        <div className="min-w-0 flex-1 space-y-3">
+          <div className="space-y-1">
+            <p className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+              Artist
+            </p>
+            <h1 className="text-2xl font-bold tracking-tight text-zinc-100 md:text-3xl">
+              {artist?.name ?? 'Loading artist...'}
+            </h1>
+            {artist?.followers !== undefined && (
+              <p className="text-xs text-zinc-400">
+                {artist.followers.toLocaleString()} followers
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-2.5 sm:justify-start">
             <button
               type="button"
               disabled={topTracks.length === 0}
               onClick={() => void play(topTracks[0], topTracks)}
-              className={btnPrimary}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
             >
               <Play className="h-4 w-4 fill-current" />
-              <span>Play top songs</span>
+              <span>Play Top Songs</span>
             </button>
+
             {artist && (
               <button
                 type="button"
                 aria-pressed={isSaved}
                 onClick={() => void toggleSaveArtist(artist)}
-                className={btnSecondary}
+                className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium transition ${
+                  isSaved
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                    : 'border-white/10 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
+                }`}
               >
                 {isSaved ? (
-                  <BookmarkCheck className="h-4 w-4 text-accent" strokeWidth={1.5} />
+                  <BookmarkCheck className="h-4 w-4" />
                 ) : (
-                  <Bookmark className="h-4 w-4" strokeWidth={1.5} />
+                  <Bookmark className="h-4 w-4" />
                 )}
-                <span>{isSaved ? 'Saved' : 'Save'}</span>
+                <span>{isSaved ? 'Saved Artist' : 'Save Artist'}</span>
               </button>
             )}
-          </>
-        }
-      />
+          </div>
+        </div>
+      </div>
 
       {artistQuery.isLoading ? (
         <div className="space-y-3">
-          <div className="h-14 animate-pulse rounded-lg bg-panel" />
-          <div className="h-14 animate-pulse rounded-lg bg-panel" />
-          <div className="h-14 animate-pulse rounded-lg bg-panel" />
+          <div className="h-14 animate-pulse rounded-2xl bg-zinc-900/60" />
+          <div className="h-14 animate-pulse rounded-2xl bg-zinc-900/60" />
+          <div className="h-14 animate-pulse rounded-2xl bg-zinc-900/60" />
         </div>
       ) : artistQuery.isError ? (
-        <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+        <p className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
           {(artistQuery.error as Error).message}
         </p>
       ) : (
         <div className="space-y-8">
           <section className="space-y-3">
-            <h2 className={sectionTitle}>Top songs</h2>
+            <h2 className="text-base font-semibold text-zinc-100">Top Songs</h2>
             {topTracks.length === 0 ? (
-              <p className="rounded-xl border border-line px-4 py-6 text-center text-sm text-muted">
+              <p className="rounded-2xl border border-white/10 bg-zinc-900/40 px-4 py-6 text-center text-sm text-zinc-400">
                 No top songs available.
               </p>
             ) : (
-              <div className="-mx-2">
+              <div className="rounded-2xl border border-white/10 bg-zinc-900/40 p-1.5 sm:p-2">
                 {topTracks.map((track, idx) => (
                   <TrackRow
                     key={`${track.pluginId}:${track.id}:${idx}`}
@@ -179,7 +221,7 @@ export function ArtistDetailView({
           />
 
           <ReleaseGrid
-            title="Singles and EPs"
+            title="Singles & EPs"
             items={singles}
             onOpenAlbum={(single) => openAlbum(single.pluginId, single.id, single)}
           />

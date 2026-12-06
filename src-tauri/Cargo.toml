@@ -39,7 +39,6 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 rfd = "0.15"
 lofty = "0.22"
-opus-decoder = "0.1"
 rodio = { version = "0.20", default-features = false }
 symphonia = { version = "0.5", features = ["aac", "adpcm", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav"] }
 

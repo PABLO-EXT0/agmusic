@@ -15,9 +15,9 @@ use crate::core::db::{Database, DownloadItem, OfflinePlaylist, StorageStats};
 use crate::error::{AppError, AppResult};
 use crate::plugins::PluginHost;
 
-const MAX_CONCURRENT_DOWNLOADS: usize = 3;
-const GOOGLEVIDEO_CHUNK_BYTES: u64 = 3 * 1024 * 1024;
-const CHUNK_PIPELINE_CONCURRENCY: usize = 6;
+const MAX_CONCURRENT_DOWNLOADS: usize = 5;
+const GOOGLEVIDEO_CHUNK_BYTES: u64 = 2 * 1024 * 1024;
+const CHUNK_PIPELINE_CONCURRENCY: usize = 4;
 const CHUNK_MAX_ATTEMPTS: usize = 3;
 const CHUNK_RETRY_BACKOFFS_MS: [u64; 2] = [300, 800];
 const TASK_MAX_ATTEMPTS: usize = 3;
@@ -47,7 +47,6 @@ pub struct DownloadManager {
     plugin_host: Arc<PluginHost>,
     downloads_dir: PathBuf,
     semaphore: Arc<Semaphore>,
-    warm: Arc<Semaphore>,
     cancellations: Arc<CancellationMap>,
     latest_tasks: Arc<LatestTaskMap>,
     app_handle: Option<tauri::AppHandle>,
@@ -78,7 +77,6 @@ impl DownloadManager {
             plugin_host,
             downloads_dir,
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOADS)),
-            warm: Arc::new(Semaphore::new(2)),
             cancellations: Arc::new(Mutex::new(HashMap::new())),
             latest_tasks: Arc::new(Mutex::new(HashMap::new())),
             app_handle: None,
@@ -156,7 +154,6 @@ impl DownloadManager {
             plugin_host: Arc::clone(&self.plugin_host),
             downloads_dir: self.downloads_dir.clone(),
             semaphore: Arc::clone(&self.semaphore),
-            warm: Arc::clone(&self.warm),
             cancellations: Arc::clone(&self.cancellations),
             latest_tasks: Arc::clone(&self.latest_tasks),
             app_handle: self.app_handle.clone(),
@@ -421,7 +418,6 @@ struct DownloadTaskContext {
     plugin_host: Arc<PluginHost>,
     downloads_dir: PathBuf,
     semaphore: Arc<Semaphore>,
-    warm: Arc<Semaphore>,
     cancellations: Arc<CancellationMap>,
     latest_tasks: Arc<LatestTaskMap>,
     app_handle: Option<tauri::AppHandle>,
@@ -581,22 +577,6 @@ async fn run_download_task(
     let key = (track.plugin_id.clone(), track.id.clone());
 
     let outcome: Result<TaskOutcome, String> = async {
-        // Warm the stream cache while queued so the slot holder never waits on resolution.
-        if ctx.semaphore.available_permits() == 0 {
-            let warm = async {
-                let _slot = ctx.warm.acquire().await;
-                let _ = tokio::time::timeout(
-                    Duration::from_secs(20),
-                    ctx.plugin_host.resolve_stream_with_priority(
-                        &track,
-                        quality,
-                        crate::plugins::host::StreamResolvePriority::Background,
-                    ),
-                )
-                .await;
-            };
-            tokio::select! { _ = warm => {}, _ = cancel_rx.changed() => {} }
-        }
         let _permit = tokio::select! {
             permit_res = ctx.semaphore.acquire() => {
                 permit_res.map_err(|_| "download semaphore closed".to_string())?

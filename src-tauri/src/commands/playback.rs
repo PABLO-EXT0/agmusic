@@ -221,19 +221,3 @@ pub fn report_desktop_audio_state(
 pub async fn get_playback_state(state: State<'_, AppState>) -> AppResult<PlaybackState> {
     state.playback.sync_state().await
 }
-
-/// Resolves a muxed music-video stream for a YouTube Music `video_id` and returns a loopback URL
-/// the WebView `<video>` element can play (see `core::video_proxy`).
-#[tauri::command]
-pub async fn resolve_video_stream(
-    state: State<'_, AppState>,
-    video_id: String,
-) -> AppResult<String> {
-    let stream = state.ytmusic.resolve_video_stream(video_id.trim()).await?;
-    let user_agent = stream
-        .headers
-        .as_ref()
-        .and_then(|h| h.get("User-Agent").cloned())
-        .unwrap_or_default();
-    Ok(state.video_proxy.register(stream.url, user_agent))
-}

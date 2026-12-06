@@ -30,13 +30,13 @@ export function ToastHost() {
         isMobileLayout ? 'inset-x-0 bottom-36' : 'right-6 bottom-24'
       }`}
     >
-      <div className="pointer-events-auto flex max-w-md items-center gap-3 rounded-xl border border-line bg-panel px-4 py-2.5 text-sm text-fg">
+      <div className="pointer-events-auto flex max-w-md items-center gap-3 rounded-xl border border-zinc-700 bg-zinc-900/95 px-4 py-2.5 text-sm text-zinc-100 shadow-2xl backdrop-blur">
         <span className="truncate">{toast.message}</span>
         {toast.actionLabel && toast.onAction && (
           <button
             type="button"
             onClick={handleAction}
-            className="shrink-0 rounded-lg bg-accent/15 px-2.5 py-1 text-xs font-semibold text-accent transition"
+            className="shrink-0 rounded-lg bg-emerald-500/20 px-2.5 py-1 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/30"
           >
             {toast.actionLabel}
           </button>
@@ -45,7 +45,7 @@ export function ToastHost() {
           type="button"
           aria-label="Dismiss notification"
           onClick={dismissToast}
-          className="shrink-0 rounded-md p-1 text-muted transition hover:bg-raised hover:text-fg"
+          className="shrink-0 rounded-md p-1 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-200"
         >
           <X className="h-3.5 w-3.5" />
         </button>

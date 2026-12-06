@@ -19,11 +19,6 @@ pub struct YtMusicPlugin {
 }
 
 impl YtMusicPlugin {
-    /// Resolves a muxed audio+video MP4 stream for the player's Song/Video switch.
-    pub async fn resolve_video_stream(&self, video_id: &str) -> PluginResult<AudioStream> {
-        self.client.resolve_video_stream(video_id).await
-    }
-
     /// Creates a new [`YtMusicPlugin`] by parsing the embedded `plugin.json` manifest
     /// and initializing the pure-Rust InnerTube HTTP client.
     pub fn new() -> PluginResult<Self> {
@@ -665,19 +660,6 @@ mod tests {
         ];
         let preferred = select_best_audio_format(&tied, StreamQuality::High).expect("preferred");
         assert_eq!(preferred.url, "https://example.invalid/mp4");
-
-        // Opus beats AAC at equal bitrate, and a 256k Opus (itag 774) beats 256k AAC (141)
-        let mut opus_256 = premium_formats.clone();
-        opus_256.push(AdaptiveAudioFormat {
-            url: "https://example.invalid/774".into(),
-            mime_type: "audio/webm; codecs=\"opus\"".into(),
-            bitrate_bps: 256_000,
-        });
-        let best = select_best_audio_format(&opus_256, StreamQuality::High).expect("opus 256k");
-        assert_eq!(best.url, "https://example.invalid/774");
-        // Anonymous: no 256k present, Opus 160k beats AAC 130k
-        let best = select_best_audio_format(&premium_formats[..2], StreamQuality::High).expect("opus");
-        assert_eq!(best.url, "https://example.invalid/251");
     }
 
     #[test]

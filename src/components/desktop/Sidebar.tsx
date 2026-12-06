@@ -1,6 +1,6 @@
 import {
+  Disc3,
   Download,
-  Heart,
   Home,
   Library,
   ListMusic,
@@ -8,7 +8,6 @@ import {
   Settings,
 } from 'lucide-react';
 import { useDownloadStore } from '../../stores/useDownloadStore';
-import { useLibraryStore } from '../../stores/useLibraryStore';
 import type { AppTab } from '../../stores/useNavigationStore';
 import { usePluginStore } from '../../stores/usePluginStore';
 
@@ -20,33 +19,24 @@ interface SidebarProps {
   queueCount: number;
 }
 
-type NavItem = { id: AppTab; label: string; Icon: typeof Home };
-
-const GROUPS: Array<{ label: string; items: NavItem[] }> = [
-  {
-    label: 'Browse',
-    items: [
-      { id: 'home', label: 'Home', Icon: Home },
-      { id: 'search', label: 'Search', Icon: Search },
-    ],
-  },
-  {
-    label: 'Your music',
-    items: [{ id: 'library', label: 'Library', Icon: Library }],
-  },
+const NAV_ITEMS: Array<{
+  id: AppTab;
+  label: string;
+  Icon: typeof Home;
+}> = [
+  { id: 'home', label: 'Home', Icon: Home },
+  { id: 'search', label: 'Search', Icon: Search },
+  { id: 'library', label: 'Library', Icon: Library },
+  { id: 'settings', label: 'Settings', Icon: Settings },
 ];
 
-const ROW =
-  'relative flex h-9 w-full items-center gap-3 rounded-md px-3 text-sm transition-colors';
-
-/** Desktop sidebar: grouped navigation, playlist shortcuts, and a quiet source footer. */
+/** Desktop navigation sidebar displaying route tabs, download badges, and active plugin status. */
 export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
   const plugins = usePluginStore((s) => s.plugins);
   const activeCatalogPluginId = usePluginStore((s) => s.activeCatalogPluginId);
   const setActiveCatalogPlugin = usePluginStore((s) => s.setActiveCatalogPlugin);
+
   const downloads = useDownloadStore((s) => s.downloads);
-  const likedCount = useLibraryStore((s) => s.likedTracks.length);
-  const playlists = useLibraryStore((s) => s.userPlaylists);
 
   const enabledCatalogs = plugins.filter(
     (p) => p.enabled && p.manifest.capabilities.includes('catalog'),
@@ -54,117 +44,88 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
   const activeCatalog = enabledCatalogs.find(
     (p) => p.manifest.id === activeCatalogPluginId,
   );
-  const activeDownloads = downloads.filter(
+  const defaultResolver = plugins.find((p) => p.enabled && p.isDefaultResolver);
+  const enabledCount = plugins.filter((p) => p.enabled).length;
+
+  const activeDownloadsCount = downloads.filter(
     (d) => d.status === 'queued' || d.status === 'downloading',
   ).length;
-
-  const rowClass = (active: boolean) =>
-    `${ROW} ${
-      active
-        ? 'bg-hover font-medium text-fg'
-        : 'text-fg-2 hover:bg-hover hover:text-fg'
-    }`;
-
-  const marker = (active: boolean) =>
-    active && (
-      <span className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-accent" />
-    );
+  const completedDownloadsCount = downloads.filter(
+    (d) => d.status === 'completed',
+  ).length;
 
   return (
-    <aside className="flex w-56 shrink-0 flex-col border-r border-line bg-page px-3 pb-4 pt-5">
-      <div className="mb-6 px-3">
-        <span className="t-title text-lg text-fg">AGMusic</span>
+    <aside className="flex w-64 shrink-0 flex-col border-r border-white/10 bg-zinc-950/90 p-4">
+      <div className="mb-6 flex items-center gap-2.5 px-2">
+        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+          <Disc3 className="h-5 w-5" />
+        </div>
+        <div>
+          <h1 className="text-base font-semibold tracking-tight text-zinc-100">
+            AGMusic
+          </h1>
+          <p className="text-xs text-zinc-400">Modular Player</p>
+        </div>
       </div>
 
-      <nav aria-label="Primary" className="flex min-h-0 flex-1 flex-col">
-        {GROUPS.map((group) => (
-          <div key={group.label} className="mb-6">
-            <p className="mb-2 px-3 text-xs text-muted">{group.label}</p>
-            <div className="space-y-0.5">
-              {group.items.map(({ id, label, Icon }) => {
-                const active = activeTab === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-current={active ? 'page' : undefined}
-                    onClick={() => onSelectTab(id)}
-                    className={rowClass(active)}
+      <nav aria-label="Primary" className="space-y-1">
+        {NAV_ITEMS.map(({ id, label, Icon }) => {
+          const isActive = activeTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => onSelectTab(id)}
+              className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+                isActive
+                  ? 'bg-emerald-500/15 text-emerald-300'
+                  : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100'
+              }`}
+            >
+              <span className="flex items-center gap-3">
+                <Icon className="h-4 w-4" />
+                <span>{label}</span>
+              </span>
+
+              {id === 'library' &&
+                (activeDownloadsCount > 0 || completedDownloadsCount > 0) && (
+                  <span
+                    className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs ${
+                      activeDownloadsCount > 0
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-zinc-800 text-zinc-300'
+                    }`}
                   >
-                    {marker(active)}
-                    <Icon
-                      className={`h-4 w-4 shrink-0 ${active ? 'text-accent' : ''}`}
-                      strokeWidth={1.5}
-                    />
-                    <span className="flex-1 text-left">{label}</span>
-                    {id === 'library' && activeDownloads > 0 && (
-                      <span className="num flex items-center gap-1 text-xs text-accent">
-                        <Download className="h-3 w-3" strokeWidth={1.5} />
-                        {activeDownloads}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-              {group.label === 'Your music' && (
-                <button
-                  type="button"
-                  onClick={() => onSelectTab('library')}
-                  className={rowClass(false)}
-                >
-                  <Heart className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                  <span className="flex-1 text-left">Liked songs</span>
-                  <span className="num text-xs text-muted">{likedCount}</span>
-                </button>
-              )}
-            </div>
-          </div>
-        ))}
-
-        {playlists.length > 0 && (
-          <div className="mb-6 min-h-0 flex-1 overflow-y-auto">
-            <p className="mb-2 px-3 text-xs text-muted">Playlists</p>
-            <div className="space-y-0.5">
-              {playlists.slice(0, 12).map((pl) => (
-                <button
-                  key={pl.id}
-                  type="button"
-                  onClick={() => onSelectTab('library')}
-                  className={rowClass(false)}
-                >
-                  <ListMusic className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                  <span className="min-w-0 flex-1 truncate text-left">
-                    {pl.title}
+                    <Download className="h-3 w-3" />
+                    {activeDownloadsCount > 0
+                      ? activeDownloadsCount
+                      : completedDownloadsCount}
                   </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-        {playlists.length === 0 && <div className="flex-1" />}
+                )}
 
-        <button
-          type="button"
-          aria-current={activeTab === 'settings' ? 'page' : undefined}
-          onClick={() => onSelectTab('settings')}
-          className={rowClass(activeTab === 'settings')}
-        >
-          {marker(activeTab === 'settings')}
-          <Settings
-            className={`h-4 w-4 shrink-0 ${activeTab === 'settings' ? 'text-accent' : ''}`}
-            strokeWidth={1.5}
-          />
-          <span className="flex-1 text-left">Settings</span>
-        </button>
+              {id === 'settings' && plugins.length > 0 && (
+                <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-300">
+                  {enabledCount}/{plugins.length}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </nav>
 
-      <div className="mt-4 space-y-1 border-t border-line px-3 pt-4 text-xs text-muted">
-        {enabledCatalogs.length > 1 ? (
+      {enabledCatalogs.length > 1 && (
+        <div className="mt-6">
+          <label
+            htmlFor="catalog-select"
+            className="mb-1.5 block px-2 text-xs font-medium uppercase tracking-wider text-zinc-500"
+          >
+            Catalog Source
+          </label>
           <select
-            aria-label="Catalog source"
+            id="catalog-select"
             value={activeCatalogPluginId ?? ''}
             onChange={(e) => setActiveCatalogPlugin(e.target.value || null)}
-            className="h-8 w-full appearance-none rounded-md border border-line bg-panel px-2 text-xs text-fg outline-none"
+            className="w-full appearance-none rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-emerald-500/60"
           >
             {enabledCatalogs.map((plugin) => (
               <option key={plugin.manifest.id} value={plugin.manifest.id}>
@@ -172,15 +133,29 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
               </option>
             ))}
           </select>
-        ) : (
-          <p className="truncate">
-            Source{' '}
-            <span className="text-fg-2">
-              {activeCatalog ? activeCatalog.manifest.name : 'none'}
-            </span>
-          </p>
-        )}
-        <p className="num">Queue {queueCount}</p>
+        </div>
+      )}
+
+      <div className="mt-auto space-y-3 rounded-2xl border border-white/10 bg-zinc-900/70 p-3.5 text-xs">
+        <div className="flex items-center justify-between">
+          <span className="text-zinc-400">Catalog</span>
+          <span className="font-medium text-zinc-200">
+            {activeCatalog ? activeCatalog.manifest.name : 'None'}
+          </span>
+        </div>
+        <div className="flex items-center justify-between">
+          <span className="text-zinc-400">Resolver</span>
+          <span className="font-medium text-emerald-400">
+            {defaultResolver ? defaultResolver.manifest.name : 'None'}
+          </span>
+        </div>
+        <div className="flex items-center justify-between border-t border-white/10 pt-2.5 text-zinc-400">
+          <span className="flex items-center gap-1.5">
+            <ListMusic className="h-3.5 w-3.5" />
+            Queue
+          </span>
+          <span className="font-medium text-zinc-200">{queueCount} tracks</span>
+        </div>
       </div>
     </aside>
   );
