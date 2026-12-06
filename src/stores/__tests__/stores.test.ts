@@ -67,6 +67,11 @@ vi.mock('../../services/tauri', () => ({
   importLocalFolder: vi.fn(),
   checkForUpdate: vi.fn(),
   installUpdate: vi.fn(),
+  getCloudSyncStatus: vi.fn(),
+  configureCloudSync: vi.fn(),
+  disconnectCloudSync: vi.fn(),
+  setCloudSyncOptions: vi.fn(),
+  syncCloudNow: vi.fn(),
   downloadTrack: vi.fn(),
   downloadPlaylist: vi.fn(),
   cancelDownload: vi.fn(),
@@ -86,6 +91,7 @@ import { useNavigationStore } from '../useNavigationStore';
 import { usePlayerStore } from '../usePlayerStore';
 import { usePluginStore } from '../usePluginStore';
 import { useSettingsStore } from '../useSettingsStore';
+import { canAutoDownloadSyncedTracks, useSyncStore } from '../useSyncStore';
 import { useToastStore } from '../useToastStore';
 import { useUpdateStore } from '../useUpdateStore';
 import { toErrorMessage } from '../utils';
@@ -915,5 +921,95 @@ describe('useUpdateStore', () => {
 
     useUpdateStore.getState().dismissBanner();
     expect(useUpdateStore.getState().dismissed).toBe(true);
+  });
+});
+
+describe('useSyncStore', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useSyncStore.setState({
+      status: {
+        configured: false,
+        syncDownloads: true,
+        wifiOnlyDownloads: true,
+        syncedPlaylistsCount: 0,
+        syncedDownloadsCount: 0,
+      },
+      syncing: false,
+      lastResult: null,
+      error: null,
+    });
+  });
+
+  it('connects, gates auto-downloads on cellular vs wifi, and disconnects cleanly', async () => {
+    vi.mocked(tauriService.listLikedTracks).mockResolvedValue([]);
+    vi.mocked(tauriService.listHistory).mockResolvedValue([]);
+    vi.mocked(tauriService.listSavedAlbums).mockResolvedValue([]);
+    vi.mocked(tauriService.listSavedArtists).mockResolvedValue([]);
+    vi.mocked(tauriService.listUserPlaylistsLocal).mockResolvedValue([]);
+    vi.mocked(tauriService.listSearchHistory).mockResolvedValue([]);
+    vi.mocked(tauriService.listDownloads).mockResolvedValue([]);
+    vi.mocked(tauriService.listOfflinePlaylists).mockResolvedValue([]);
+    vi.mocked(tauriService.getStorageStats).mockResolvedValue({
+      totalBytes: 0,
+      downloadedTracks: 0,
+      cachedTracks: 0,
+    });
+
+    vi.mocked(tauriService.configureCloudSync).mockResolvedValueOnce({
+      status: {
+        configured: true,
+        githubUser: 'pablo',
+        gistId: 'gist-123',
+        lastSyncedAt: 1700000000,
+        syncDownloads: true,
+        wifiOnlyDownloads: true,
+        syncedPlaylistsCount: 2,
+        syncedDownloadsCount: 5,
+      },
+      playlistsUpdated: 2,
+      likesAdded: 1,
+      downloadsQueued: 3,
+    });
+
+    const connected = await useSyncStore.getState().connect('ghp_test123');
+    expect(connected?.status.githubUser).toBe('pablo');
+    expect(useSyncStore.getState().status.configured).toBe(true);
+
+    // Default desktop / Wi-Fi allows auto-downloads
+    expect(canAutoDownloadSyncedTracks(true)).toBe(true);
+
+    // Cellular connection blocks auto-download when wifiOnlyDownloads is enabled
+    const origNav = globalThis.navigator;
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { connection: { type: 'cellular' }, onLine: true },
+      configurable: true,
+    });
+    expect(canAutoDownloadSyncedTracks(true)).toBe(false);
+    expect(canAutoDownloadSyncedTracks(false)).toBe(true);
+
+    vi.mocked(tauriService.syncCloudNow).mockResolvedValueOnce({
+      status: useSyncStore.getState().status,
+      playlistsUpdated: 0,
+      likesAdded: 0,
+      downloadsQueued: 0,
+    });
+    await useSyncStore.getState().syncNow(false);
+    expect(tauriService.syncCloudNow).toHaveBeenCalledWith(false);
+
+    Object.defineProperty(globalThis, 'navigator', {
+      value: origNav,
+      configurable: true,
+    });
+
+    vi.mocked(tauriService.disconnectCloudSync).mockResolvedValueOnce({
+      configured: false,
+      syncDownloads: true,
+      wifiOnlyDownloads: true,
+      syncedPlaylistsCount: 0,
+      syncedDownloadsCount: 0,
+    });
+    await useSyncStore.getState().disconnect();
+    expect(useSyncStore.getState().status.configured).toBe(false);
   });
 });

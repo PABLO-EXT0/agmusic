@@ -34,6 +34,7 @@ import type {
   Track,
   UserPlaylist,
 } from '../types';
+import { useSyncStore } from './useSyncStore';
 import { mediaKey, toErrorMessage } from './utils';
 
 function buildLikedIdMap(tracks: Track[]): Record<string, boolean> {
@@ -161,6 +162,7 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
         }
         return { likedIds: nextIds, likedTracks: nextTracks };
       });
+      useSyncStore.getState().scheduleSync();
       return liked;
     } catch (err) {
       set({ error: toErrorMessage(err) });
@@ -280,6 +282,7 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
       set((state) => ({
         userPlaylists: [created, ...state.userPlaylists],
       }));
+      useSyncStore.getState().scheduleSync();
       return created;
     } catch (err) {
       set({ error: toErrorMessage(err) });
@@ -296,6 +299,7 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
           pl.id === id ? { ...pl, title, updatedAt: Date.now() } : pl,
         ),
       }));
+      useSyncStore.getState().scheduleSync();
     } catch (err) {
       set({ error: toErrorMessage(err) });
     }
@@ -308,6 +312,7 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
       set((state) => ({
         userPlaylists: state.userPlaylists.filter((pl) => pl.id !== id),
       }));
+      useSyncStore.getState().scheduleSync();
     } catch (err) {
       set({ error: toErrorMessage(err) });
     }
@@ -329,6 +334,7 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
             : pl,
         ),
       }));
+      useSyncStore.getState().scheduleSync();
     } catch (err) {
       set({ error: toErrorMessage(err) });
     }
@@ -349,6 +355,7 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
             : pl,
         ),
       }));
+      useSyncStore.getState().scheduleSync();
     } catch (err) {
       set({ error: toErrorMessage(err) });
     }
@@ -361,6 +368,7 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
       set((state) => ({
         userPlaylists: [created, ...state.userPlaylists],
       }));
+      useSyncStore.getState().scheduleSync();
       return created;
     } catch (err) {
       set({ error: toErrorMessage(err) });
@@ -381,6 +389,7 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
           pl.id === targetPlaylistId ? result.playlist : pl,
         ),
       }));
+      useSyncStore.getState().scheduleSync();
       return result;
     } catch (err) {
       set({ error: toErrorMessage(err) });
@@ -404,6 +413,7 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
               : pl,
           ),
         }));
+        useSyncStore.getState().scheduleSync();
       }
       return removed;
     } catch (err) {
@@ -427,6 +437,7 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
     try {
       const summary = await importLibraryJsonIpc(json);
       await get().loadLibrary();
+      useSyncStore.getState().scheduleSync();
       return summary;
     } catch (err) {
       set({ error: toErrorMessage(err) });

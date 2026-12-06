@@ -97,6 +97,9 @@ impl DownloadManager {
         quality: Option<StreamQuality>,
     ) -> AppResult<DownloadItem> {
         self.db.upsert_track(&track)?;
+        let _ = self
+            .db
+            .clear_deleted_download_tombstone(&track.plugin_id, &track.id);
 
         if let Some(existing) = self
             .db
@@ -257,6 +260,9 @@ impl DownloadManager {
         }
 
         self.db.delete_download(plugin_id, track_id)?;
+        let _ = self
+            .db
+            .record_deleted_download_tombstone(plugin_id, track_id);
         publish_download_notification(
             &self.db,
             self.app_handle.as_ref(),

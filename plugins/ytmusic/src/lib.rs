@@ -174,6 +174,10 @@ impl StreamResolverPlugin for YtMusicPlugin {
         stream.resolved_track_id = Some(video_id);
         Ok(stream)
     }
+
+    async fn on_stream_rejected(&self, _track_id: &str) {
+        self.client.clear_visitor_data().await;
+    }
 }
 
 fn build_cross_provider_query(track: &Track) -> String {

@@ -446,6 +446,44 @@ impl PluginHost {
         }
     }
 
+    /// Evicts cached stream URLs for `(plugin_id, track_id)` and notifies enabled stream
+    /// resolvers so they can refresh session tokens / `visitorData` before the next attempt.
+    pub async fn notify_stream_rejected(&self, plugin_id: &str, track_id: &str) {
+        self.invalidate_stream(plugin_id, track_id);
+
+        let default_id = self
+            .default_resolver_id
+            .read()
+            .ok()
+            .and_then(|g| g.clone());
+
+        let resolvers: Vec<Arc<dyn Plugin>> = {
+            let Ok(guard) = self.plugins.read() else {
+                return;
+            };
+            let mut list = Vec::new();
+            if let Some(entry) = guard.get(plugin_id).filter(|e| e.enabled) {
+                if entry.plugin.as_stream_resolver().is_some() {
+                    list.push(Arc::clone(&entry.plugin));
+                }
+            }
+            if let Some(def_id) = default_id.as_deref().filter(|id| *id != plugin_id) {
+                if let Some(entry) = guard.get(def_id).filter(|e| e.enabled) {
+                    if entry.plugin.as_stream_resolver().is_some() {
+                        list.push(Arc::clone(&entry.plugin));
+                    }
+                }
+            }
+            list
+        };
+
+        for plugin in resolvers {
+            if let Some(resolver) = plugin.as_stream_resolver() {
+                resolver.on_stream_rejected(track_id).await;
+            }
+        }
+    }
+
     /// Returns `true` if a non-expired cached stream URL exists for `(plugin_id, track_id, quality)`.
     pub fn has_cached_stream(&self, plugin_id: &str, track_id: &str, quality: StreamQuality) -> bool {
         let now = Utc::now().timestamp();

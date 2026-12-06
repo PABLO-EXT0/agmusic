@@ -15,7 +15,7 @@ use crate::audio::{start_background_monitor, AudioBackend, PlaybackController};
 use crate::audio::AndroidAudioBackend;
 #[cfg(not(target_os = "android"))]
 use crate::audio::DesktopAudioBackend;
-use crate::core::{Database, DownloadManager, FileSecretStore, SecretStore};
+use crate::core::{CloudSyncManager, Database, DownloadManager, FileSecretStore, SecretStore};
 use crate::plugins::PluginHost;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -28,6 +28,7 @@ pub struct AppState {
     pub plugin_host: Arc<PluginHost>,
     pub playback: Arc<PlaybackController>,
     pub downloads: Arc<DownloadManager>,
+    pub sync: Arc<CloudSyncManager>,
     pub ytmusic: Arc<YtMusicPlugin>,
     #[cfg(not(target_os = "android"))]
     pub desktop_audio: Arc<DesktopAudioBackend>,
@@ -80,6 +81,12 @@ pub fn run() {
                 .with_app_handle(app.handle().clone()),
             );
 
+            let sync = Arc::new(CloudSyncManager::new(
+                Arc::clone(&db),
+                Arc::clone(&secrets),
+                Arc::clone(&downloads),
+            )?);
+
             #[cfg(target_os = "android")]
             let backend: Arc<dyn AudioBackend> =
                 Arc::new(AndroidAudioBackend::new(app.handle().clone()));
@@ -104,6 +111,7 @@ pub fn run() {
                 plugin_host,
                 playback,
                 downloads,
+                sync,
                 ytmusic,
                 #[cfg(not(target_os = "android"))]
                 desktop_audio,
@@ -188,6 +196,11 @@ pub fn run() {
             commands::settings::store_secret,
             commands::settings::has_secret,
             commands::settings::delete_secret,
+            commands::sync::get_cloud_sync_status,
+            commands::sync::configure_cloud_sync,
+            commands::sync::disconnect_cloud_sync,
+            commands::sync::set_cloud_sync_options,
+            commands::sync::sync_cloud_now,
             commands::updater::check_for_update,
             commands::updater::install_update,
         ])

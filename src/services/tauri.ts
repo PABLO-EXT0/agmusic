@@ -5,6 +5,8 @@ import type {
   Artist,
   ArtistDetail,
   AudioStream,
+  CloudSyncResult,
+  CloudSyncStatus,
   DownloadItem,
   FeedSection,
   ImportBackupResult,
@@ -529,4 +531,43 @@ export function resumeAllDownloads(
 /** Updates the native 5-band Rust desktop equalizer gains (in dB). */
 export function setDesktopEq(bands: number[]): Promise<number[]> {
   return tauriInvoke<number[]>('set_desktop_eq', { bands });
+}
+
+// --- Cloud Sync (GitHub Gist) ---
+
+/** Returns the current Cloud Sync status (configured account, Gist ID, counts). */
+export function getCloudSyncStatus(): Promise<CloudSyncStatus> {
+  return tauriInvoke<CloudSyncStatus>('get_cloud_sync_status');
+}
+
+/** Validates and stores a GitHub PAT (gist scope) and runs the initial sync. */
+export function configureCloudSync(
+  token: string,
+  allowDownloads: boolean,
+): Promise<CloudSyncResult> {
+  return tauriInvoke<CloudSyncResult>('configure_cloud_sync', {
+    token,
+    allowDownloads,
+  });
+}
+
+/** Disconnects Cloud Sync without removing local library data. */
+export function disconnectCloudSync(): Promise<CloudSyncStatus> {
+  return tauriInvoke<CloudSyncStatus>('disconnect_cloud_sync');
+}
+
+/** Updates cross-device download sync options (`syncDownloads`, `wifiOnlyDownloads`). */
+export function setCloudSyncOptions(
+  syncDownloads: boolean,
+  wifiOnlyDownloads: boolean,
+): Promise<CloudSyncStatus> {
+  return tauriInvoke<CloudSyncStatus>('set_cloud_sync_options', {
+    syncDownloads,
+    wifiOnlyDownloads,
+  });
+}
+
+/** Runs an immediate bidirectional pull/merge/push sync pass against GitHub Gist. */
+export function syncCloudNow(allowDownloads: boolean): Promise<CloudSyncResult> {
+  return tauriInvoke<CloudSyncResult>('sync_cloud_now', { allowDownloads });
 }

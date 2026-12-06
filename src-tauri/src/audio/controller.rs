@@ -21,6 +21,8 @@ const PREV_TRACK_RESTART_THRESHOLD_MS: u64 = 3_000;
 const SESSION_SAVE_INTERVAL: Duration = Duration::from_secs(5);
 const BACKEND_SYNC_CACHE_MS: Duration = Duration::from_millis(1_500);
 const SETTING_AUTOPLAY: &str = "autoplay";
+const PLAYBACK_403_MAX_RETRIES: usize = 3;
+const PLAYBACK_403_RETRY_BACKOFFS_MS: [u64; 3] = [250, 700, 1_500];
 
 /// Live playback state snapshot returned by [`AudioBackend::get_snapshot`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -982,46 +984,56 @@ impl PlaybackController {
             return self.get_state();
         }
 
-        if let Err(err) = self.backend.load_and_play(&track, &stream).await {
-            if !is_offline && is_retryable_stream_auth_error(&err.to_string()) {
-                if self.play_generation.load(Ordering::SeqCst) != my_gen {
-                    return self.get_state();
-                }
-                warn!(
-                    track_id = %track.id,
-                    error = %err,
-                    "audio stream rejected with HTTP auth/expiry error; invalidating cache and re-resolving"
-                );
-                self.plugin_host
-                    .invalidate_stream(&track.plugin_id, &track.id);
-                let fresh_stream = match self
-                    .plugin_host
-                    .resolve_stream(&track, effective_quality)
-                    .await
+        for attempt in 0..=PLAYBACK_403_MAX_RETRIES {
+            match self.backend.load_and_play(&track, &stream).await {
+                Ok(()) => break,
+                Err(err)
+                    if !is_offline
+                        && attempt < PLAYBACK_403_MAX_RETRIES
+                        && is_retryable_stream_auth_error(&err.to_string()) =>
                 {
-                    Ok(fresh) => fresh,
-                    Err(resolve_err) => {
-                        if self.play_generation.load(Ordering::SeqCst) == my_gen {
-                            self.record_error(resolve_err.to_string());
+                    if self.play_generation.load(Ordering::SeqCst) != my_gen {
+                        return self.get_state();
+                    }
+                    warn!(
+                        track_id = %track.id,
+                        attempt = attempt + 1,
+                        error = %err,
+                        "audio stream rejected with HTTP auth/expiry error; clearing resolver session state and retrying"
+                    );
+                    self.plugin_host
+                        .notify_stream_rejected(&track.plugin_id, &track.id)
+                        .await;
+                    tokio::time::sleep(Duration::from_millis(
+                        PLAYBACK_403_RETRY_BACKOFFS_MS[attempt],
+                    ))
+                    .await;
+                    if self.play_generation.load(Ordering::SeqCst) != my_gen {
+                        return self.get_state();
+                    }
+                    stream = match self
+                        .plugin_host
+                        .resolve_stream(&track, effective_quality)
+                        .await
+                    {
+                        Ok(fresh) => fresh,
+                        Err(resolve_err) => {
+                            if self.play_generation.load(Ordering::SeqCst) == my_gen {
+                                self.record_error(resolve_err.to_string());
+                            }
+                            return Err(resolve_err);
                         }
-                        return Err(resolve_err);
+                    };
+                    if self.play_generation.load(Ordering::SeqCst) != my_gen {
+                        return self.get_state();
                     }
-                };
-                if self.play_generation.load(Ordering::SeqCst) != my_gen {
-                    return self.get_state();
                 }
-                if let Err(retry_err) = self.backend.load_and_play(&track, &fresh_stream).await {
+                Err(err) => {
                     if self.play_generation.load(Ordering::SeqCst) == my_gen {
-                        self.record_error(retry_err.to_string());
+                        self.record_error(err.to_string());
                     }
-                    return Err(retry_err);
+                    return Err(err);
                 }
-                stream = fresh_stream;
-            } else {
-                if self.play_generation.load(Ordering::SeqCst) == my_gen {
-                    self.record_error(err.to_string());
-                }
-                return Err(err);
             }
         }
 
@@ -1768,12 +1780,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn play_retries_once_and_invalidates_cache_on_403() {
+    async fn play_retries_multiple_times_and_invalidates_cache_on_403() {
         use std::sync::atomic::AtomicUsize;
 
         struct CountingResolver {
             manifest: PluginManifest,
             calls: AtomicUsize,
+            rejections: AtomicUsize,
         }
         impl Plugin for CountingResolver {
             fn manifest(&self) -> &PluginManifest {
@@ -1804,19 +1817,23 @@ mod tests {
                     resolved_track_id: Some(track.id.clone()),
                 })
             }
+
+            async fn on_stream_rejected(&self, _track_id: &str) {
+                self.rejections.fetch_add(1, Ordering::SeqCst);
+            }
         }
 
-        struct Fail403FirstBackend {
+        struct Fail403TwiceBackend {
             loads: AtomicUsize,
         }
         #[async_trait]
-        impl AudioBackend for Fail403FirstBackend {
+        impl AudioBackend for Fail403TwiceBackend {
             async fn load_and_play(&self, _track: &Track, stream: &AudioStream) -> AppResult<()> {
                 let n = self.loads.fetch_add(1, Ordering::SeqCst);
-                if n == 0 {
+                if n < 2 {
                     return Err(AppError::Audio("HTTP stream returned status 403 Forbidden".into()));
                 }
-                assert!(stream.url.ends_with("attempt-2.m4a"));
+                assert!(stream.url.ends_with("attempt-3.m4a"));
                 Ok(())
             }
             async fn pause(&self) -> AppResult<()> {
@@ -1841,10 +1858,11 @@ mod tests {
         let resolver = Arc::new(CountingResolver {
             manifest: dummy_manifest(),
             calls: AtomicUsize::new(0),
+            rejections: AtomicUsize::new(0),
         });
         host.register(resolver.clone()).unwrap();
 
-        let backend = Arc::new(Fail403FirstBackend {
+        let backend = Arc::new(Fail403TwiceBackend {
             loads: AtomicUsize::new(0),
         });
         let ctrl = PlaybackController::new(host, backend.clone(), db);
@@ -1859,8 +1877,9 @@ mod tests {
             .as_ref()
             .unwrap()
             .url
-            .ends_with("attempt-2.m4a"));
-        assert_eq!(resolver.calls.load(Ordering::SeqCst), 2);
-        assert_eq!(backend.loads.load(Ordering::SeqCst), 2);
+            .ends_with("attempt-3.m4a"));
+        assert_eq!(resolver.calls.load(Ordering::SeqCst), 3);
+        assert_eq!(resolver.rejections.load(Ordering::SeqCst), 2);
+        assert_eq!(backend.loads.load(Ordering::SeqCst), 3);
     }
 }

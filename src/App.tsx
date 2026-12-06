@@ -21,6 +21,7 @@ import { useNavigationStore } from './stores/useNavigationStore';
 import { usePlayerStore } from './stores/usePlayerStore';
 import { usePluginStore } from './stores/usePluginStore';
 import { useSettingsStore } from './stores/useSettingsStore';
+import { useSyncStore } from './stores/useSyncStore';
 import { useUpdateStore } from './stores/useUpdateStore';
 
 declare global {
@@ -64,6 +65,12 @@ export function App() {
   const loadSettings = useSettingsStore((s) => s.loadSettings);
   const clearSettingsError = useSettingsStore((s) => s.clearError);
 
+  const syncConfigured = useSyncStore((s) => s.status.configured);
+  const syncError = useSyncStore((s) => s.error);
+  const loadSyncStatus = useSyncStore((s) => s.loadStatus);
+  const syncNow = useSyncStore((s) => s.syncNow);
+  const clearSyncError = useSyncStore((s) => s.clearError);
+
   const updateInfo = useUpdateStore((s) => s.updateInfo);
   const updateInstalling = useUpdateStore((s) => s.installing);
   const updateDismissed = useUpdateStore((s) => s.dismissed);
@@ -85,6 +92,11 @@ export function App() {
     void loadLibrary();
     void loadDownloads();
     void loadSettings();
+    void loadSyncStatus().then((st) => {
+      if (st.configured) {
+        void syncNow(true);
+      }
+    });
   }, [
     inTauri,
     fetchPlugins,
@@ -93,7 +105,33 @@ export function App() {
     loadLibrary,
     loadDownloads,
     loadSettings,
+    loadSyncStatus,
+    syncNow,
   ]);
+
+  useEffect(() => {
+    if (!inTauri || !syncConfigured) {
+      return;
+    }
+    const timer = setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        void syncNow(true);
+      }
+    }, 180_000);
+    const onOnline = () => void syncNow(true);
+    const onVisible = () => {
+      if (!document.hidden) {
+        void syncNow(true);
+      }
+    };
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [inTauri, syncConfigured, syncNow]);
 
   useEffect(() => {
     if (!inTauri || isAndroid) {
@@ -158,6 +196,7 @@ export function App() {
     libraryError ??
     downloadError ??
     settingsError ??
+    syncError ??
     updateError;
   const enabledPluginCount = plugins.filter((p) => p.enabled).length;
 
@@ -167,6 +206,7 @@ export function App() {
     clearLibraryError();
     clearDownloadError();
     clearSettingsError();
+    clearSyncError();
     clearUpdateError();
   }
 

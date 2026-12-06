@@ -105,6 +105,48 @@ pub struct ImportBackupResult {
     pub tracks_imported: u32,
 }
 
+/// Deletion tombstone for a synced local user playlist.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedEntry {
+    pub id: String,
+    pub deleted_at: i64,
+}
+
+/// Deletion tombstone for a synced download across devices.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedDownloadEntry {
+    pub plugin_id: String,
+    pub track_id: String,
+    pub deleted_at: i64,
+}
+
+/// Cloud-sync representation of a local user playlist preserving its stable ID and update timestamp.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncedPlaylist {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub artwork_url: Option<String>,
+    pub updated_at: i64,
+    pub tracks: Vec<Track>,
+}
+
+/// Cloud-sync representation of a downloaded track with its timestamp for tombstone LWW comparison.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncedDownload {
+    pub track: Track,
+    pub updated_at: i64,
+}
+
+const SETTING_SYNC_DELETED_PLAYLISTS: &str = "cloud_sync_deleted_playlists";
+const SETTING_SYNC_DELETED_DOWNLOADS: &str = "cloud_sync_deleted_downloads";
+
 /// Pre-copied local audio file entry ready to persist as a downloaded offline track and playlist item.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LocalAudioImportEntry {
@@ -378,6 +420,13 @@ impl Database {
                  updated_at = excluded.updated_at",
             params![key, value, Utc::now().timestamp()],
         )?;
+        Ok(())
+    }
+
+    /// Removes an application setting entry by key.
+    pub fn delete_setting(&self, key: &str) -> AppResult<()> {
+        let conn = self.lock_conn()?;
+        conn.execute("DELETE FROM settings WHERE key = ?1", params![key])?;
         Ok(())
     }
 
@@ -1194,14 +1243,17 @@ impl Database {
 
     /// Deletes a local user playlist and all of its track entries.
     pub fn delete_user_playlist(&self, id: &str) -> AppResult<()> {
-        let mut conn = self.lock_conn()?;
-        let tx = conn.transaction()?;
-        tx.execute(
-            "DELETE FROM user_playlist_tracks WHERE playlist_id = ?1",
-            params![id],
-        )?;
-        tx.execute("DELETE FROM user_playlists WHERE id = ?1", params![id])?;
-        tx.commit()?;
+        {
+            let mut conn = self.lock_conn()?;
+            let tx = conn.transaction()?;
+            tx.execute(
+                "DELETE FROM user_playlist_tracks WHERE playlist_id = ?1",
+                params![id],
+            )?;
+            tx.execute("DELETE FROM user_playlists WHERE id = ?1", params![id])?;
+            tx.commit()?;
+        }
+        let _ = self.record_deleted_playlist_tombstone(id);
         Ok(())
     }
 
@@ -1745,6 +1797,283 @@ impl Database {
             playlists_imported,
             tracks_imported,
         })
+    }
+
+    /// Exports local playlists with stable IDs and update timestamps for cloud sync.
+    pub fn export_sync_playlists(&self) -> AppResult<Vec<SyncedPlaylist>> {
+        let playlists_meta = self.list_user_playlists()?;
+        let mut playlists = Vec::with_capacity(playlists_meta.len());
+        for pl in playlists_meta {
+            let tracks = self.get_user_playlist_tracks(&pl.id)?;
+            playlists.push(SyncedPlaylist {
+                id: pl.id,
+                title: pl.title,
+                description: pl.description,
+                artwork_url: pl.artwork_url,
+                updated_at: pl.updated_at,
+                tracks,
+            });
+        }
+        Ok(playlists)
+    }
+
+    /// Upserts a cloud-synced playlist by ID (or case-insensitive title match), returning `true` if modified.
+    pub fn upsert_synced_playlist(&self, playlist: &SyncedPlaylist) -> AppResult<bool> {
+        let trimmed_title = playlist.title.trim();
+        let title = if trimmed_title.is_empty() {
+            "Synced Playlist"
+        } else {
+            trimmed_title
+        };
+        let norm_title = title.to_ascii_lowercase();
+
+        let mut conn = self.lock_conn()?;
+        let existing_by_id: Option<(String, String, Option<String>, Option<String>, i64)> = conn
+            .query_row(
+                "SELECT id, title, description, artwork_url, updated_at
+                 FROM user_playlists WHERE id = ?1",
+                params![playlist.id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .optional()?;
+
+        let existing = if existing_by_id.is_some() {
+            existing_by_id
+        } else {
+            let mut stmt = conn.prepare(
+                "SELECT id, title, description, artwork_url, updated_at FROM user_playlists",
+            )?;
+            let mut rows = stmt.query([])?;
+            let mut found = None;
+            while let Some(row) = rows.next()? {
+                let row_title: String = row.get(1)?;
+                if row_title.trim().to_ascii_lowercase() == norm_title {
+                    found = Some((row.get(0)?, row_title, row.get(2)?, row.get(3)?, row.get(4)?));
+                    break;
+                }
+            }
+            found
+        };
+
+        let target_id = existing
+            .as_ref()
+            .map(|(id, ..)| id.clone())
+            .unwrap_or_else(|| playlist.id.clone());
+
+        if let Some((_, cur_title, cur_desc, cur_art, cur_updated)) = &existing {
+            if *cur_updated > playlist.updated_at {
+                return Ok(false);
+            }
+            let existing_keys: Vec<(String, String)> = {
+                let mut stmt = conn.prepare(
+                    "SELECT track_plugin_id, track_id
+                     FROM user_playlist_tracks
+                     WHERE playlist_id = ?1
+                     ORDER BY position ASC",
+                )?;
+                let rows = stmt.query_map(params![&target_id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?;
+                let mut keys = Vec::new();
+                for r in rows {
+                    keys.push(r?);
+                }
+                keys
+            };
+            let new_keys: Vec<(String, String)> = playlist
+                .tracks
+                .iter()
+                .map(|t| (t.plugin_id.clone(), t.id.clone()))
+                .collect();
+            if *cur_updated == playlist.updated_at
+                && cur_title == title
+                && cur_desc == &playlist.description
+                && cur_art == &playlist.artwork_url
+                && existing_keys == new_keys
+            {
+                return Ok(false);
+            }
+        }
+
+        let artwork = playlist
+            .artwork_url
+            .clone()
+            .or_else(|| playlist.tracks.iter().find_map(|t| t.artwork_url.clone()));
+
+        let tx = conn.transaction()?;
+        if existing.is_some() {
+            tx.execute(
+                "UPDATE user_playlists
+                 SET title = ?2, description = ?3, artwork_url = ?4, updated_at = ?5
+                 WHERE id = ?1",
+                params![target_id, title, playlist.description, artwork, playlist.updated_at],
+            )?;
+            tx.execute(
+                "DELETE FROM user_playlist_tracks WHERE playlist_id = ?1",
+                params![target_id],
+            )?;
+        } else {
+            tx.execute(
+                "INSERT INTO user_playlists (id, title, description, artwork_url, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                params![target_id, title, playlist.description, artwork, playlist.updated_at],
+            )?;
+        }
+
+        let mut seen = std::collections::HashSet::new();
+        let mut pos: i64 = 0;
+        for track in &playlist.tracks {
+            let key = (track.plugin_id.clone(), track.id.clone());
+            if !seen.insert(key) {
+                continue;
+            }
+            upsert_track_with_conn(&tx, track)?;
+            tx.execute(
+                "INSERT INTO user_playlist_tracks (playlist_id, position, track_plugin_id, track_id)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![target_id, pos, track.plugin_id, track.id],
+            )?;
+            pos += 1;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Removes local playlist `id` if it exists and its `updated_at` predates `deleted_at`.
+    pub fn remove_synced_playlist_if_older(&self, id: &str, deleted_at: i64) -> AppResult<bool> {
+        let mut conn = self.lock_conn()?;
+        let updated: Option<i64> = conn
+            .query_row(
+                "SELECT updated_at FROM user_playlists WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(local_updated) = updated else {
+            return Ok(false);
+        };
+        if local_updated >= deleted_at {
+            return Ok(false);
+        }
+        let tx = conn.transaction()?;
+        tx.execute(
+            "DELETE FROM user_playlist_tracks WHERE playlist_id = ?1",
+            params![id],
+        )?;
+        tx.execute("DELETE FROM user_playlists WHERE id = ?1", params![id])?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Inserts synced liked tracks (deduplicated), returning how many were newly liked.
+    pub fn add_liked_tracks_bulk(&self, tracks: &[Track]) -> AppResult<u32> {
+        if tracks.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+        let now = Utc::now().timestamp();
+        let mut added = 0u32;
+        for track in tracks {
+            upsert_track_with_conn(&tx, track)?;
+            let changed = tx.execute(
+                "INSERT OR IGNORE INTO liked_tracks (plugin_id, track_id, liked_at)
+                 VALUES (?1, ?2, ?3)",
+                params![track.plugin_id, track.id, now],
+            )?;
+            if changed > 0 {
+                added = added.saturating_add(1);
+            }
+        }
+        tx.commit()?;
+        Ok(added)
+    }
+
+    /// Returns non-local tracks currently downloaded, downloading, or queued for download.
+    pub fn list_syncable_downloads(&self) -> AppResult<Vec<SyncedDownload>> {
+        let items = self.list_downloads()?;
+        Ok(items
+            .into_iter()
+            .filter(|d| {
+                d.track.plugin_id != "local"
+                    && matches!(d.status.as_str(), "completed" | "downloading" | "queued")
+            })
+            .map(|d| SyncedDownload {
+                track: d.track,
+                updated_at: d.downloaded_at,
+            })
+            .collect())
+    }
+
+    pub fn list_deleted_playlist_tombstones(&self) -> AppResult<Vec<DeletedEntry>> {
+        let raw = self.get_setting(SETTING_SYNC_DELETED_PLAYLISTS)?;
+        Ok(raw
+            .and_then(|s| serde_json::from_str::<Vec<DeletedEntry>>(&s).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn save_deleted_playlist_tombstones(&self, entries: &[DeletedEntry]) -> AppResult<()> {
+        let json = serde_json::to_string(entries)
+            .map_err(|err| AppError::Database(format!("failed to serialize deleted playlists: {err}")))?;
+        self.set_setting(SETTING_SYNC_DELETED_PLAYLISTS, &json)
+    }
+
+    pub fn record_deleted_playlist_tombstone(&self, id: &str) -> AppResult<()> {
+        let now = Utc::now().timestamp();
+        let mut list = self.list_deleted_playlist_tombstones()?;
+        if let Some(existing) = list.iter_mut().find(|e| e.id == id) {
+            existing.deleted_at = now;
+        } else {
+            list.push(DeletedEntry {
+                id: id.to_string(),
+                deleted_at: now,
+            });
+        }
+        self.save_deleted_playlist_tombstones(&list)
+    }
+
+    pub fn list_deleted_download_tombstones(&self) -> AppResult<Vec<DeletedDownloadEntry>> {
+        let raw = self.get_setting(SETTING_SYNC_DELETED_DOWNLOADS)?;
+        Ok(raw
+            .and_then(|s| serde_json::from_str::<Vec<DeletedDownloadEntry>>(&s).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn save_deleted_download_tombstones(&self, entries: &[DeletedDownloadEntry]) -> AppResult<()> {
+        let json = serde_json::to_string(entries)
+            .map_err(|err| AppError::Database(format!("failed to serialize deleted downloads: {err}")))?;
+        self.set_setting(SETTING_SYNC_DELETED_DOWNLOADS, &json)
+    }
+
+    pub fn record_deleted_download_tombstone(&self, plugin_id: &str, track_id: &str) -> AppResult<()> {
+        if plugin_id == "local" {
+            return Ok(());
+        }
+        let now = Utc::now().timestamp();
+        let mut list = self.list_deleted_download_tombstones()?;
+        if let Some(existing) = list
+            .iter_mut()
+            .find(|e| e.plugin_id == plugin_id && e.track_id == track_id)
+        {
+            existing.deleted_at = now;
+        } else {
+            list.push(DeletedDownloadEntry {
+                plugin_id: plugin_id.to_string(),
+                track_id: track_id.to_string(),
+                deleted_at: now,
+            });
+        }
+        self.save_deleted_download_tombstones(&list)
+    }
+
+    pub fn clear_deleted_download_tombstone(&self, plugin_id: &str, track_id: &str) -> AppResult<()> {
+        let mut list = self.list_deleted_download_tombstones()?;
+        let before = list.len();
+        list.retain(|e| !(e.plugin_id == plugin_id && e.track_id == track_id));
+        if list.len() != before {
+            self.save_deleted_download_tombstones(&list)?;
+        }
+        Ok(())
     }
 
     /// Persists imported local audio files into `track_cache`, `downloaded_tracks`, and a

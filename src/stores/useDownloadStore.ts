@@ -21,6 +21,7 @@ import type {
   Track,
 } from '../types';
 import { useSettingsStore } from './useSettingsStore';
+import { useSyncStore } from './useSyncStore';
 import { mediaKey, toErrorMessage } from './utils';
 
 const EMPTY_STORAGE_STATS: StorageStats = {
@@ -212,6 +213,7 @@ export const useDownloadStore = create<DownloadStoreState>((set, get) => {
         if (!hasActiveDownloads([item])) {
           await get().loadDownloads();
         }
+        useSyncStore.getState().scheduleSync();
         return item;
       } catch (err) {
         set({ error: toErrorMessage(err) });
@@ -230,6 +232,7 @@ export const useDownloadStore = create<DownloadStoreState>((set, get) => {
           effectiveQuality,
         );
         await get().loadDownloads();
+        useSyncStore.getState().scheduleSync();
         return items;
       } catch (err) {
         set({ loading: false, error: toErrorMessage(err) });
@@ -252,6 +255,7 @@ export const useDownloadStore = create<DownloadStoreState>((set, get) => {
       try {
         await deleteDownloadIpc(pluginId, trackId);
         await get().loadDownloads();
+        useSyncStore.getState().scheduleSync();
       } catch (err) {
         set({ error: toErrorMessage(err) });
       }

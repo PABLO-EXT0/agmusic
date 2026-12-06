@@ -149,6 +149,10 @@ impl InnerTubeClient {
         *self.bot_wall_until.write().await = Some(std::time::Instant::now() + BOT_WALL_COOLDOWN);
     }
 
+    pub(crate) async fn clear_visitor_data(&self) {
+        *self.visitor_data.write().await = None;
+    }
+
     /// Searches YouTube Music using the `WEB_REMIX` InnerTube client.
     pub(crate) async fn search(
         &self,

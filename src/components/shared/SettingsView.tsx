@@ -3,7 +3,9 @@ import {
   ArrowUpCircle,
   BatteryCharging,
   CheckCircle2,
+  Cloud,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FileJson,
@@ -28,6 +30,7 @@ import { useDownloadStore } from '../../stores/useDownloadStore';
 import { useLibraryStore } from '../../stores/useLibraryStore';
 import { useNavigationStore } from '../../stores/useNavigationStore';
 import { useSettingsStore } from '../../stores/useSettingsStore';
+import { useSyncStore } from '../../stores/useSyncStore';
 import { useToastStore } from '../../stores/useToastStore';
 import { useUpdateStore } from '../../stores/useUpdateStore';
 import type { StreamQuality } from '../../types';
@@ -176,8 +179,17 @@ export function SettingsView() {
   const checkForUpdates = useUpdateStore((s) => s.checkForUpdates);
   const installUpdate = useUpdateStore((s) => s.installUpdate);
 
+  const syncStatus = useSyncStore((s) => s.status);
+  const syncing = useSyncStore((s) => s.syncing);
+  const connectSync = useSyncStore((s) => s.connect);
+  const disconnectSync = useSyncStore((s) => s.disconnect);
+  const setSyncOptions = useSyncStore((s) => s.setOptions);
+  const syncNow = useSyncStore((s) => s.syncNow);
+
   const [cookieInput, setCookieInput] = useState('');
   const [showCookie, setShowCookie] = useState(false);
+  const [syncTokenInput, setSyncTokenInput] = useState('');
+  const [showSyncToken, setShowSyncToken] = useState(false);
   const [confirmClearStorage, setConfirmClearStorage] = useState(false);
   const [backupJsonPreview, setBackupJsonPreview] = useState<string | null>(null);
   const [showImportPaste, setShowImportPaste] = useState(false);
@@ -783,6 +795,183 @@ export function SettingsView() {
               className="w-full rounded-lg border border-white/10 bg-zinc-900 p-2 font-mono text-[11px] text-zinc-300 outline-none"
             />
           </div>
+        )}
+      </section>
+
+      {/* Cloud Sync (Private GitHub Gist) */}
+      <section className="space-y-4 rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+              <Cloud className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-zinc-100">
+                Cloud Sync across Devices
+              </h2>
+              <p className="text-xs text-zinc-400">
+                Sync playlists, liked songs, and downloaded tracks across your phone and laptops using a private GitHub Gist on your own account.
+              </p>
+            </div>
+          </div>
+
+          <span
+            className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
+              syncStatus.configured
+                ? 'border border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
+                : 'border border-white/10 bg-zinc-950 text-zinc-400'
+            }`}
+          >
+            {syncStatus.configured
+              ? `Connected (@${syncStatus.githubUser ?? 'github'})`
+              : 'Not connected'}
+          </span>
+        </div>
+
+        {syncStatus.configured ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-zinc-950/70 px-3.5 py-2.5 text-xs text-zinc-300">
+              <span>
+                {syncStatus.syncedPlaylistsCount} playlists ·{' '}
+                {syncStatus.syncedDownloadsCount} synced downloads
+                {syncStatus.lastSyncedAt
+                  ? ` · Last synced ${new Date(syncStatus.lastSyncedAt * 1000).toLocaleString()}`
+                  : ''}
+              </span>
+              {syncStatus.lastError && (
+                <span className="text-amber-300">{syncStatus.lastError}</span>
+              )}
+            </div>
+
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-zinc-950/50 px-3.5 py-2.5 text-xs text-zinc-200">
+                <span>Auto-download synced tracks</span>
+                <input
+                  type="checkbox"
+                  checked={syncStatus.syncDownloads}
+                  onChange={(e) =>
+                    void setSyncOptions(
+                      e.target.checked,
+                      syncStatus.wifiOnlyDownloads,
+                    )
+                  }
+                  className="h-4 w-4 accent-emerald-500"
+                />
+              </label>
+
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-zinc-950/50 px-3.5 py-2.5 text-xs text-zinc-200">
+                <span>Download over Wi-Fi only</span>
+                <input
+                  type="checkbox"
+                  disabled={!syncStatus.syncDownloads}
+                  checked={syncStatus.wifiOnlyDownloads}
+                  onChange={(e) =>
+                    void setSyncOptions(
+                      syncStatus.syncDownloads,
+                      e.target.checked,
+                    )
+                  }
+                  className="h-4 w-4 accent-emerald-500 disabled:opacity-40"
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={!inTauri || syncing}
+                onClick={async () => {
+                  const res = await syncNow(false);
+                  if (res) {
+                    showToast(
+                      `Synced (${res.playlistsUpdated} playlist updates, ${res.downloadsQueued} downloads queued)`,
+                    );
+                  }
+                }}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-45"
+              >
+                {syncing ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-4 w-4" />
+                )}
+                <span>{syncing ? 'Syncing...' : 'Sync Now'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={!inTauri || syncing}
+                onClick={() => void disconnectSync()}
+                className="min-h-[44px] rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 transition hover:bg-red-500/20 disabled:opacity-45"
+              >
+                Disconnect
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!syncTokenInput.trim()) {
+                return;
+              }
+              const res = await connectSync(syncTokenInput);
+              if (res) {
+                setSyncTokenInput('');
+                showToast(
+                  `Connected to @${res.status.githubUser ?? 'GitHub'} and synced`,
+                );
+              }
+            }}
+            className="space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <a
+                href="https://github.com/settings/tokens/new?scopes=gist&description=AGMusic+Cloud+Sync"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300"
+              >
+                <span>Create a GitHub Token (gist scope only)</span>
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+              <span className="text-[11px] text-zinc-500">
+                Paste the same token on each of your devices
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[240px] flex-1">
+                <input
+                  type={showSyncToken ? 'text' : 'password'}
+                  value={syncTokenInput}
+                  onChange={(e) => setSyncTokenInput(e.target.value)}
+                  placeholder="Paste GitHub Personal Access Token (ghp_...)"
+                  className="min-h-[44px] w-full rounded-xl border border-white/10 bg-zinc-950 py-2 pl-3.5 pr-11 text-sm text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-emerald-500/60"
+                />
+                <button
+                  type="button"
+                  aria-label={showSyncToken ? 'Hide token' : 'Show token'}
+                  onClick={() => setShowSyncToken((prev) => !prev)}
+                  className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                >
+                  {showSyncToken ? (
+                    <EyeOff className="h-4 w-4" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+
+              <button
+                type="submit"
+                disabled={!inTauri || !syncTokenInput.trim() || syncing}
+                className="min-h-[44px] rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
+              >
+                {syncing ? 'Connecting...' : 'Connect & Sync'}
+              </button>
+            </div>
+          </form>
         )}
       </section>
 

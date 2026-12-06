@@ -1,14 +1,16 @@
 pub mod db;
 pub mod downloads;
 pub mod secrets;
+pub mod sync;
 
 pub use db::{
-    CachedStreamMatch, Database, DownloadItem, ExportedUserPlaylist, ImportBackupResult,
-    LibraryBackup, LocalAudioImportEntry, OfflinePlaylist, PlaybackSession, StorageStats,
-    UserPlaylist,
+    CachedStreamMatch, Database, DeletedDownloadEntry, DeletedEntry, DownloadItem,
+    ExportedUserPlaylist, ImportBackupResult, LibraryBackup, LocalAudioImportEntry,
+    OfflinePlaylist, PlaybackSession, StorageStats, SyncedDownload, SyncedPlaylist, UserPlaylist,
 };
 pub use downloads::DownloadManager;
 pub use secrets::{FileSecretStore, HybridSecretStore, MemorySecretStore, SecretStore};
+pub use sync::{CloudSyncManager, CloudSyncPayload, CloudSyncResult, CloudSyncStatus};
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use secrets::OsKeyringSecretStore;

@@ -76,3 +76,24 @@ export interface UpdateCheckResult {
   pubDate?: string;
   platform: string;
 }
+
+/** Current configuration and sync counters for private GitHub Gist Cloud Sync. */
+export interface CloudSyncStatus {
+  configured: boolean;
+  githubUser?: string;
+  gistId?: string;
+  lastSyncedAt?: number;
+  lastError?: string;
+  syncDownloads: boolean;
+  wifiOnlyDownloads: boolean;
+  syncedPlaylistsCount: number;
+  syncedDownloadsCount: number;
+}
+
+/** Result returned after completing a Cloud Sync pass. */
+export interface CloudSyncResult {
+  status: CloudSyncStatus;
+  playlistsUpdated: number;
+  likesAdded: number;
+  downloadsQueued: number;
+}
