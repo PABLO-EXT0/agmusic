@@ -180,6 +180,20 @@ pub async fn update_ytdlp(app: AppHandle) -> AppResult<String> {
     }
 }
 
+/// Updates the 5-band desktop WebAudio-free native EQ gains (dB) on desktop backends.
+#[tauri::command]
+pub fn set_desktop_eq(state: State<'_, AppState>, bands: Vec<f32>) -> AppResult<Vec<f32>> {
+    #[cfg(not(target_os = "android"))]
+    {
+        Ok(state.desktop_audio.set_eq_bands(&bands).to_vec())
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = state;
+        Ok(bands)
+    }
+}
+
 /// Reports live HTML5/WebAudio playback state back to the desktop backend.
 #[tauri::command]
 pub fn report_desktop_audio_state(

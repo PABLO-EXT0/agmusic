@@ -146,6 +146,7 @@ pub fn run() {
             commands::playback::open_equalizer,
             commands::playback::open_battery_optimization_settings,
             commands::playback::update_ytdlp,
+            commands::playback::set_desktop_eq,
             commands::playback::report_desktop_audio_state,
             commands::playback::get_playback_state,
             commands::library::toggle_like_track,

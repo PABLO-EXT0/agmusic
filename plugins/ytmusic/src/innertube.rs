@@ -959,6 +959,30 @@ pub(crate) fn select_best_audio_format(
         return None;
     }
 
+    #[cfg(all(not(target_os = "android"), not(test)))]
+    {
+        let mp4_formats: Vec<AdaptiveAudioFormat> = formats
+            .iter()
+            .filter(|f| f.mime_type.to_ascii_lowercase().starts_with("audio/mp4"))
+            .cloned()
+            .collect();
+        if !mp4_formats.is_empty() {
+            if let Some(best_mp4) = select_best_audio_format_inner(&mp4_formats, quality) {
+                return formats
+                    .iter()
+                    .find(|f| f.url == best_mp4.url && f.bitrate_bps == best_mp4.bitrate_bps);
+            }
+        }
+    }
+
+    select_best_audio_format_inner(formats, quality)
+}
+
+fn select_best_audio_format_inner(
+    formats: &[AdaptiveAudioFormat],
+    quality: StreamQuality,
+) -> Option<&AdaptiveAudioFormat> {
+
     match quality {
         StreamQuality::Low => {
             let within_cap = formats
@@ -1003,7 +1027,7 @@ async fn resolve_via_ytdlp(video_id: &str, cookie: Option<&str>) -> PluginResult
     let watch_url = format!("https://music.youtube.com/watch?v={video_id}");
     let mut args = vec![
         "-f".to_string(),
-        "bestaudio/best".to_string(),
+        "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best".to_string(),
         "-j".to_string(),
         "--no-playlist".to_string(),
         "--no-update".to_string(),

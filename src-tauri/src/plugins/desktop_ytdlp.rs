@@ -252,7 +252,7 @@ pub async fn resolve_via_desktop_ytdlp(
     let mut cmd = tokio::process::Command::new(&bin);
     cmd.args([
         "-f",
-        "bestaudio/best",
+        "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best",
         "--no-playlist",
         "--dump-single-json",
         "--no-warnings",

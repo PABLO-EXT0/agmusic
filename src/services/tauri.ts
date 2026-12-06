@@ -526,17 +526,7 @@ export function resumeAllDownloads(
   });
 }
 
-/** Reports desktop HTML5/WebAudio playback timing back to Rust backend state. */
-export function reportDesktopAudioState(
-  positionMs: number,
-  durationMs: number,
-  isPlaying: boolean,
-  ended: boolean,
-): Promise<void> {
-  return tauriInvoke<void>('report_desktop_audio_state', {
-    positionMs,
-    durationMs,
-    isPlaying,
-    ended,
-  });
+/** Updates the native 5-band Rust desktop equalizer gains (in dB). */
+export function setDesktopEq(bands: number[]): Promise<number[]> {
+  return tauriInvoke<number[]>('set_desktop_eq', { bands });
 }

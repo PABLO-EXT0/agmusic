@@ -40,3 +40,4 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 rfd = "0.15"
 lofty = "0.22"
+rodio = { version = "0.20", default-features = false, features = ["symphonia-all"] }
