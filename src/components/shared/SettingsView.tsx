@@ -4,6 +4,7 @@ import {
   BatteryCharging,
   CheckCircle2,
   Cloud,
+  Copy,
   Download,
   ExternalLink,
   Eye,
@@ -25,7 +26,7 @@ import {
 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { usePlatform } from '../../hooks/usePlatform';
-import { isTauriRuntime } from '../../services/tauri';
+import { isTauriRuntime, openExternalUrl } from '../../services/tauri';
 import { useDownloadStore } from '../../stores/useDownloadStore';
 import { useLibraryStore } from '../../stores/useLibraryStore';
 import { useNavigationStore } from '../../stores/useNavigationStore';
@@ -926,17 +927,46 @@ export function SettingsView() {
             className="space-y-3"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <a
-                href="https://github.com/settings/tokens/new?scopes=gist&description=AGMusic+Cloud+Sync"
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300"
-              >
-                <span>Create a GitHub Token (gist scope only)</span>
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const githubTokenUrl =
+                      'https://github.com/settings/tokens/new?scopes=gist&description=AGMusic+Cloud+Sync';
+                    if (inTauri) {
+                      try {
+                        await openExternalUrl(githubTokenUrl);
+                        return;
+                      } catch {
+                        // Fall back to window.open if OS launcher fails.
+                      }
+                    }
+                    window.open(githubTokenUrl, '_blank', 'noopener,noreferrer');
+                  }}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/25"
+                >
+                  <span>Open GitHub Token Page (Browser)</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const githubTokenUrl =
+                      'https://github.com/settings/tokens/new?scopes=gist&description=AGMusic+Cloud+Sync';
+                    void navigator.clipboard
+                      ?.writeText(githubTokenUrl)
+                      .then(() => showToast('GitHub token URL copied to clipboard'))
+                      .catch(() => {});
+                  }}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/10 bg-zinc-950 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>Copy Link</span>
+                </button>
+              </div>
               <span className="text-[11px] text-zinc-500">
-                Paste the same token on each of your devices
+                Opens your default browser (Google Sign-In &amp; Passkeys supported) · paste same token on each device
               </span>
             </div>
 

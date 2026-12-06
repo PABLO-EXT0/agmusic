@@ -72,6 +72,7 @@ vi.mock('../../services/tauri', () => ({
   disconnectCloudSync: vi.fn(),
   setCloudSyncOptions: vi.fn(),
   syncCloudNow: vi.fn(),
+  openExternalUrl: vi.fn(),
   downloadTrack: vi.fn(),
   downloadPlaylist: vi.fn(),
   cancelDownload: vi.fn(),

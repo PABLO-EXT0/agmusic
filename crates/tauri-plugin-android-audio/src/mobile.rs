@@ -83,6 +83,13 @@ impl<R: Runtime> AndroidAudio<R> {
             .map_err(Into::into)
     }
 
+    /// Opens an external `https://` URL in Android's default browser via `ACTION_VIEW`.
+    pub fn open_external_url(&self, url: String) -> Result<()> {
+        self.0
+            .run_mobile_plugin("openExternalUrl", OpenUrlRequest { url })
+            .map_err(Into::into)
+    }
+
     /// Stops playback and clears the active media item.
     pub fn stop(&self) -> Result<()> {
         self.0.run_mobile_plugin("stop", ()).map_err(Into::into)

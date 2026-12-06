@@ -110,6 +110,11 @@ internal class InstallApkArgs {
     var apkPath: String? = null
 }
 
+@InvokeArg
+internal class OpenUrlArgs {
+    var url: String? = null
+}
+
 /**
  * Tauri v2 Android plugin bridging Rust playback, audio effect, and yt-dlp commands to
  * [PlaybackService] and the embedded `youtubedl-android` runtime.
@@ -410,6 +415,25 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
             } catch (e: Exception) {
                 invoke.reject("Failed to open battery optimization settings: ${e.message}", e)
             }
+        }
+    }
+
+    @Command
+    fun openExternalUrl(invoke: Invoke) {
+        val args = invoke.parseArgs(OpenUrlArgs::class.java)
+        val url = args.url?.trim().orEmpty()
+        if (!url.startsWith("https://")) {
+            invoke.reject("Only https:// URLs are allowed")
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activity.startActivity(intent)
+            invoke.resolve()
+        } catch (e: Exception) {
+            invoke.reject("Failed to open external URL: ${e.message}", e)
         }
     }
 

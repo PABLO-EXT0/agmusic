@@ -624,6 +624,27 @@ mod tests {
         let high = select_best_audio_format(&formats, StreamQuality::High).expect("high");
         assert_eq!(high.bitrate_bps, 165_000);
 
+        // When YouTube Music Premium 256 kbps streams (itag 141 AAC / 774 Opus) are present, High picks 256 kbps
+        let premium_formats = vec![
+            AdaptiveAudioFormat {
+                url: "https://example.invalid/140".into(),
+                mime_type: "audio/mp4; codecs=\"mp4a.40.2\"".into(),
+                bitrate_bps: 130_000,
+            },
+            AdaptiveAudioFormat {
+                url: "https://example.invalid/251".into(),
+                mime_type: "audio/webm; codecs=\"opus\"".into(),
+                bitrate_bps: 160_000,
+            },
+            AdaptiveAudioFormat {
+                url: "https://example.invalid/141".into(),
+                mime_type: "audio/mp4; codecs=\"mp4a.40.2\"".into(),
+                bitrate_bps: 256_000,
+            },
+        ];
+        let best_premium = select_best_audio_format(&premium_formats, StreamQuality::High).expect("256k");
+        assert_eq!(best_premium.bitrate_bps, 256_000);
+
         // Codec preference tie-breaker at identical bitrate
         let tied = vec![
             AdaptiveAudioFormat {

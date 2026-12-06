@@ -393,11 +393,23 @@ impl InnerTubeClient {
             }
         }
 
+        let cookie = self.cookie.read().await.clone();
         let cached_vd = self.visitor_data.read().await.clone();
-        let (stream_res, fresh_vd) =
-            race_player_clients(&self.http, video_id, quality, cached_vd.clone()).await;
+        let (mut stream_res, fresh_vd) =
+            race_player_clients(&self.http, video_id, quality, cached_vd.clone(), cookie.as_deref())
+                .await;
 
-        if let Some(vd) = fresh_vd {
+        if stream_res.is_err() && cookie.is_some() {
+            warn!(video_id, "authenticated InnerTube player clients failed; retrying anonymously");
+            let (anon_res, anon_vd) =
+                race_player_clients(&self.http, video_id, quality, None, None).await;
+            if anon_res.is_ok() {
+                stream_res = anon_res;
+            }
+            if let Some(vd) = anon_vd {
+                *self.visitor_data.write().await = Some(vd);
+            }
+        } else if let Some(vd) = fresh_vd {
             if cached_vd.is_none() {
                 *self.visitor_data.write().await = Some(vd);
             }
@@ -412,7 +424,6 @@ impl InnerTubeClient {
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 {
                     debug!(video_id, "attempting yt-dlp fallback");
-                    let cookie = self.cookie.read().await.clone();
                     match resolve_via_ytdlp(video_id, cookie.as_deref()).await {
                         Ok(stream) => return Ok(stream),
                         Err(yt_err) => {
@@ -430,7 +441,7 @@ impl InnerTubeClient {
                 } else {
                     // Without a yt-dlp fallback hook (e.g. standalone Rust tests), retry once with a clean visitor_id.
                     let (retry_res, retry_vd) =
-                        race_player_clients(&self.http, video_id, quality, None).await;
+                        race_player_clients(&self.http, video_id, quality, None, None).await;
                     if let Some(vd) = retry_vd {
                         *self.visitor_data.write().await = Some(vd);
                     }
@@ -514,18 +525,28 @@ async fn race_player_clients(
     video_id: &str,
     quality: StreamQuality,
     cached_visitor_data: Option<String>,
+    cookie: Option<&str>,
 ) -> (PluginResult<AudioStream>, Option<String>) {
     let mut set = tokio::task::JoinSet::new();
     for profile in PLAYER_CLIENTS {
         let http_c = http.clone();
         let vid = video_id.to_string();
         let vd = cached_visitor_data.clone();
+        let ck = cookie.map(str::to_string);
         set.spawn(async move {
             let used_vd = match vd {
                 Some(v) => Some(v),
                 None => fetch_visitor_data(&http_c, profile).await,
             };
-            let res = fetch_profile_stream(&http_c, &vid, profile, quality, used_vd.as_deref()).await;
+            let res = fetch_profile_stream(
+                &http_c,
+                &vid,
+                profile,
+                quality,
+                used_vd.as_deref(),
+                ck.as_deref(),
+            )
+            .await;
             (profile.name, res, used_vd)
         });
     }
@@ -609,6 +630,7 @@ async fn fetch_profile_stream(
     profile: &PlayerClientProfile,
     quality: StreamQuality,
     visitor_data: Option<&str>,
+    cookie: Option<&str>,
 ) -> PluginResult<AudioStream> {
     let body = build_player_request_body(video_id, profile, visitor_data);
     let mut request = http
@@ -621,6 +643,7 @@ async fn fetch_profile_stream(
     if let Some(vd) = visitor_data {
         request = request.header("X-Goog-Visitor-Id", vd);
     }
+    request = apply_cookie_auth(request, cookie, "https://www.youtube.com");
 
     let response = request
         .json(&body)

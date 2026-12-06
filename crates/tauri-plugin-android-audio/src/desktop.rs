@@ -64,6 +64,11 @@ impl<R: Runtime> AndroidAudio<R> {
         Err(Error::Unsupported)
     }
 
+    /// Returns [`Error::Unsupported`] on non-Android targets.
+    pub fn open_external_url(&self, _url: String) -> Result<()> {
+        Err(Error::Unsupported)
+    }
+
     /// No-op on non-Android targets.
     pub fn stop(&self) -> Result<()> {
         Ok(())

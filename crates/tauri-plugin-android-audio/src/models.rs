@@ -145,3 +145,10 @@ pub struct InstallApkRequest {
 pub struct InstallApkResponse {
     pub status: String,
 }
+
+/// Request payload specifying an external `https://` URL to open in Android's default browser.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenUrlRequest {
+    pub url: String,
+}

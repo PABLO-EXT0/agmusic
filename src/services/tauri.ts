@@ -571,3 +571,8 @@ export function setCloudSyncOptions(
 export function syncCloudNow(allowDownloads: boolean): Promise<CloudSyncResult> {
   return tauriInvoke<CloudSyncResult>('sync_cloud_now', { allowDownloads });
 }
+
+/** Opens an external HTTPS URL in the OS default browser (supports Google Sign-In & Passkeys). */
+export function openExternalUrl(url: string): Promise<void> {
+  return tauriInvoke<void>('open_external_url', { url });
+}

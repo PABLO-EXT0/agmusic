@@ -201,6 +201,7 @@ pub fn run() {
             commands::sync::disconnect_cloud_sync,
             commands::sync::set_cloud_sync_options,
             commands::sync::sync_cloud_now,
+            commands::sync::open_external_url,
             commands::updater::check_for_update,
             commands::updater::install_update,
         ])
