@@ -192,7 +192,7 @@ jobs:
           SDKMANAGER=$(find "${ANDROID_HOME}/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
           echo "Using sdkmanager: $SDKMANAGER"
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" "ndk;27.2.12479018" "platforms;android-37" "build-tools;36.0.0"
+          "$SDKMANAGER" "ndk;27.2.12479018" "platforms;android-37.0" "build-tools;36.0.0"
 
       - uses: actions/setup-node@v4
         with:
