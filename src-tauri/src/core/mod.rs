@@ -8,7 +8,7 @@ pub use db::{
     UserPlaylist,
 };
 pub use downloads::DownloadManager;
-pub use secrets::{FileSecretStore, MemorySecretStore, SecretStore};
+pub use secrets::{FileSecretStore, HybridSecretStore, MemorySecretStore, SecretStore};
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use secrets::OsKeyringSecretStore;

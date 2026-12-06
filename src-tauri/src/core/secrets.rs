@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::RwLock;
 
+use tracing::warn;
+
 use crate::error::{AppError, AppResult};
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -228,6 +230,70 @@ impl SecretStore for OsKeyringSecretStore {
     }
 }
 
+/// Composite [`SecretStore`] that prefers `primary` (OS keyring) and falls back to `fallback`
+/// (app-private JSON file) when the OS keyring rejects values (such as cookies > 2560 UTF-16 bytes
+/// on Windows Credential Manager) or lacks a running secret service daemon.
+#[derive(Debug)]
+pub struct HybridSecretStore<P, F> {
+    primary: P,
+    fallback: F,
+}
+
+impl<P, F> HybridSecretStore<P, F> {
+    pub fn new(primary: P, fallback: F) -> Self {
+        Self { primary, fallback }
+    }
+}
+
+impl<P: SecretStore, F: SecretStore> SecretStore for HybridSecretStore<P, F> {
+    fn set_secret(&self, key: &str, value: &str) -> AppResult<()> {
+        validate_key(key)?;
+        match self.primary.set_secret(key, value) {
+            Ok(()) => {
+                let _ = self.fallback.delete_secret(key);
+                Ok(())
+            }
+            Err(primary_err) => {
+                warn!(
+                    key = %key,
+                    error = %primary_err,
+                    "primary OS secret store failed; storing secret in fallback file store"
+                );
+                self.fallback.set_secret(key, value)?;
+                let _ = self.primary.delete_secret(key);
+                Ok(())
+            }
+        }
+    }
+
+    fn get_secret(&self, key: &str) -> AppResult<Option<String>> {
+        validate_key(key)?;
+        if let Ok(Some(val)) = self.primary.get_secret(key) {
+            return Ok(Some(val));
+        }
+        self.fallback.get_secret(key)
+    }
+
+    fn delete_secret(&self, key: &str) -> AppResult<()> {
+        validate_key(key)?;
+        let primary_res = self.primary.delete_secret(key);
+        let fallback_res = self.fallback.delete_secret(key);
+        match (primary_res, fallback_res) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(_), Ok(())) => Ok(()),
+            (_, Err(err)) => Err(err),
+        }
+    }
+
+    fn has_secret(&self, key: &str) -> AppResult<bool> {
+        validate_key(key)?;
+        if matches!(self.primary.has_secret(key), Ok(true)) {
+            return Ok(true);
+        }
+        self.fallback.has_secret(key)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,6 +368,91 @@ mod tests {
             let reopened3 = FileSecretStore::open(&path).unwrap();
             assert_eq!(reopened3.get_secret("ytmusic_cookie").unwrap(), None);
         }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[derive(Debug)]
+    struct SizeLimitedStore {
+        max_len: usize,
+        inner: MemorySecretStore,
+    }
+
+    impl SizeLimitedStore {
+        fn new(max_len: usize) -> Self {
+            Self {
+                max_len,
+                inner: MemorySecretStore::new(),
+            }
+        }
+    }
+
+    impl SecretStore for SizeLimitedStore {
+        fn set_secret(&self, key: &str, value: &str) -> AppResult<()> {
+            if value.len() > self.max_len {
+                return Err(AppError::SecretStore(format!(
+                    "Attribute 'password encoded as UTF-16' is longer than platform limit of {} chars",
+                    self.max_len
+                )));
+            }
+            self.inner.set_secret(key, value)
+        }
+
+        fn get_secret(&self, key: &str) -> AppResult<Option<String>> {
+            self.inner.get_secret(key)
+        }
+
+        fn delete_secret(&self, key: &str) -> AppResult<()> {
+            self.inner.delete_secret(key)
+        }
+
+        fn has_secret(&self, key: &str) -> AppResult<bool> {
+            self.inner.has_secret(key)
+        }
+    }
+
+    #[test]
+    fn hybrid_secret_store_falls_back_when_primary_rejects_oversize_secret() {
+        let dir = std::env::temp_dir().join(format!("agmusic_hybrid_{}", uuid::Uuid::new_v4()));
+        let path = dir.join(".secrets.json");
+
+        let primary = SizeLimitedStore::new(2560);
+        let fallback = FileSecretStore::open(&path).unwrap();
+        let store = HybridSecretStore::new(primary, fallback);
+
+        assert!(store.set_secret("   ", "val").is_err());
+
+        // Seed a small secret in primary first.
+        store.set_secret("ytmusic.cookie", "short=1").unwrap();
+        assert_eq!(
+            store.get_secret("ytmusic.cookie").unwrap().as_deref(),
+            Some("short=1")
+        );
+
+        // Overwrite with an oversize cookie > 2560 bytes: falls back cleanly & clears primary.
+        let large_cookie = "SAPISID=abc; ".repeat(300);
+        assert!(large_cookie.len() > 2560);
+        store.set_secret("ytmusic.cookie", &large_cookie).unwrap();
+        assert!(store.has_secret("ytmusic.cookie").unwrap());
+        assert_eq!(
+            store.get_secret("ytmusic.cookie").unwrap().as_deref(),
+            Some(large_cookie.as_str())
+        );
+
+        // Overwriting back with a small secret stores in primary and cleans fallback.
+        store.set_secret("ytmusic.cookie", "short=2").unwrap();
+        assert_eq!(
+            store.get_secret("ytmusic.cookie").unwrap().as_deref(),
+            Some("short=2")
+        );
+        assert_eq!(
+            store.fallback.get_secret("ytmusic.cookie").unwrap(),
+            None
+        );
+
+        store.delete_secret("ytmusic.cookie").unwrap();
+        assert!(!store.has_secret("ytmusic.cookie").unwrap());
+        assert_eq!(store.get_secret("ytmusic.cookie").unwrap(), None);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

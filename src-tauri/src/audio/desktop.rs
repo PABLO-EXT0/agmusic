@@ -1,15 +1,16 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::f32::consts::PI;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Condvar, Mutex, RwLock};
-use std::time::Duration;
+use std::sync::{mpsc, Arc, Condvar, Mutex, RwLock, Weak};
+use std::time::{Duration, Instant};
 
 use agmusic_plugin_api::{AudioStream, Track};
 use async_trait::async_trait;
+use reqwest::StatusCode;
 use rodio::source::SeekError;
 use rodio::{OutputStream, OutputStreamHandle, Sink, Source};
 use symphonia::core::audio::{AudioBufferRef, SampleBuffer, SignalSpec};
@@ -22,6 +23,7 @@ use symphonia::core::probe::Hint;
 use symphonia::core::units::Time;
 use tauri::AppHandle;
 use tracing::warn;
+use url::Url;
 use uuid::Uuid;
 
 use crate::audio::controller::BackendPlaybackSnapshot;
@@ -31,6 +33,12 @@ use crate::error::{AppError, AppResult};
 pub const EQ_BAND_FREQUENCIES: [f32; 5] = [60.0, 230.0, 910.0, 3600.0, 14000.0];
 const INITIAL_BUFFER_BYTES: u64 = 64 * 1024;
 const STREAM_READY_TIMEOUT: Duration = Duration::from_secs(20);
+const STREAM_IO_TIMEOUT: Duration = Duration::from_secs(15);
+const STREAM_CHUNK_TIMEOUT: Duration = Duration::from_secs(20);
+const GOOGLEVIDEO_STREAM_CHUNK_BYTES: u64 = 512 * 1024;
+const GOOGLEVIDEO_STREAM_PIPELINE: usize = 3;
+const STREAM_CHUNK_MAX_ATTEMPTS: usize = 3;
+const STREAM_CHUNK_RETRY_BACKOFFS_MS: [u64; 2] = [300, 800];
 const MAX_DECODE_ERRORS: usize = 8;
 
 enum AudioActorCmd {
@@ -93,11 +101,14 @@ impl Default for AudioActorState {
     }
 }
 
+type ActiveStreamCancelSlot = Arc<Mutex<Option<Weak<StreamShared>>>>;
+
 /// Pure-Rust desktop [`AudioBackend`] powered by `rodio` + direct `symphonia` decoding (no WebKit/GStreamer).
 pub struct DesktopAudioBackend {
     tx: mpsc::Sender<AudioActorCmd>,
     eq_bands: Arc<RwLock<[f32; 5]>>,
     normalization: Arc<AtomicBool>,
+    active_stream_cancel: ActiveStreamCancelSlot,
 }
 
 impl DesktopAudioBackend {
@@ -116,6 +127,7 @@ impl DesktopAudioBackend {
         let (tx, rx) = mpsc::channel::<AudioActorCmd>();
         let eq_bands = Arc::new(RwLock::new([0.0; 5]));
         let normalization = Arc::new(AtomicBool::new(false));
+        let active_stream_cancel: ActiveStreamCancelSlot = Arc::new(Mutex::new(None));
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
             .build()
@@ -123,17 +135,31 @@ impl DesktopAudioBackend {
 
         let eq_clone = Arc::clone(&eq_bands);
         let norm_clone = Arc::clone(&normalization);
+        let cancel_slot_clone = Arc::clone(&active_stream_cancel);
 
         let _ = std::thread::Builder::new()
             .name("agmusic-audio".into())
             .spawn(move || {
-                run_audio_actor(rx, eq_clone, norm_clone, client, rt_handle);
+                run_audio_actor(rx, eq_clone, norm_clone, client, rt_handle, cancel_slot_clone);
             });
 
         Self {
             tx,
             eq_bands,
             normalization,
+            active_stream_cancel,
+        }
+    }
+
+    fn cancel_in_flight_stream(&self) {
+        let weak = self
+            .active_stream_cancel
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take());
+        if let Some(shared) = weak.and_then(|w| w.upgrade()) {
+            shared.cancel.store(true, Ordering::Relaxed);
+            shared.cvar.notify_all();
         }
     }
 
@@ -178,6 +204,7 @@ impl DesktopAudioBackend {
 #[async_trait]
 impl AudioBackend for DesktopAudioBackend {
     async fn load_and_play(&self, track: &Track, stream: &AudioStream) -> AppResult<()> {
+        self.cancel_in_flight_stream();
         let t = track.clone();
         let s = stream.clone();
         self.send_cmd(|reply| AudioActorCmd::Load {
@@ -207,6 +234,7 @@ impl AudioBackend for DesktopAudioBackend {
     }
 
     async fn stop(&self) -> AppResult<()> {
+        self.cancel_in_flight_stream();
         self.send_cmd(|reply| AudioActorCmd::Stop { reply }).await
     }
 
@@ -255,6 +283,7 @@ fn run_audio_actor(
     normalization: Arc<AtomicBool>,
     client: reqwest::Client,
     rt_handle: Option<tokio::runtime::Handle>,
+    active_stream_cancel: ActiveStreamCancelSlot,
 ) {
     let mut actor = AudioActorState::default();
 
@@ -274,6 +303,7 @@ fn run_audio_actor(
                         &normalization,
                         &client,
                         rt_handle.as_ref(),
+                        &active_stream_cancel,
                     )
                 });
                 let _ = reply.send(res);
@@ -410,6 +440,7 @@ fn extension_hint_from_stream(stream: &AudioStream, file_ext: Option<&str>) -> O
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_load(
     actor: &mut AudioActorState,
     track: &Track,
@@ -418,8 +449,12 @@ fn handle_load(
     normalization: &Arc<AtomicBool>,
     client: &reqwest::Client,
     rt_handle: Option<&tokio::runtime::Handle>,
+    active_stream_cancel: &ActiveStreamCancelSlot,
 ) -> AppResult<()> {
     stop_active_sink(actor);
+    if let Ok(mut slot) = active_stream_cancel.lock() {
+        *slot = None;
+    }
 
     let handle = ensure_output_handle(actor)?;
     let sink = Sink::try_new(&handle)
@@ -443,12 +478,13 @@ fn handle_load(
         SymphoniaSource::new(Box::new(file), hint.as_deref())?
     } else {
         let headers = stream.headers.clone().unwrap_or_default();
-        let reader = ProgressiveHttpReader::open(
+        let reader = ProgressiveHttpReader::open_with_cancel_slot(
             client.clone(),
             stream.url.clone(),
             headers,
             Arc::clone(&cancel),
             rt_handle,
+            Some(active_stream_cancel),
         )?;
         let hint = extension_hint_from_stream(stream, None);
         SymphoniaSource::new(Box::new(reader), hint.as_deref())?
@@ -713,9 +749,21 @@ impl ProgressiveHttpReader {
         cancel: Arc<AtomicBool>,
         rt_handle: Option<&tokio::runtime::Handle>,
     ) -> AppResult<Self> {
+        Self::open_with_cancel_slot(client, url, headers, cancel, rt_handle, None)
+    }
+
+    /// Variant of [`Self::open`] that registers its shared state for preemptive cross-thread cancellation.
+    fn open_with_cancel_slot(
+        client: reqwest::Client,
+        url: String,
+        headers: HashMap<String, String>,
+        cancel: Arc<AtomicBool>,
+        rt_handle: Option<&tokio::runtime::Handle>,
+        cancel_slot: Option<&ActiveStreamCancelSlot>,
+    ) -> AppResult<Self> {
         let temp_path =
             std::env::temp_dir().join(format!("agmusic-stream-{}.tmp", Uuid::new_v4()));
-        let mut writer = OpenOptions::new()
+        let writer = OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(true)
@@ -724,10 +772,13 @@ impl ProgressiveHttpReader {
         let reader_file = File::open(&temp_path)
             .map_err(|err| AppError::Audio(format!("failed to open temp stream reader: {err}")))?;
 
+        let googlevideo_clen = parse_googlevideo_clen(&url);
+        let initial_total = googlevideo_clen.as_ref().map(|(_, clen)| *clen);
+
         let shared = Arc::new(StreamShared {
             lock: Mutex::new(StreamBufState {
                 written: 0,
-                total_len: None,
+                total_len: initial_total,
                 finished: false,
                 error: None,
             }),
@@ -736,71 +787,33 @@ impl ProgressiveHttpReader {
             temp_path,
         });
 
+        if let Some(slot) = cancel_slot {
+            if let Ok(mut guard) = slot.lock() {
+                *guard = Some(Arc::downgrade(&shared));
+            }
+        }
+
         let shared_bg = Arc::clone(&shared);
         let task = async move {
-            let mut req = client.get(&url);
-            for (k, v) in &headers {
-                let lower = k.to_ascii_lowercase();
-                if matches!(lower.as_str(), "host" | "connection" | "content-length") {
-                    continue;
-                }
-                req = req.header(k, v);
-            }
-
-            let resp = match req.send().await {
-                Ok(r) => r,
-                Err(err) => {
-                    mark_stream_error(&shared_bg, format!("HTTP stream request failed: {err}"));
-                    return;
-                }
-            };
-
-            if !resp.status().is_success() {
-                mark_stream_error(
+            if let Some((base_url, clen)) = googlevideo_clen {
+                stream_googlevideo_chunked(
+                    &client,
+                    &base_url,
+                    clen,
+                    &headers,
+                    writer,
                     &shared_bg,
-                    format!("HTTP stream returned status {}", resp.status()),
-                );
-                return;
-            }
-
-            if let Some(len) = resp.content_length() {
-                if let Ok(mut g) = shared_bg.lock.lock() {
-                    g.total_len = Some(len);
-                    shared_bg.cvar.notify_all();
-                }
-            }
-
-            let mut resp = resp;
-            while !shared_bg.cancel.load(Ordering::Relaxed) {
-                match resp.chunk().await {
-                    Ok(Some(chunk)) => {
-                        if let Err(err) = writer.write_all(&chunk) {
-                            mark_stream_error(
-                                &shared_bg,
-                                format!("failed writing stream buffer: {err}"),
-                            );
-                            return;
-                        }
-                        if let Ok(mut g) = shared_bg.lock.lock() {
-                            g.written += chunk.len() as u64;
-                            shared_bg.cvar.notify_all();
-                        }
-                    }
-                    Ok(None) => break,
-                    Err(err) => {
-                        mark_stream_error(&shared_bg, format!("stream download error: {err}"));
-                        return;
-                    }
-                }
-            }
-
-            let _ = writer.flush();
-            if let Ok(mut g) = shared_bg.lock.lock() {
-                if g.total_len.is_none() {
-                    g.total_len = Some(g.written);
-                }
-                g.finished = true;
-                shared_bg.cvar.notify_all();
+                )
+                .await;
+            } else {
+                stream_single_http_response(
+                    &client,
+                    &url,
+                    &headers,
+                    writer,
+                    &shared_bg,
+                )
+                .await;
             }
         };
 
@@ -819,7 +832,7 @@ impl ProgressiveHttpReader {
                 });
         }
 
-        let deadline = std::time::Instant::now() + STREAM_READY_TIMEOUT;
+        let deadline = Instant::now() + STREAM_READY_TIMEOUT;
         let mut guard = shared
             .lock
             .lock()
@@ -828,7 +841,7 @@ impl ProgressiveHttpReader {
             && !guard.finished
             && !shared.cancel.load(Ordering::Relaxed)
         {
-            let now = std::time::Instant::now();
+            let now = Instant::now();
             if now >= deadline {
                 return Err(AppError::Audio(
                     "timed out waiting for audio stream data".into(),
@@ -839,6 +852,10 @@ impl ProgressiveHttpReader {
                 .wait_timeout(guard, deadline - now)
                 .map_err(|_| AppError::Audio("stream wait interrupted".into()))?;
             guard = next_g;
+        }
+
+        if shared.cancel.load(Ordering::Relaxed) {
+            return Err(AppError::Audio("audio stream cancelled".into()));
         }
 
         if guard.written == 0 {
@@ -853,6 +870,288 @@ impl ProgressiveHttpReader {
             pos: 0,
             shared,
         })
+    }
+}
+
+pub(crate) fn parse_googlevideo_clen(raw_url: &str) -> Option<(Url, u64)> {
+    let url = Url::parse(raw_url).ok()?;
+    let host = url.host_str()?;
+    if !host.contains("googlevideo.com") {
+        return None;
+    }
+    if url.query_pairs().any(|(k, _)| k == "range") {
+        return None;
+    }
+    let clen = url
+        .query_pairs()
+        .find(|(k, _)| k == "clen")
+        .and_then(|(_, v)| v.parse::<u64>().ok())
+        .filter(|&n| n > 0)?;
+    Some((url, clen))
+}
+
+fn apply_stream_headers(
+    mut req: reqwest::RequestBuilder,
+    headers: &HashMap<String, String>,
+    skip_range: bool,
+) -> reqwest::RequestBuilder {
+    for (k, v) in headers {
+        let lower = k.to_ascii_lowercase();
+        if matches!(lower.as_str(), "host" | "connection" | "content-length")
+            || (skip_range && lower == "range")
+        {
+            continue;
+        }
+        req = req.header(k, v);
+    }
+    req
+}
+
+async fn fetch_googlevideo_stream_chunk(
+    client: reqwest::Client,
+    chunk_url: Url,
+    headers: HashMap<String, String>,
+    offset: u64,
+    end: u64,
+    cancel: Arc<AtomicBool>,
+) -> Result<Vec<u8>, String> {
+    let mut last_retry_err: Option<String> = None;
+
+    for attempt in 0..STREAM_CHUNK_MAX_ATTEMPTS {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("audio stream cancelled".to_string());
+        }
+
+        let req = apply_stream_headers(client.get(chunk_url.clone()), &headers, true)
+            .timeout(STREAM_CHUNK_TIMEOUT);
+        let resp = match req.send().await {
+            Ok(r) => r,
+            Err(err) => {
+                last_retry_err = Some(format!("HTTP stream chunk request failed: {err}"));
+                if attempt + 1 < STREAM_CHUNK_MAX_ATTEMPTS {
+                    tokio::time::sleep(Duration::from_millis(STREAM_CHUNK_RETRY_BACKOFFS_MS[attempt]))
+                        .await;
+                }
+                continue;
+            }
+        };
+
+        let status = resp.status();
+        if matches!(
+            status,
+            StatusCode::FORBIDDEN
+                | StatusCode::UNAUTHORIZED
+                | StatusCode::NOT_FOUND
+                | StatusCode::GONE
+        ) {
+            return Err(format!("HTTP stream returned status {status}"));
+        }
+        if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS {
+            last_retry_err = Some(format!(
+                "HTTP stream returned status {status} for range {offset}-{end}"
+            ));
+            if attempt + 1 < STREAM_CHUNK_MAX_ATTEMPTS {
+                tokio::time::sleep(Duration::from_millis(STREAM_CHUNK_RETRY_BACKOFFS_MS[attempt]))
+                    .await;
+            }
+            continue;
+        }
+        if !status.is_success() {
+            return Err(format!("HTTP stream returned status {status}"));
+        }
+
+        match tokio::time::timeout(STREAM_CHUNK_TIMEOUT, resp.bytes()).await {
+            Ok(Ok(bytes)) if !bytes.is_empty() => return Ok(bytes.to_vec()),
+            Ok(Ok(_)) => {
+                last_retry_err = Some(format!("empty chunk received at offset {offset}"));
+            }
+            Ok(Err(err)) => {
+                last_retry_err = Some(format!("stream chunk read error: {err}"));
+            }
+            Err(_) => {
+                last_retry_err = Some(format!("timed out reading stream chunk {offset}-{end}"));
+            }
+        }
+
+        if attempt + 1 < STREAM_CHUNK_MAX_ATTEMPTS {
+            tokio::time::sleep(Duration::from_millis(STREAM_CHUNK_RETRY_BACKOFFS_MS[attempt])).await;
+        }
+    }
+
+    Err(last_retry_err.unwrap_or_else(|| {
+        format!("stream chunk failed after {STREAM_CHUNK_MAX_ATTEMPTS} attempts")
+    }))
+}
+
+async fn stream_googlevideo_chunked(
+    client: &reqwest::Client,
+    base_url: &Url,
+    clen: u64,
+    headers: &HashMap<String, String>,
+    mut writer: File,
+    shared_bg: &Arc<StreamShared>,
+) {
+    let mut next_spawn_offset = 0u64;
+    let mut inflight: VecDeque<tokio::task::JoinHandle<Result<Vec<u8>, String>>> =
+        VecDeque::with_capacity(GOOGLEVIDEO_STREAM_PIPELINE);
+
+    let spawn_next = |spawn_off: u64| {
+        let end = (spawn_off + GOOGLEVIDEO_STREAM_CHUNK_BYTES - 1).min(clen - 1);
+        let mut chunk_url = base_url.clone();
+        chunk_url
+            .query_pairs_mut()
+            .append_pair("range", &format!("{spawn_off}-{end}"));
+
+        let handle = tokio::spawn(fetch_googlevideo_stream_chunk(
+            client.clone(),
+            chunk_url,
+            headers.clone(),
+            spawn_off,
+            end,
+            Arc::clone(&shared_bg.cancel),
+        ));
+        (end + 1, handle)
+    };
+
+    while next_spawn_offset < clen && inflight.len() < GOOGLEVIDEO_STREAM_PIPELINE {
+        let (next_off, handle) = spawn_next(next_spawn_offset);
+        next_spawn_offset = next_off;
+        inflight.push_back(handle);
+    }
+
+    while let Some(front) = inflight.pop_front() {
+        if shared_bg.cancel.load(Ordering::Relaxed) {
+            front.abort();
+            for handle in inflight {
+                handle.abort();
+            }
+            mark_stream_cancelled(shared_bg);
+            return;
+        }
+
+        while next_spawn_offset < clen && inflight.len() + 1 < GOOGLEVIDEO_STREAM_PIPELINE {
+            let (next_off, handle) = spawn_next(next_spawn_offset);
+            next_spawn_offset = next_off;
+            inflight.push_back(handle);
+        }
+
+        let buf = match front.await {
+            Ok(Ok(buf)) => buf,
+            Ok(Err(err)) => {
+                for handle in inflight {
+                    handle.abort();
+                }
+                mark_stream_error(shared_bg, err);
+                return;
+            }
+            Err(join_err) => {
+                for handle in inflight {
+                    handle.abort();
+                }
+                mark_stream_error(shared_bg, format!("stream chunk task failed: {join_err}"));
+                return;
+            }
+        };
+
+        if let Err(err) = writer.write_all(&buf).and_then(|_| writer.flush()) {
+            for handle in inflight {
+                handle.abort();
+            }
+            mark_stream_error(shared_bg, format!("failed writing stream buffer: {err}"));
+            return;
+        }
+
+        if let Ok(mut g) = shared_bg.lock.lock() {
+            g.written += buf.len() as u64;
+            shared_bg.cvar.notify_all();
+        }
+    }
+
+    let _ = writer.flush();
+    if let Ok(mut g) = shared_bg.lock.lock() {
+        g.total_len = Some(g.written.max(clen));
+        g.finished = true;
+        shared_bg.cvar.notify_all();
+    }
+}
+
+async fn stream_single_http_response(
+    client: &reqwest::Client,
+    url: &str,
+    headers: &HashMap<String, String>,
+    mut writer: File,
+    shared_bg: &Arc<StreamShared>,
+) {
+    let req = apply_stream_headers(client.get(url), headers, false);
+    let resp = match tokio::time::timeout(STREAM_CHUNK_TIMEOUT, req.send()).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(err)) => {
+            mark_stream_error(shared_bg, format!("HTTP stream request failed: {err}"));
+            return;
+        }
+        Err(_) => {
+            mark_stream_error(shared_bg, "HTTP stream request timed out".to_string());
+            return;
+        }
+    };
+
+    if !resp.status().is_success() {
+        mark_stream_error(
+            shared_bg,
+            format!("HTTP stream returned status {}", resp.status()),
+        );
+        return;
+    }
+
+    if let Some(len) = resp.content_length() {
+        if let Ok(mut g) = shared_bg.lock.lock() {
+            g.total_len = Some(len);
+            shared_bg.cvar.notify_all();
+        }
+    }
+
+    let mut resp = resp;
+    while !shared_bg.cancel.load(Ordering::Relaxed) {
+        match tokio::time::timeout(STREAM_CHUNK_TIMEOUT, resp.chunk()).await {
+            Ok(Ok(Some(chunk))) => {
+                if let Err(err) = writer.write_all(&chunk) {
+                    mark_stream_error(
+                        shared_bg,
+                        format!("failed writing stream buffer: {err}"),
+                    );
+                    return;
+                }
+                if let Ok(mut g) = shared_bg.lock.lock() {
+                    g.written += chunk.len() as u64;
+                    shared_bg.cvar.notify_all();
+                }
+            }
+            Ok(Ok(None)) => break,
+            Ok(Err(err)) => {
+                mark_stream_error(shared_bg, format!("stream download error: {err}"));
+                return;
+            }
+            Err(_) => {
+                mark_stream_error(shared_bg, "timed out reading stream body".to_string());
+                return;
+            }
+        }
+    }
+
+    let _ = writer.flush();
+    if let Ok(mut g) = shared_bg.lock.lock() {
+        if g.total_len.is_none() {
+            g.total_len = Some(g.written);
+        }
+        g.finished = true;
+        shared_bg.cvar.notify_all();
+    }
+}
+
+fn mark_stream_cancelled(shared: &StreamShared) {
+    if let Ok(mut g) = shared.lock.lock() {
+        g.finished = true;
+        shared.cvar.notify_all();
     }
 }
 
@@ -876,15 +1175,31 @@ impl Read for ProgressiveHttpReader {
             .lock()
             .map_err(|_| std::io::Error::other("stream lock poisoned"))?;
 
+        let deadline = Instant::now() + STREAM_IO_TIMEOUT;
         while self.pos >= guard.written
             && !guard.finished
             && !self.shared.cancel.load(Ordering::Relaxed)
         {
-            guard = self
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "timed out waiting for audio stream data",
+                ));
+            }
+            let (next_g, _) = self
                 .shared
                 .cvar
-                .wait(guard)
+                .wait_timeout(guard, deadline - now)
                 .map_err(|_| std::io::Error::other("stream wait failed"))?;
+            guard = next_g;
+        }
+
+        if self.shared.cancel.load(Ordering::Relaxed) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "audio stream cancelled",
+            ));
         }
 
         if let Some(err) = &guard.error {
@@ -916,6 +1231,7 @@ impl Seek for ProgressiveHttpReader {
             .lock()
             .map_err(|_| std::io::Error::other("stream lock poisoned"))?;
 
+        let deadline = Instant::now() + STREAM_IO_TIMEOUT;
         let target: i64 = match pos {
             SeekFrom::Start(p) => p as i64,
             SeekFrom::Current(delta) => (self.pos as i64).saturating_add(delta),
@@ -924,11 +1240,25 @@ impl Seek for ProgressiveHttpReader {
                     && !guard.finished
                     && !self.shared.cancel.load(Ordering::Relaxed)
                 {
-                    guard = self
+                    let now = Instant::now();
+                    if now >= deadline {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "timed out waiting for stream length",
+                        ));
+                    }
+                    let (next_g, _) = self
                         .shared
                         .cvar
-                        .wait(guard)
+                        .wait_timeout(guard, deadline - now)
                         .map_err(|_| std::io::Error::other("stream seek wait failed"))?;
+                    guard = next_g;
+                }
+                if self.shared.cancel.load(Ordering::Relaxed) {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::Interrupted,
+                        "audio stream cancelled",
+                    ));
                 }
                 let total = guard.total_len.unwrap_or(guard.written) as i64;
                 total.saturating_add(delta)
@@ -943,15 +1273,37 @@ impl Seek for ProgressiveHttpReader {
         }
 
         let target_u64 = target as u64;
+        let forward_deadline = Instant::now() + STREAM_IO_TIMEOUT;
         while target_u64 > guard.written
             && !guard.finished
             && !self.shared.cancel.load(Ordering::Relaxed)
         {
-            guard = self
+            let now = Instant::now();
+            if now >= forward_deadline {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "timed out waiting to seek audio stream",
+                ));
+            }
+            let (next_g, _) = self
                 .shared
                 .cvar
-                .wait(guard)
+                .wait_timeout(guard, forward_deadline - now)
                 .map_err(|_| std::io::Error::other("stream forward seek failed"))?;
+            guard = next_g;
+        }
+
+        if self.shared.cancel.load(Ordering::Relaxed) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "audio stream cancelled",
+            ));
+        }
+
+        if let Some(err) = &guard.error {
+            if target_u64 > guard.written {
+                return Err(std::io::Error::other(err.clone()));
+            }
         }
 
         self.pos = target_u64.min(guard.written);
@@ -1407,5 +1759,84 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[test]
+    fn parse_googlevideo_clen_extracts_clen_and_skips_existing_range() {
+        let url = "https://rr3---sn-4g5e6nsz.googlevideo.com/videoplayback?itag=140&clen=3548217&mime=audio%2Fmp4";
+        let (parsed, clen) = parse_googlevideo_clen(url).expect("should parse googlevideo clen");
+        assert_eq!(clen, 3_548_217);
+        assert_eq!(parsed.host_str(), Some("rr3---sn-4g5e6nsz.googlevideo.com"));
+
+        let with_range = "https://rr3---sn-4g5e6nsz.googlevideo.com/videoplayback?itag=140&clen=3548217&range=0-100";
+        assert!(parse_googlevideo_clen(with_range).is_none());
+
+        let other_host = "https://example.com/audio.m4a?clen=3548217";
+        assert!(parse_googlevideo_clen(other_host).is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn progressive_http_reader_cancels_promptly_when_stalled() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut req_buf = [0u8; 512];
+            let _ = sock.read(&mut req_buf).await;
+            // Declare a large Content-Length and send 70 KB (enough for INITIAL_BUFFER_BYTES),
+            // then hold the socket open without sending the rest so seeking forward would stall.
+            let initial = vec![b'A'; 70 * 1024];
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                512 * 1024
+            );
+            let _ = sock.write_all(header.as_bytes()).await;
+            let _ = sock.write_all(&initial).await;
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        });
+
+        let client = reqwest::Client::new();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let handle = tokio::runtime::Handle::current();
+        let url = format!("http://{addr}/stalled.m4a");
+
+        let slot: ActiveStreamCancelSlot = Arc::new(Mutex::new(None));
+        let slot_for_task = Arc::clone(&slot);
+        let cancel_reader = Arc::clone(&cancel);
+
+        let read_task = tokio::task::spawn_blocking(move || {
+            let mut reader = ProgressiveHttpReader::open_with_cancel_slot(
+                client,
+                url,
+                HashMap::new(),
+                cancel_reader,
+                Some(&handle),
+                Some(&slot_for_task),
+            )
+            .unwrap();
+            // Seeking past 70 KB blocks until cancelled via slot.
+            reader.seek(SeekFrom::Start(200 * 1024))
+        });
+
+        // Wait briefly for reader to register in slot, then cancel preemptively.
+        for _ in 0..50 {
+            if slot.lock().unwrap().is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        if let Some(shared) = slot.lock().unwrap().take().and_then(|w| w.upgrade()) {
+            shared.cancel.store(true, Ordering::Relaxed);
+            shared.cvar.notify_all();
+        }
+
+        let err = tokio::time::timeout(Duration::from_secs(2), read_task)
+            .await
+            .expect("stalled seek must unblock promptly after cancel")
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
     }
 }

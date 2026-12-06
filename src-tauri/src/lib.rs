@@ -15,13 +15,11 @@ use crate::audio::{start_background_monitor, AudioBackend, PlaybackController};
 use crate::audio::AndroidAudioBackend;
 #[cfg(not(target_os = "android"))]
 use crate::audio::DesktopAudioBackend;
-use crate::core::{Database, DownloadManager, SecretStore};
+use crate::core::{Database, DownloadManager, FileSecretStore, SecretStore};
 use crate::plugins::PluginHost;
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
-use crate::core::FileSecretStore;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use crate::core::OsKeyringSecretStore;
+use crate::core::{HybridSecretStore, OsKeyringSecretStore};
 
 /// Shared application state managed by Tauri and injected into IPC command handlers.
 pub struct AppState {
@@ -58,7 +56,10 @@ pub fn run() {
             let db = Arc::new(Database::open(&app_data_dir.join("agmusic.db"))?);
 
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            let secrets: Arc<dyn SecretStore> = Arc::new(OsKeyringSecretStore);
+            let secrets: Arc<dyn SecretStore> = Arc::new(HybridSecretStore::new(
+                OsKeyringSecretStore,
+                FileSecretStore::open(app_data_dir.join(".secrets.json"))?,
+            ));
             #[cfg(any(target_os = "android", target_os = "ios"))]
             let secrets: Arc<dyn SecretStore> =
                 Arc::new(FileSecretStore::open(app_data_dir.join(".secrets.json"))?);

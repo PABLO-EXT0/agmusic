@@ -953,7 +953,8 @@ impl PlaybackController {
             == Some("true");
 
         let effective_quality = quality.unwrap_or_default();
-        let stream = if let Some(local) = offline_stream {
+        let is_offline = offline_stream.is_some();
+        let mut stream = if let Some(local) = offline_stream {
             local
         } else if offline_only {
             let msg = "Offline mode is enabled — this track is not downloaded".to_string();
@@ -982,10 +983,46 @@ impl PlaybackController {
         }
 
         if let Err(err) = self.backend.load_and_play(&track, &stream).await {
-            if self.play_generation.load(Ordering::SeqCst) == my_gen {
-                self.record_error(err.to_string());
+            if !is_offline && is_retryable_stream_auth_error(&err.to_string()) {
+                if self.play_generation.load(Ordering::SeqCst) != my_gen {
+                    return self.get_state();
+                }
+                warn!(
+                    track_id = %track.id,
+                    error = %err,
+                    "audio stream rejected with HTTP auth/expiry error; invalidating cache and re-resolving"
+                );
+                self.plugin_host
+                    .invalidate_stream(&track.plugin_id, &track.id);
+                let fresh_stream = match self
+                    .plugin_host
+                    .resolve_stream(&track, effective_quality)
+                    .await
+                {
+                    Ok(fresh) => fresh,
+                    Err(resolve_err) => {
+                        if self.play_generation.load(Ordering::SeqCst) == my_gen {
+                            self.record_error(resolve_err.to_string());
+                        }
+                        return Err(resolve_err);
+                    }
+                };
+                if self.play_generation.load(Ordering::SeqCst) != my_gen {
+                    return self.get_state();
+                }
+                if let Err(retry_err) = self.backend.load_and_play(&track, &fresh_stream).await {
+                    if self.play_generation.load(Ordering::SeqCst) == my_gen {
+                        self.record_error(retry_err.to_string());
+                    }
+                    return Err(retry_err);
+                }
+                stream = fresh_stream;
+            } else {
+                if self.play_generation.load(Ordering::SeqCst) == my_gen {
+                    self.record_error(err.to_string());
+                }
+                return Err(err);
             }
-            return Err(err);
         }
 
         if let Err(err) = self.db.add_history_entry(&track) {
@@ -1168,6 +1205,14 @@ impl PlaybackController {
             }
         }
     }
+}
+
+fn is_retryable_stream_auth_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("403")
+        || lower.contains("401")
+        || lower.contains("410")
+        || lower.contains("forbidden")
 }
 
 /// Spawns the 1-second background monitor task driving snapshots, sleep timer, and autoplay.
@@ -1720,5 +1765,102 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("Offline mode is enabled"));
+    }
+
+    #[tokio::test]
+    async fn play_retries_once_and_invalidates_cache_on_403() {
+        use std::sync::atomic::AtomicUsize;
+
+        struct CountingResolver {
+            manifest: PluginManifest,
+            calls: AtomicUsize,
+        }
+        impl Plugin for CountingResolver {
+            fn manifest(&self) -> &PluginManifest {
+                &self.manifest
+            }
+            fn as_catalog(&self) -> Option<&dyn CatalogPlugin> {
+                None
+            }
+            fn as_stream_resolver(&self) -> Option<&dyn StreamResolverPlugin> {
+                Some(self)
+            }
+        }
+        #[async_trait]
+        impl StreamResolverPlugin for CountingResolver {
+            async fn resolve_stream(
+                &self,
+                track: &Track,
+                _quality: StreamQuality,
+            ) -> PluginResult<AudioStream> {
+                let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+                Ok(AudioStream {
+                    url: format!("https://stream.invalid/{}/attempt-{n}.m4a", track.id),
+                    mime_type: "audio/mp4".into(),
+                    bitrate: 128,
+                    expires_at: None,
+                    headers: None,
+                    resolver_plugin_id: self.manifest.id.clone(),
+                    resolved_track_id: Some(track.id.clone()),
+                })
+            }
+        }
+
+        struct Fail403FirstBackend {
+            loads: AtomicUsize,
+        }
+        #[async_trait]
+        impl AudioBackend for Fail403FirstBackend {
+            async fn load_and_play(&self, _track: &Track, stream: &AudioStream) -> AppResult<()> {
+                let n = self.loads.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    return Err(AppError::Audio("HTTP stream returned status 403 Forbidden".into()));
+                }
+                assert!(stream.url.ends_with("attempt-2.m4a"));
+                Ok(())
+            }
+            async fn pause(&self) -> AppResult<()> {
+                Ok(())
+            }
+            async fn resume(&self) -> AppResult<()> {
+                Ok(())
+            }
+            async fn seek(&self, _position_ms: u64) -> AppResult<()> {
+                Ok(())
+            }
+            async fn set_volume(&self, _volume: f32) -> AppResult<()> {
+                Ok(())
+            }
+            async fn stop(&self) -> AppResult<()> {
+                Ok(())
+            }
+        }
+
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let host = Arc::new(PluginHost::new(Arc::clone(&db)));
+        let resolver = Arc::new(CountingResolver {
+            manifest: dummy_manifest(),
+            calls: AtomicUsize::new(0),
+        });
+        host.register(resolver.clone()).unwrap();
+
+        let backend = Arc::new(Fail403FirstBackend {
+            loads: AtomicUsize::new(0),
+        });
+        let ctrl = PlaybackController::new(host, backend.clone(), db);
+        let t1 = sample_track("retry-403", 120_000);
+        let state = ctrl
+            .play_track(t1.clone(), Some(vec![t1]), None)
+            .await
+            .unwrap();
+        assert_eq!(state.status, PlaybackStatus::Playing);
+        assert!(state
+            .current_stream
+            .as_ref()
+            .unwrap()
+            .url
+            .ends_with("attempt-2.m4a"));
+        assert_eq!(resolver.calls.load(Ordering::SeqCst), 2);
+        assert_eq!(backend.loads.load(Ordering::SeqCst), 2);
     }
 }
