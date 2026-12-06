@@ -1,10 +1,10 @@
-import { Home, Library, Search, Settings } from 'lucide-react';
+import { Home, Library, ListMusic, Search, Settings } from 'lucide-react';
 import type { AppTab } from '../../stores/useNavigationStore';
 
 interface BottomNavProps {
   activeTab: AppTab;
   onSelectTab: (tab: AppTab) => void;
-  enabledPluginCount?: number;
+  queueCount?: number;
   downloadCount?: number;
 }
 
@@ -16,29 +16,30 @@ const NAV_ITEMS: Array<{
   { id: 'home', label: 'Home', Icon: Home },
   { id: 'search', label: 'Search', Icon: Search },
   { id: 'library', label: 'Library', Icon: Library },
+  { id: 'queue', label: 'Queue', Icon: ListMusic },
   { id: 'settings', label: 'Settings', Icon: Settings },
 ];
 
-/** Touch-friendly mobile bottom navigation bar with Android safe-area padding. */
+/** Obsidian warm-charcoal bottom navigation bar with brushed-gold active state and Android safe-area padding. */
 export function BottomNav({
   activeTab,
   onSelectTab,
-  enabledPluginCount = 0,
+  queueCount = 0,
   downloadCount = 0,
 }: BottomNavProps) {
   return (
     <nav
       aria-label="Mobile navigation"
-      className="pb-safe border-t border-white/10 bg-zinc-950/95 backdrop-blur-md"
+      className="pb-safe border-t border-[rgba(244,241,234,0.08)] bg-[#0E0D0B]"
     >
-      <div className="grid grid-cols-4 gap-1 px-2 py-1.5">
+      <div className="grid grid-cols-5 gap-1 px-1.5 py-1.5">
         {NAV_ITEMS.map(({ id, label, Icon }) => {
           const isActive = activeTab === id;
           const badgeCount =
             id === 'library'
               ? downloadCount
-              : id === 'settings'
-                ? enabledPluginCount
+              : id === 'queue'
+                ? queueCount
                 : 0;
 
           return (
@@ -46,21 +47,28 @@ export function BottomNav({
               key={id}
               type="button"
               onClick={() => onSelectTab(id)}
-              className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl text-xs font-medium transition ${
+              aria-current={isActive ? 'page' : undefined}
+              className={`relative flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-[8px] text-[11px] font-medium transition-colors ${
                 isActive
-                  ? 'bg-emerald-500/15 text-emerald-300'
-                  : 'text-zinc-400 active:bg-zinc-900'
+                  ? 'bg-[#1C1B18] text-[#D4AF6A]'
+                  : 'text-[#6D685E] hover:text-[#A09A8E] active:bg-[#131210]'
               }`}
             >
+              {isActive && (
+                <span
+                  aria-hidden="true"
+                  className="absolute left-3 right-3 top-0 h-[2px] rounded-full bg-[#D4AF6A]"
+                />
+              )}
               <div className="relative">
-                <Icon className="h-5 w-5" />
+                <Icon className="h-[18px] w-[18px]" strokeWidth={1.5} />
                 {badgeCount > 0 && (
-                  <span className="absolute -right-2.5 -top-1 rounded-full bg-emerald-500 px-1.5 text-[10px] font-bold text-zinc-950">
+                  <span className="absolute -right-3 -top-1 rounded-[4px] border border-[rgba(212,175,106,0.36)] bg-[#131210] px-1 text-[10px] font-medium tabular-nums text-[#D4AF6A]">
                     {badgeCount}
                   </span>
                 )}
               </div>
-              <span>{label}</span>
+              <span className="truncate">{label}</span>
             </button>
           );
         })}

@@ -10,7 +10,7 @@ use agmusic_plugin_ytmusic::YtMusicPlugin;
 use tauri::Manager;
 use tracing::warn;
 
-use crate::audio::{start_background_monitor, AudioBackend, PlaybackController};
+use crate::audio::{start_background_monitor, AudioBackend, PlaybackController, VideoProxy};
 #[cfg(target_os = "android")]
 use crate::audio::AndroidAudioBackend;
 #[cfg(not(target_os = "android"))]
@@ -30,6 +30,7 @@ pub struct AppState {
     pub downloads: Arc<DownloadManager>,
     pub sync: Arc<CloudSyncManager>,
     pub ytmusic: Arc<YtMusicPlugin>,
+    pub video_proxy: Arc<VideoProxy>,
     #[cfg(not(target_os = "android"))]
     pub desktop_audio: Arc<DesktopAudioBackend>,
 }
@@ -105,6 +106,8 @@ pub fn run() {
             }
             start_background_monitor(Arc::clone(&playback));
 
+            let video_proxy = Arc::new(VideoProxy::new());
+
             app.manage(AppState {
                 db,
                 secrets,
@@ -113,6 +116,7 @@ pub fn run() {
                 downloads,
                 sync,
                 ytmusic,
+                video_proxy,
                 #[cfg(not(target_os = "android"))]
                 desktop_audio,
             });
@@ -135,6 +139,11 @@ pub fn run() {
             commands::plugins::sign_in_ytmusic,
             commands::plugins::resolve_track_stream,
             commands::plugins::get_track_lyrics,
+            commands::plugins::get_extension_config,
+            commands::plugins::add_extension_server,
+            commands::plugins::remove_extension_server,
+            commands::plugins::set_extension_prefer_first,
+            commands::plugins::test_extension_server,
             commands::playback::play_track,
             commands::playback::toggle_play_pause,
             commands::playback::seek_to,
@@ -158,6 +167,7 @@ pub fn run() {
             commands::playback::set_desktop_eq,
             commands::playback::report_desktop_audio_state,
             commands::playback::get_playback_state,
+            commands::playback::resolve_track_video,
             commands::library::toggle_like_track,
             commands::library::list_liked_tracks,
             commands::library::list_history,

@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -21,6 +23,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import java.io.IOException
@@ -30,7 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 private const val TAG = "AGMusicPlayback"
-private const val YOUTUBE_CHUNK_BYTES = 524_288L
+private const val YOUTUBE_CHUNK_BYTES = 2_097_152L
 private const val LOUDNESS_TARGET_GAIN_MB = 400
 
 /**
@@ -59,6 +62,8 @@ object StreamHeadersStore {
 object PlaybackBridgeState {
     val audioSessionId = AtomicInteger(C.AUDIO_SESSION_ID_UNSET)
     val pendingAction = AtomicReference<String?>(null)
+    val lastError = AtomicReference<String?>(null)
+    val autoRetryCount = AtomicInteger(0)
     val normalizationEnabled = AtomicBoolean(false)
     private var loudnessEnhancer: LoudnessEnhancer? = null
 
@@ -109,7 +114,7 @@ object PlaybackBridgeState {
 }
 
 /**
- * [BaseDataSource] wrapper that fetches `googlevideo.com` streams in 512 KiB `&range=`
+ * [BaseDataSource] wrapper that fetches `googlevideo.com` streams in 2 MiB `&range=`
  * chunks when `clen` is present and no `range=` parameter is already set, delegating
  * all other HTTP requests straight through to [upstream].
  */
@@ -232,7 +237,7 @@ private class YouTubeRangeDataSource(
             if (isRangeMode) {
                 closeChunk()
             } else {
-                upstream.close()
+                runCatching { upstream.close() }
             }
         } finally {
             baseUri = null
@@ -260,17 +265,32 @@ private class YouTubeRangeDataSource(
             .setHttpRequestHeaders(requestHeaders)
             .build()
 
-        try {
-            upstream.open(chunkSpec)
-            chunkRemaining = (chunkEnd - chunkStart) + 1L
-            chunkBytesRead = 0L
-            isChunkOpen = true
-        } catch (e: IOException) {
-            isChunkOpen = false
-            chunkRemaining = 0L
-            chunkBytesRead = 0L
-            throw e
+        val retryDelaysMs = longArrayOf(250L, 700L)
+        var lastException: IOException? = null
+        for (attempt in 0..retryDelaysMs.size) {
+            try {
+                upstream.open(chunkSpec)
+                chunkRemaining = (chunkEnd - chunkStart) + 1L
+                chunkBytesRead = 0L
+                isChunkOpen = true
+                return
+            } catch (e: IOException) {
+                isChunkOpen = false
+                chunkRemaining = 0L
+                chunkBytesRead = 0L
+                runCatching { upstream.close() }
+                lastException = e
+                if (attempt < retryDelaysMs.size) {
+                    try {
+                        Thread.sleep(retryDelaysMs[attempt])
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw e
+                    }
+                }
+            }
         }
+        throw lastException ?: IOException("Failed to open chunk")
     }
 
     private fun closeChunk() {
@@ -278,7 +298,7 @@ private class YouTubeRangeDataSource(
             isChunkOpen = false
             chunkRemaining = 0L
             chunkBytesRead = 0L
-            upstream.close()
+            runCatching { upstream.close() }
         }
     }
 }
@@ -306,6 +326,8 @@ private class HeaderAwareDataSourceFactory(
 
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
             .setUserAgent(userAgent)
             .setDefaultRequestProperties(requestProperties)
 
@@ -323,10 +345,14 @@ private class HeaderAwareDataSourceFactory(
  */
 class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile
+    private var isServiceDestroyed = false
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        isServiceDestroyed = false
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -351,10 +377,28 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 Log.e(TAG, "ExoPlayer error: ${error.errorCodeName} - ${error.message}", error)
+                if (PlaybackBridgeState.autoRetryCount.getAndIncrement() < 1) {
+                    mainHandler.post {
+                        if (!isServiceDestroyed) {
+                            runCatching {
+                                val pos = player.currentPosition.coerceAtLeast(0L)
+                                player.seekTo(pos)
+                                player.prepare()
+                                player.playWhenReady = true
+                            }
+                        }
+                    }
+                } else {
+                    PlaybackBridgeState.lastError.set(error.message ?: error.errorCodeName)
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 Log.i(TAG, "Playback state changed: $playbackState, isPlaying=${player.isPlaying}")
+                if (playbackState == Player.STATE_READY) {
+                    PlaybackBridgeState.autoRetryCount.set(0)
+                    PlaybackBridgeState.lastError.set(null)
+                }
             }
 
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -402,6 +446,13 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        val smallIconRes = resources.getIdentifier("ic_stat_vesper", "drawable", packageName)
+        if (smallIconRes != 0) {
+            val notificationProvider = DefaultMediaNotificationProvider.Builder(this).build()
+            notificationProvider.setSmallIcon(smallIconRes)
+            setMediaNotificationProvider(notificationProvider)
+        }
+
         val sessionBuilder = MediaSession.Builder(this, forwardingPlayer)
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
         if (launchIntent != null) {
@@ -428,6 +479,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        isServiceDestroyed = true
+        mainHandler.removeCallbacksAndMessages(null)
         PlaybackBridgeState.updateAudioSessionId(C.AUDIO_SESSION_ID_UNSET)
         mediaSession?.run {
             player.release()

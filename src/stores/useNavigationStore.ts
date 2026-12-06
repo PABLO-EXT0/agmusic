@@ -1,8 +1,8 @@
 import { create } from 'zustand';
-import type { Album, Artist, Track } from '../types';
+import type { Album, Artist, NavTab, Track } from '../types';
 
 /** Top-level application navigation tab. */
-export type AppTab = 'home' | 'search' | 'library' | 'settings';
+export type AppTab = NavTab;
 
 /** Active drill-down detail route rendered inside `<main>`, or `null` for root tab views. */
 export type DetailRoute =

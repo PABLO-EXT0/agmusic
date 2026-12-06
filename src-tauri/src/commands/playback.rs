@@ -1,7 +1,7 @@
 use agmusic_plugin_api::{PlaybackState, RepeatMode, StreamQuality, Track};
 use tauri::{AppHandle, State};
 
-use crate::audio::{SleepTimerMode, SleepTimerState};
+use crate::audio::{ResolvedVideo, SleepTimerMode, SleepTimerState};
 use crate::error::{AppError, AppResult};
 use crate::AppState;
 
@@ -220,4 +220,18 @@ pub fn report_desktop_audio_state(
 #[tauri::command]
 pub async fn get_playback_state(state: State<'_, AppState>) -> AppResult<PlaybackState> {
     state.playback.sync_state().await
+}
+
+/// Resolves an H.264 MP4 (or Linux MJPEG bridge) video stream URL for `track`.
+#[tauri::command]
+pub async fn resolve_track_video(
+    state: State<'_, AppState>,
+    track: Track,
+    start_ms: Option<u64>,
+) -> AppResult<ResolvedVideo> {
+    let stream = state.ytmusic.resolve_video_stream(&track).await?;
+    state
+        .video_proxy
+        .register_and_build_url(stream, start_ms.unwrap_or(0))
+        .await
 }

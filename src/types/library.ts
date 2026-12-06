@@ -97,3 +97,34 @@ export interface CloudSyncResult {
   likesAdded: number;
   downloadsQueued: number;
 }
+
+/** Resolved playable video stream or frame feed for Song/Video live switching. */
+export interface ResolvedVideo {
+  url: string;
+  mode: 'mp4' | 'mjpeg';
+  width?: number;
+  height?: number;
+  mimeType: string;
+}
+
+/** Configured high-bitrate extension server entry. */
+export interface ExtensionServer {
+  id: string;
+  name: string;
+  baseUrl: string;
+  enabled: boolean;
+}
+
+/** Persisted extension resolver configuration. */
+export interface ExtensionConfig {
+  preferFirst: boolean;
+  servers: ExtensionServer[];
+}
+
+/** Connectivity and sample bitrate test result for an extension server. */
+export interface ExtensionTestResult {
+  ok: boolean;
+  latencyMs: number;
+  sampleBitrateKbps?: number;
+  message: string;
+}

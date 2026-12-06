@@ -275,6 +275,21 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
 
+        PlaybackBridgeState.lastError.set(null)
+        PlaybackBridgeState.autoRetryCount.set(0)
+
+        val mediaUri = if (url.startsWith("file://")) {
+            val path = Uri.parse(url).path
+            val file = path?.takeIf { it.isNotBlank() }?.let { File(it) }
+            if (file == null || !file.exists()) {
+                invoke.reject("Downloaded file missing")
+                return
+            }
+            Uri.fromFile(file)
+        } else {
+            Uri.parse(url)
+        }
+
         StreamHeadersStore.setHeaders(args.headers)
 
         val metadataBuilder = MediaMetadata.Builder()
@@ -288,7 +303,7 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
 
         val itemBuilder = MediaItem.Builder()
             .setMediaId(url)
-            .setUri(Uri.parse(url))
+            .setUri(mediaUri)
             .setMediaMetadata(metadataBuilder.build())
 
         val normalizedMime = args.mimeType?.substringBefore(';')?.trim()?.takeIf { it.isNotBlank() }
@@ -296,6 +311,8 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
         val mediaItem = itemBuilder.build()
 
         withController(invoke) { controller ->
+            runCatching { controller.stop() }
+            controller.clearMediaItems()
             controller.setMediaItem(mediaItem)
             controller.prepare()
             controller.play()
@@ -314,6 +331,9 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun resume(invoke: Invoke) {
         withController(invoke) { controller ->
+            if (controller.playbackState == Player.STATE_IDLE && controller.mediaItemCount > 0) {
+                controller.prepare()
+            }
             controller.play()
             invoke.resolve()
         }
@@ -453,12 +473,13 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
             val rawDuration = controller.duration
             val durationMs = if (rawDuration == C.TIME_UNSET || rawDuration < 0L) 0L else rawDuration
             val playbackState = controller.playbackState
+            val isPlaying = controller.isPlaying && playbackState == Player.STATE_READY
             val pendingAction = PlaybackBridgeState.pendingAction.getAndSet(null)
 
             val result = JSObject()
             result.put("positionMs", positionMs)
             result.put("durationMs", durationMs)
-            result.put("isPlaying", controller.isPlaying)
+            result.put("isPlaying", isPlaying)
             result.put("ended", playbackState == Player.STATE_ENDED)
             result.put("playbackState", playbackState)
             result.put("pendingAction", pendingAction ?: JSONObject.NULL)
@@ -799,10 +820,15 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
                 builder.setContentIntent(contentIntent)
             }
 
+            val customIcon = activity.resources.getIdentifier("ic_stat_vesper", "drawable", activity.packageName)
+            val activeIcon = if (customIcon != 0) customIcon else android.R.drawable.stat_sys_download
+            val pausedIcon = if (customIcon != 0) customIcon else android.R.drawable.ic_media_pause
+            val doneIcon = if (customIcon != 0) customIcon else android.R.drawable.stat_sys_download_done
+
             if (args.activeCount > 0) {
                 val plural = if (args.activeCount == 1) "" else "s"
                 builder
-                    .setSmallIcon(android.R.drawable.stat_sys_download)
+                    .setSmallIcon(activeIcon)
                     .setContentTitle("Downloading ${args.activeCount} track$plural ($pct%)")
                     .setContentText(args.currentTitle ?: "Preparing download...")
                     .setOngoing(true)
@@ -811,7 +837,7 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
             } else if (args.pausedCount > 0) {
                 val plural = if (args.pausedCount == 1) "" else "s"
                 builder
-                    .setSmallIcon(android.R.drawable.ic_media_pause)
+                    .setSmallIcon(pausedIcon)
                     .setContentTitle("Downloads paused (${args.pausedCount} track$plural remaining)")
                     .setContentText("Tap to open AGMusic and resume")
                     .setOngoing(false)
@@ -825,7 +851,7 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
                     "Downloads complete"
                 }
                 builder
-                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setSmallIcon(doneIcon)
                     .setContentTitle(title)
                     .setContentText("${args.completedCount} track$plural ready offline")
                     .setOngoing(false)

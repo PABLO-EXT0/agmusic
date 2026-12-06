@@ -7,8 +7,8 @@ use tauri::{
 use crate::{
     DownloadNotificationRequest, ImportLocalFolderRequest, ImportLocalFolderResponse,
     InstallApkRequest, InstallApkResponse, LoadTrackRequest, NormalizationRequest,
-    PositionResponse, Result, SeekRequest, SpeedRequest, VolumeRequest, YouTubeSignInResponse,
-    YtDlpResolveRequest, YtDlpStreamResponse, YtDlpUpdateResponse,
+    OpenUrlRequest, PositionResponse, Result, SeekRequest, SpeedRequest, VolumeRequest,
+    YouTubeSignInResponse, YtDlpResolveRequest, YtDlpStreamResponse, YtDlpUpdateResponse,
 };
 
 /// Initializes the Android audio plugin bridge against `com.agmusic.audio.AudioPlugin`.

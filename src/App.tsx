@@ -8,10 +8,12 @@ import { ArtistDetailView } from './components/shared/ArtistDetailView';
 import { HomeView } from './components/shared/HomeView';
 import { LibraryView } from './components/shared/LibraryView';
 import { PlayerBar } from './components/shared/PlayerBar';
+import { QueueView } from './components/shared/QueueView';
 import { LyricsDrawer, SearchView } from './components/shared/SearchView';
 import { SettingsView } from './components/shared/SettingsView';
 import { ToastHost } from './components/shared/ToastHost';
 import { TrackContextMenu } from './components/shared/TrackContextMenu';
+import { VesperMark } from './components/shared/VesperMark';
 import { usePlatform } from './hooks/usePlatform';
 import { desktopAudioBridge, initDesktopAudioBridge } from './services/desktopAudio';
 import { isTauriRuntime } from './services/tauri';
@@ -30,7 +32,7 @@ declare global {
   }
 }
 
-/** Root adaptive application shell switching cleanly between Desktop and Mobile layouts. */
+/** Root adaptive application shell in Obsidian Warm Charcoal & Gold switching between Desktop and Mobile layouts. */
 export function App() {
   const { isMobileLayout, isAndroid, isLinuxDesktop } = usePlatform();
 
@@ -39,7 +41,6 @@ export function App() {
   const setActiveTab = useNavigationStore((s) => s.setActiveTab);
   const closeDetail = useNavigationStore((s) => s.closeDetail);
 
-  const plugins = usePluginStore((s) => s.plugins);
   const pluginError = usePluginStore((s) => s.error);
   const fetchPlugins = usePluginStore((s) => s.fetchPlugins);
   const clearPluginError = usePluginStore((s) => s.clearError);
@@ -63,6 +64,7 @@ export function App() {
   const setOfflineMode = useSettingsStore((s) => s.setOfflineMode);
   const settingsError = useSettingsStore((s) => s.error);
   const loadSettings = useSettingsStore((s) => s.loadSettings);
+  const loadExtensionConfig = useSettingsStore((s) => s.loadExtensionConfig);
   const clearSettingsError = useSettingsStore((s) => s.clearError);
 
   const syncConfigured = useSyncStore((s) => s.status.configured);
@@ -92,6 +94,7 @@ export function App() {
     void loadLibrary();
     void loadDownloads();
     void loadSettings();
+    void loadExtensionConfig();
     void loadSyncStatus().then((st) => {
       if (st.configured) {
         void syncNow(true);
@@ -105,6 +108,7 @@ export function App() {
     loadLibrary,
     loadDownloads,
     loadSettings,
+    loadExtensionConfig,
     loadSyncStatus,
     syncNow,
   ]);
@@ -198,7 +202,6 @@ export function App() {
     settingsError ??
     syncError ??
     updateError;
-  const enabledPluginCount = plugins.filter((p) => p.enabled).length;
 
   function dismissErrors(): void {
     clearPlayerError();
@@ -240,22 +243,24 @@ export function App() {
         return <SearchView />;
       case 'library':
         return <LibraryView />;
+      case 'queue':
+        return <QueueView />;
       case 'settings':
         return <SettingsView />;
     }
   }
 
   return (
-    <div className="pt-safe flex h-dvh flex-col overflow-hidden bg-zinc-950 text-zinc-100">
+    <div className="pt-safe flex h-dvh w-full max-w-full flex-col overflow-hidden bg-[#0A0A09] text-[#F4F1EA]">
       {!inTauri && (
-        <div className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-200">
-          <Info className="h-4 w-4 shrink-0 text-amber-400" />
-          <span>
-            Browser preview mode: Tauri native IPC is unavailable. Launch via{' '}
-            <code className="rounded bg-black/30 px-1 py-0.5 font-mono">
+        <div className="flex items-center gap-2 border-b border-[rgba(212,163,89,0.3)] bg-[#131210] px-4 py-2 text-xs text-[#A09A8E]">
+          <Info className="h-4 w-4 shrink-0 text-[#D4A359]" strokeWidth={1.5} />
+          <span className="min-w-0 truncate">
+            Browser preview mode: Tauri native IPC unavailable. Launch via{' '}
+            <code className="rounded-[4px] bg-[#1C1B18] px-1 py-0.5 font-mono text-[#F4F1EA]">
               npm run tauri:dev:linux
             </code>{' '}
-            to load plugins and audio playback.
+            for plugins and playback.
           </span>
         </div>
       )}
@@ -263,19 +268,19 @@ export function App() {
       {activeError && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-3 border-b border-red-500/30 bg-red-500/15 px-4 py-2 text-xs text-red-200"
+          className="flex items-center justify-between gap-3 border-b border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-2 text-xs text-[#F4F1EA]"
         >
-          <span className="flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
-            <span>{activeError}</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-[#D96B6B]" strokeWidth={1.5} />
+            <span className="truncate">{activeError}</span>
           </span>
           <button
             type="button"
             aria-label="Dismiss error"
             onClick={dismissErrors}
-            className="rounded p-1 hover:bg-red-500/20"
+            className="shrink-0 rounded-[6px] p-1 text-[#A09A8E] hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-3.5 w-3.5" strokeWidth={1.5} />
           </button>
         </div>
       )}
@@ -289,42 +294,40 @@ export function App() {
           />
         )}
 
-        <main className="min-w-0 flex-1 overflow-y-auto bg-gradient-to-b from-zinc-900/40 to-zinc-950">
+        <main className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto bg-[#0A0A09]">
           {isMobileLayout && (
-            <header className="flex items-center justify-between border-b border-white/10 px-4 py-3">
-              <span className="text-base font-semibold tracking-tight text-zinc-100">
-                AGMusic
-              </span>
-              <span className="rounded-full bg-zinc-900 px-2.5 py-0.5 text-[11px] text-zinc-400">
+            <header className="flex items-center justify-between border-b border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-4 py-3">
+              <VesperMark size={20} />
+              <span className="rounded-[4px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-2 py-0.5 text-[11px] text-[#A09A8E]">
                 {isAndroid ? 'Android' : isLinuxDesktop ? 'Linux' : 'Desktop'}
               </span>
             </header>
           )}
 
           {offlineMode && (
-            <div className="flex items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-200">
-              <span className="flex items-center gap-2 truncate">
-                <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <div className="flex items-center justify-between gap-2 border-b border-[rgba(212,163,89,0.3)] bg-[#131210] px-4 py-2 text-xs text-[#F4F1EA]">
+              <span className="flex min-w-0 items-center gap-2 truncate">
+                <WifiOff className="h-3.5 w-3.5 shrink-0 text-[#D4A359]" strokeWidth={1.5} />
                 <span className="truncate">
-                  Offline-Only Mode — playing downloaded tracks only
+                  Offline-only mode — playing downloaded tracks only
                 </span>
               </span>
               <button
                 type="button"
                 onClick={() => void setOfflineMode(false)}
-                className="shrink-0 rounded-lg bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-500/30"
+                className="shrink-0 rounded-[6px] bg-[#F4F1EA] px-2.5 py-1 text-[11px] font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA]"
               >
-                Go Online
+                Go online
               </button>
             </div>
           )}
 
           {updateInfo?.available && !updateDismissed && (
-            <div className="flex items-center justify-between gap-3 border-b border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-100">
+            <div className="flex items-center justify-between gap-3 border-b border-[rgba(212,175,106,0.3)] bg-[#131210] px-4 py-2 text-xs text-[#F4F1EA]">
               <span className="flex min-w-0 items-center gap-2">
-                <ArrowUpCircle className="h-4 w-4 shrink-0 text-emerald-400" />
-                <span className="truncate">
-                  AGMusic v{updateInfo.latestVersion ?? 'latest'} is available
+                <ArrowUpCircle className="h-4 w-4 shrink-0 text-[#D4AF6A]" strokeWidth={1.5} />
+                <span className="truncate tabular-nums">
+                  Vesper v{updateInfo.latestVersion ?? 'latest'} available
                   (current v{updateInfo.currentVersion})
                 </span>
               </span>
@@ -333,20 +336,20 @@ export function App() {
                   type="button"
                   disabled={updateInstalling}
                   onClick={() => void installUpdate()}
-                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-[6px] bg-[#F4F1EA] px-2.5 py-1 text-[11px] font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-50"
                 >
                   {updateInstalling && (
-                    <Loader2 className="h-3 w-3 animate-spin" />
+                    <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.5} />
                   )}
-                  <span>{updateInstalling ? 'Updating...' : 'Update Now'}</span>
+                  <span>{updateInstalling ? 'Updating' : 'Update now'}</span>
                 </button>
                 <button
                   type="button"
                   aria-label="Dismiss update banner"
                   onClick={dismissUpdateBanner}
-                  className="rounded p-1 text-emerald-200 hover:bg-emerald-500/20"
+                  className="rounded-[6px] p-1 text-[#A09A8E] hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-3.5 w-3.5" strokeWidth={1.5} />
                 </button>
               </div>
             </div>
@@ -362,7 +365,7 @@ export function App() {
         <BottomNav
           activeTab={activeTab}
           onSelectTab={setActiveTab}
-          enabledPluginCount={enabledPluginCount}
+          queueCount={queueCount}
           downloadCount={completedDownloadCount}
         />
       )}

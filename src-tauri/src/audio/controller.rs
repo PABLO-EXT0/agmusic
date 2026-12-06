@@ -79,6 +79,8 @@ pub trait AudioBackend: Send + Sync {
     async fn set_normalization(&self, _enabled: bool) -> AppResult<()> {
         Ok(())
     }
+
+    async fn prebuffer_stream(&self, _track: &Track, _stream: &AudioStream) {}
 }
 
 #[derive(Debug, Default, Clone)]
@@ -1110,7 +1112,7 @@ impl PlaybackController {
             candidates
         };
 
-        let to_prefetch: Vec<Track> = upcoming_tracks
+        let non_downloaded: Vec<Track> = upcoming_tracks
             .into_iter()
             .filter(|track| {
                 if let Ok(Some(dl)) = self.db.get_completed_download(&track.plugin_id, &track.id) {
@@ -1118,19 +1120,41 @@ impl PlaybackController {
                         return false;
                     }
                 }
+                true
+            })
+            .collect();
+
+        let immediate_next = non_downloaded.first().cloned();
+        let to_prefetch: Vec<Track> = non_downloaded
+            .into_iter()
+            .skip(1)
+            .filter(|track| {
                 !self
                     .plugin_host
                     .has_cached_stream(&track.plugin_id, &track.id, quality)
             })
             .collect();
 
-        if to_prefetch.is_empty() {
+        if immediate_next.is_none() && to_prefetch.is_empty() {
             return;
         }
 
         let host = Arc::clone(&self.plugin_host);
+        let backend = Arc::clone(&self.backend);
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
+                if let Some(next_track) = immediate_next {
+                    if let Ok(stream) = host
+                        .resolve_stream_with_priority(
+                            &next_track,
+                            quality,
+                            StreamResolvePriority::Background,
+                        )
+                        .await
+                    {
+                        backend.prebuffer_stream(&next_track, &stream).await;
+                    }
+                }
                 for track in to_prefetch {
                     let _ = host
                         .resolve_stream_with_priority(

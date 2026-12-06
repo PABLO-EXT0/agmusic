@@ -6,6 +6,7 @@ use tauri::{AppHandle, State};
 
 use crate::error::{AppError, AppResult};
 use crate::plugins::bootstrap::SECRET_YTMUSIC_COOKIE;
+use crate::plugins::extension320::{self, ExtensionConfig, ExtensionTestResult};
 use crate::AppState;
 
 /// Lists all registered plugins and their enabled/default-resolver status.
@@ -304,4 +305,51 @@ pub async fn get_track_lyrics(
         .plugin_host
         .get_lyrics(&track, plugin_id.as_deref())
         .await
+}
+
+/// Returns the configured 320 kbps extension servers and priority flag.
+#[tauri::command]
+pub fn get_extension_config(state: State<'_, AppState>) -> AppResult<ExtensionConfig> {
+    extension320::get_config(&state.db)
+}
+
+/// Adds or updates a 320 kbps extension server and returns the updated config.
+#[tauri::command]
+pub fn add_extension_server(
+    state: State<'_, AppState>,
+    name: String,
+    base_url: String,
+) -> AppResult<ExtensionConfig> {
+    let config = extension320::add_server(&state.db, name, base_url)?;
+    state.plugin_host.clear_stream_cache();
+    Ok(config)
+}
+
+/// Removes a 320 kbps extension server by ID and returns the updated config.
+#[tauri::command]
+pub fn remove_extension_server(
+    state: State<'_, AppState>,
+    id: String,
+) -> AppResult<ExtensionConfig> {
+    let config = extension320::remove_server(&state.db, &id)?;
+    state.plugin_host.clear_stream_cache();
+    Ok(config)
+}
+
+/// Enables or disables trying 320 kbps extension servers before YouTube Music.
+#[tauri::command]
+pub fn set_extension_prefer_first(
+    state: State<'_, AppState>,
+    prefer_first: bool,
+) -> AppResult<ExtensionConfig> {
+    let config = extension320::set_prefer_first(&state.db, prefer_first)?;
+    state.plugin_host.clear_stream_cache();
+    Ok(config)
+}
+
+/// Tests connectivity and sample stream resolution against a 320 kbps extension server URL.
+#[tauri::command]
+pub async fn test_extension_server(base_url: String) -> AppResult<ExtensionTestResult> {
+    let client = extension320::build_extension_http_client();
+    Ok(extension320::test_server(&client, &base_url).await)
 }

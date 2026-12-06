@@ -40,7 +40,8 @@ tauri-plugin-process = "2"
 rfd = "0.15"
 lofty = "0.22"
 rodio = { version = "0.20", default-features = false }
-symphonia = { version = "0.5", features = ["aac", "adpcm", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+symphonia = { version = "0.6", features = ["aac", "adpcm", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+symphonia-opus = "0.1"
 
 [dev-dependencies]
 agmusic-plugin-mock = { path = "../plugins/mock" }

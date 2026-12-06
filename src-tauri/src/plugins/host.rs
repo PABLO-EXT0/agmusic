@@ -12,6 +12,7 @@ use tracing::warn;
 
 use crate::core::Database;
 use crate::error::{AppError, AppResult};
+use crate::plugins::extension320;
 use crate::plugins::matcher::TrackMatcher;
 
 const SETTING_DEFAULT_RESOLVER: &str = "default_resolver_id";
@@ -63,6 +64,7 @@ pub struct PluginHost {
     default_resolver_id: RwLock<Option<String>>,
     stream_cache: Arc<RwLock<HashMap<StreamCacheKey, (AudioStream, i64)>>>,
     in_flight_streams: Arc<RwLock<HashMap<StreamCacheKey, InFlightEntry>>>,
+    extension_http: reqwest::Client,
 }
 
 impl PluginHost {
@@ -75,6 +77,7 @@ impl PluginHost {
             default_resolver_id: RwLock::new(saved_default),
             stream_cache: Arc::new(RwLock::new(HashMap::new())),
             in_flight_streams: Arc::new(RwLock::new(HashMap::new())),
+            extension_http: extension320::build_extension_http_client(),
         }
     }
 
@@ -446,6 +449,13 @@ impl PluginHost {
         }
     }
 
+    /// Clears the entire in-memory resolved stream cache (e.g., when extension priority changes).
+    pub fn clear_stream_cache(&self) {
+        if let Ok(mut guard) = self.stream_cache.write() {
+            guard.clear();
+        }
+    }
+
     /// Evicts cached stream URLs for `(plugin_id, track_id)` and notifies enabled stream
     /// resolvers so they can refresh session tokens / `visitorData` before the next attempt.
     pub async fn notify_stream_rejected(&self, plugin_id: &str, track_id: &str) {
@@ -518,10 +528,7 @@ impl PluginHost {
         let cache_key = (track.plugin_id.clone(), track.id.clone(), quality);
         if let Ok(guard) = self.stream_cache.read() {
             if let Some((cached_stream, expires_at)) = guard.get(&cache_key) {
-                let skip_desktop_opus = cfg!(not(target_os = "android"))
-                    && !cached_stream.url.starts_with("file://")
-                    && cached_stream.mime_type.to_ascii_lowercase().contains("opus");
-                if !skip_desktop_opus && *expires_at > now + STREAM_CACHE_MARGIN_SECS {
+                if *expires_at > now + STREAM_CACHE_MARGIN_SECS {
                     return Ok(cached_stream.clone());
                 }
             }
@@ -586,6 +593,7 @@ impl PluginHost {
         let db = Arc::clone(&self.db);
         let stream_cache = Arc::clone(&self.stream_cache);
         let in_flight_streams = Arc::clone(&self.in_flight_streams);
+        let extension_http = self.extension_http.clone();
         let track_owned = track.clone();
         let key_for_task = cache_key.clone();
 
@@ -617,6 +625,19 @@ impl PluginHost {
             };
 
             let outcome: Result<AudioStream, String> = async {
+                if track_owned.plugin_id != "local" && extension320::is_prefer_first(&db) {
+                    if let Some(ext_stream) = extension320::resolve_from_enabled_servers(
+                        &extension_http,
+                        &db,
+                        &track_owned,
+                    )
+                    .await
+                    {
+                        cache_stream_entry(&stream_cache, &key_for_task, &ext_stream);
+                        return Ok(ext_stream);
+                    }
+                }
+
                 let Some(resolver) = resolver_plugin.as_stream_resolver() else {
                     return Err(PluginError::UnsupportedCapability(format!(
                         "{resolver_id}: stream_resolver"
@@ -661,21 +682,7 @@ impl PluginHost {
                     }
                 }
 
-                let resolved_at = Utc::now().timestamp();
-                let cached_until = stream
-                    .expires_at
-                    .unwrap_or(resolved_at + STREAM_CACHE_MAX_TTL_SECS)
-                    .min(resolved_at + STREAM_CACHE_MAX_TTL_SECS);
-                if let Ok(mut cache_guard) = stream_cache.write() {
-                    if cache_guard.len() >= 128 {
-                        cache_guard
-                            .retain(|_, (_, exp)| *exp > resolved_at + STREAM_CACHE_MARGIN_SECS);
-                        if cache_guard.len() >= 128 {
-                            cache_guard.clear();
-                        }
-                    }
-                    cache_guard.insert(key_for_task.clone(), (stream.clone(), cached_until));
-                }
+                cache_stream_entry(&stream_cache, &key_for_task, &stream);
 
                 Ok(stream)
             }
@@ -1175,6 +1182,27 @@ mod tests {
         let b = b.unwrap();
         assert_eq!(a.url, b.url);
         assert_eq!(plugin.calls.load(Ordering::SeqCst), 1);
+    }
+}
+
+fn cache_stream_entry(
+    stream_cache: &RwLock<HashMap<StreamCacheKey, (AudioStream, i64)>>,
+    key: &StreamCacheKey,
+    stream: &AudioStream,
+) {
+    let resolved_at = Utc::now().timestamp();
+    let cached_until = stream
+        .expires_at
+        .unwrap_or(resolved_at + STREAM_CACHE_MAX_TTL_SECS)
+        .min(resolved_at + STREAM_CACHE_MAX_TTL_SECS);
+    if let Ok(mut cache_guard) = stream_cache.write() {
+        if cache_guard.len() >= 128 {
+            cache_guard.retain(|_, (_, exp)| *exp > resolved_at + STREAM_CACHE_MARGIN_SECS);
+            if cache_guard.len() >= 128 {
+                cache_guard.clear();
+            }
+        }
+        cache_guard.insert(key.clone(), (stream.clone(), cached_until));
     }
 }
 

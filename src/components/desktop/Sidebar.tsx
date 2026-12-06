@@ -1,5 +1,4 @@
 import {
-  Disc3,
   Download,
   Home,
   Library,
@@ -8,8 +7,10 @@ import {
   Settings,
 } from 'lucide-react';
 import { useDownloadStore } from '../../stores/useDownloadStore';
+import { useLibraryStore } from '../../stores/useLibraryStore';
 import type { AppTab } from '../../stores/useNavigationStore';
 import { usePluginStore } from '../../stores/usePluginStore';
+import { VesperMark } from '../shared/VesperMark';
 
 export type { AppTab } from '../../stores/useNavigationStore';
 
@@ -27,16 +28,18 @@ const NAV_ITEMS: Array<{
   { id: 'home', label: 'Home', Icon: Home },
   { id: 'search', label: 'Search', Icon: Search },
   { id: 'library', label: 'Library', Icon: Library },
+  { id: 'queue', label: 'Queue', Icon: ListMusic },
   { id: 'settings', label: 'Settings', Icon: Settings },
 ];
 
-/** Desktop navigation sidebar displaying route tabs, download badges, and active plugin status. */
+/** Slim 220px warm-charcoal desktop navigation rail with brushed-gold active bar and compact playlists. */
 export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
   const plugins = usePluginStore((s) => s.plugins);
   const activeCatalogPluginId = usePluginStore((s) => s.activeCatalogPluginId);
   const setActiveCatalogPlugin = usePluginStore((s) => s.setActiveCatalogPlugin);
 
   const downloads = useDownloadStore((s) => s.downloads);
+  const userPlaylists = useLibraryStore((s) => s.userPlaylists);
 
   const enabledCatalogs = plugins.filter(
     (p) => p.enabled && p.manifest.capabilities.includes('catalog'),
@@ -55,17 +58,9 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
   ).length;
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r border-white/10 bg-zinc-950/90 p-4">
-      <div className="mb-6 flex items-center gap-2.5 px-2">
-        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
-          <Disc3 className="h-5 w-5" />
-        </div>
-        <div>
-          <h1 className="text-base font-semibold tracking-tight text-zinc-100">
-            AGMusic
-          </h1>
-          <p className="text-xs text-zinc-400">Modular Player</p>
-        </div>
+    <aside className="flex w-[220px] shrink-0 flex-col border-r border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-4">
+      <div className="mb-6 px-2">
+        <VesperMark />
       </div>
 
       <nav aria-label="Primary" className="space-y-1">
@@ -76,35 +71,46 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
               key={id}
               type="button"
               onClick={() => onSelectTab(id)}
-              className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+              aria-current={isActive ? 'page' : undefined}
+              className={`relative flex h-9 w-full items-center justify-between rounded-[8px] px-3 text-sm font-medium transition-colors ${
                 isActive
-                  ? 'bg-emerald-500/15 text-emerald-300'
-                  : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100'
+                  ? 'bg-[#1C1B18] text-[#F4F1EA]'
+                  : 'text-[#A09A8E] hover:bg-[#131210] hover:text-[#F4F1EA]'
               }`}
             >
-              <span className="flex items-center gap-3">
-                <Icon className="h-4 w-4" />
+              {isActive && (
+                <span
+                  aria-hidden="true"
+                  className="absolute bottom-1.5 left-0 top-1.5 w-[2px] rounded-full bg-[#D4AF6A]"
+                />
+              )}
+
+              <span className="flex items-center gap-2.5">
+                <Icon
+                  className={`h-4 w-4 ${isActive ? 'text-[#D4AF6A]' : 'text-[#6D685E]'}`}
+                  strokeWidth={1.5}
+                />
                 <span>{label}</span>
               </span>
 
               {id === 'library' &&
                 (activeDownloadsCount > 0 || completedDownloadsCount > 0) && (
-                  <span
-                    className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs ${
-                      activeDownloadsCount > 0
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : 'bg-zinc-800 text-zinc-300'
-                    }`}
-                  >
-                    <Download className="h-3 w-3" />
+                  <span className="inline-flex items-center gap-1 text-xs tabular-nums text-[#A09A8E]">
+                    <Download className="h-3 w-3" strokeWidth={1.5} />
                     {activeDownloadsCount > 0
                       ? activeDownloadsCount
                       : completedDownloadsCount}
                   </span>
                 )}
 
+              {id === 'queue' && queueCount > 0 && (
+                <span className="text-xs tabular-nums text-[#A09A8E]">
+                  {queueCount}
+                </span>
+              )}
+
               {id === 'settings' && plugins.length > 0 && (
-                <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-300">
+                <span className="text-xs tabular-nums text-[#6D685E]">
                   {enabledCount}/{plugins.length}
                 </span>
               )}
@@ -113,19 +119,43 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
         })}
       </nav>
 
+      {/* Compact Playlists list */}
+      {userPlaylists.length > 0 && (
+        <div className="mt-6 min-h-0 flex-1 overflow-y-auto">
+          <p className="mb-2 px-3 text-xs font-medium text-[#6D685E]">
+            Playlists
+          </p>
+          <div className="space-y-0.5">
+            {userPlaylists.slice(0, 8).map((playlist) => (
+              <button
+                key={playlist.id}
+                type="button"
+                onClick={() => onSelectTab('library')}
+                className="flex h-8 w-full items-center justify-between gap-2 rounded-[6px] px-3 text-left text-xs text-[#A09A8E] transition-colors hover:bg-[#131210] hover:text-[#F4F1EA]"
+              >
+                <span className="truncate">{playlist.title}</span>
+                <span className="shrink-0 tabular-nums text-[#6D685E]">
+                  {playlist.trackCount}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {enabledCatalogs.length > 1 && (
-        <div className="mt-6">
+        <div className="mt-4">
           <label
             htmlFor="catalog-select"
-            className="mb-1.5 block px-2 text-xs font-medium uppercase tracking-wider text-zinc-500"
+            className="mb-1.5 block px-1 text-xs font-medium text-[#6D685E]"
           >
-            Catalog Source
+            Catalog source
           </label>
           <select
             id="catalog-select"
             value={activeCatalogPluginId ?? ''}
             onChange={(e) => setActiveCatalogPlugin(e.target.value || null)}
-            className="w-full appearance-none rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-emerald-500/60"
+            className="w-full appearance-none rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 py-2 text-xs text-[#F4F1EA] outline-none focus:border-[rgba(212,175,106,0.5)]"
           >
             {enabledCatalogs.map((plugin) => (
               <option key={plugin.manifest.id} value={plugin.manifest.id}>
@@ -136,25 +166,26 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
         </div>
       )}
 
-      <div className="mt-auto space-y-3 rounded-2xl border border-white/10 bg-zinc-900/70 p-3.5 text-xs">
-        <div className="flex items-center justify-between">
-          <span className="text-zinc-400">Catalog</span>
-          <span className="font-medium text-zinc-200">
-            {activeCatalog ? activeCatalog.manifest.name : 'None'}
-          </span>
-        </div>
-        <div className="flex items-center justify-between">
-          <span className="text-zinc-400">Resolver</span>
-          <span className="font-medium text-emerald-400">
-            {defaultResolver ? defaultResolver.manifest.name : 'None'}
-          </span>
-        </div>
-        <div className="flex items-center justify-between border-t border-white/10 pt-2.5 text-zinc-400">
-          <span className="flex items-center gap-1.5">
-            <ListMusic className="h-3.5 w-3.5" />
-            Queue
-          </span>
-          <span className="font-medium text-zinc-200">{queueCount} tracks</span>
+      <div className="mt-auto pt-4">
+        <div className="space-y-2 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-3 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[#6D685E]">Catalog</span>
+            <span className="truncate font-medium text-[#F4F1EA]">
+              {activeCatalog ? activeCatalog.manifest.name : 'None'}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[#6D685E]">Resolver</span>
+            <span className="truncate font-medium text-[#D4AF6A]">
+              {defaultResolver ? defaultResolver.manifest.name : 'None'}
+            </span>
+          </div>
+          <div className="flex items-center justify-between border-t border-[rgba(244,241,234,0.08)] pt-2 text-[#6D685E]">
+            <span>Queue</span>
+            <span className="font-medium tabular-nums text-[#F4F1EA]">
+              {queueCount} {queueCount === 1 ? 'track' : 'tracks'}
+            </span>
+          </div>
         </div>
       </div>
     </aside>

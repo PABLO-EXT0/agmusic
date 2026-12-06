@@ -83,6 +83,12 @@ vi.mock('../../services/tauri', () => ({
   clearAllDownloads: vi.fn(),
   pauseAllDownloads: vi.fn(),
   resumeAllDownloads: vi.fn(),
+  resolveTrackVideo: vi.fn(),
+  getExtensionConfig: vi.fn(),
+  addExtensionServer: vi.fn(),
+  removeExtensionServer: vi.fn(),
+  setExtensionPreferFirst: vi.fn(),
+  testExtensionServer: vi.fn(),
 }));
 
 import * as tauriService from '../../services/tauri';
@@ -302,6 +308,11 @@ describe('usePlayerStore', () => {
       lyricsOpen: false,
       nowPlayingOpen: false,
       sleepTimer: { mode: 'off' },
+      mediaMode: 'song',
+      videoInfo: null,
+      videoLoading: false,
+      videoError: null,
+      videoExpanded: false,
     });
   });
 
@@ -487,6 +498,60 @@ describe('usePlayerStore', () => {
     await usePlayerStore.getState().refreshState();
 
     expect(usePlayerStore.getState().error).toBe('Existing UI error');
+  });
+
+  it('switches Song/Video mode live, resolves at positionMs, and cleans up on Song mode', async () => {
+    usePlayerStore.setState({
+      playback: PLAYING_STATE,
+    });
+    vi.mocked(tauriService.resolveTrackVideo).mockResolvedValueOnce({
+      url: 'http://127.0.0.1:45555/video.mjpeg',
+      mode: 'mjpeg',
+      width: 1280,
+      height: 720,
+      mimeType: 'multipart/x-mixed-replace; boundary=frame',
+    });
+
+    await usePlayerStore.getState().setMediaMode('video');
+
+    expect(tauriService.resolveTrackVideo).toHaveBeenCalledWith(SAMPLE_TRACK, 5_000);
+    expect(usePlayerStore.getState().mediaMode).toBe('video');
+    expect(usePlayerStore.getState().videoExpanded).toBe(true);
+    expect(usePlayerStore.getState().videoInfo?.mode).toBe('mjpeg');
+    expect(usePlayerStore.getState().videoLoading).toBe(false);
+
+    await usePlayerStore.getState().setMediaMode('song');
+
+    expect(usePlayerStore.getState().mediaMode).toBe('song');
+    expect(usePlayerStore.getState().videoExpanded).toBe(false);
+    expect(usePlayerStore.getState().videoInfo).toBeNull();
+  });
+
+  it('auto-resolves video when playing a new track while in Video mode', async () => {
+    usePlayerStore.setState({
+      playback: PLAYING_STATE,
+      mediaMode: 'video',
+      videoExpanded: true,
+    });
+    const nextPlayback: PlaybackState = {
+      ...PLAYING_STATE,
+      currentTrack: SECOND_TRACK,
+      positionMs: 0,
+    };
+    vi.mocked(tauriService.playTrack).mockResolvedValueOnce(nextPlayback);
+    vi.mocked(tauriService.resolveTrackVideo).mockResolvedValueOnce({
+      url: 'https://example.invalid/video.mp4',
+      mode: 'mp4',
+      width: 1920,
+      height: 1080,
+      mimeType: 'video/mp4',
+    });
+
+    await usePlayerStore.getState().play(SECOND_TRACK, [SECOND_TRACK], 'high');
+    await Promise.resolve();
+
+    expect(tauriService.resolveTrackVideo).toHaveBeenCalledWith(SECOND_TRACK, 0);
+    expect(usePlayerStore.getState().videoInfo?.mode).toBe('mp4');
   });
 });
 
@@ -756,6 +821,10 @@ describe('useNavigationStore', () => {
     expect(useNavigationStore.getState().activeTab).toBe('library');
     expect(useNavigationStore.getState().detailRoute).toBeNull();
 
+    nav.setActiveTab('queue');
+    expect(useNavigationStore.getState().activeTab).toBe('queue');
+    expect(useNavigationStore.getState().detailRoute).toBeNull();
+
     nav.openAlbum('mock-catalog', 'album-1');
     nav.closeDetail();
     expect(useNavigationStore.getState().detailRoute).toBeNull();
@@ -782,8 +851,10 @@ describe('useSettingsStore', () => {
       autoplay: true,
       normalization: false,
       playbackSpeed: 1.0,
+      offlineMode: false,
       hasYtmusicCookie: false,
       ytdlpStatus: null,
+      extensionConfig: { preferFirst: false, servers: [] },
       busy: false,
       error: null,
     });
@@ -831,6 +902,57 @@ describe('useSettingsStore', () => {
     await useSettingsStore.getState().setOfflineMode(true);
     expect(tauriService.setSetting).toHaveBeenCalledWith('offline_mode', 'true');
     expect(useSettingsStore.getState().offlineMode).toBe(true);
+  });
+
+  it('loads, adds, tests, prioritizes, and removes extension servers', async () => {
+    const server = {
+      id: 'srv-1',
+      name: 'My Worker',
+      baseUrl: 'https://saavn.example.workers.dev',
+      enabled: true,
+    };
+    vi.mocked(tauriService.getExtensionConfig).mockResolvedValueOnce({
+      preferFirst: false,
+      servers: [],
+    });
+    await useSettingsStore.getState().loadExtensionConfig();
+    expect(useSettingsStore.getState().extensionConfig.servers).toEqual([]);
+
+    vi.mocked(tauriService.addExtensionServer).mockResolvedValueOnce({
+      preferFirst: false,
+      servers: [server],
+    });
+    const added = await useSettingsStore
+      .getState()
+      .addExtensionServer('My Worker', 'https://saavn.example.workers.dev');
+    expect(added?.servers).toHaveLength(1);
+    expect(useSettingsStore.getState().extensionConfig.servers[0].id).toBe('srv-1');
+
+    vi.mocked(tauriService.setExtensionPreferFirst).mockResolvedValueOnce({
+      preferFirst: true,
+      servers: [server],
+    });
+    await useSettingsStore.getState().setExtensionPreferFirst(true);
+    expect(useSettingsStore.getState().extensionConfig.preferFirst).toBe(true);
+
+    vi.mocked(tauriService.testExtensionServer).mockResolvedValueOnce({
+      ok: true,
+      latencyMs: 142,
+      sampleBitrateKbps: 320,
+      message: 'Reachable (320 kbps)',
+    });
+    const testRes = await useSettingsStore
+      .getState()
+      .testExtensionServer('https://saavn.example.workers.dev');
+    expect(testRes?.ok).toBe(true);
+    expect(testRes?.sampleBitrateKbps).toBe(320);
+
+    vi.mocked(tauriService.removeExtensionServer).mockResolvedValueOnce({
+      preferFirst: true,
+      servers: [],
+    });
+    await useSettingsStore.getState().removeExtensionServer('srv-1');
+    expect(useSettingsStore.getState().extensionConfig.servers).toEqual([]);
   });
 });
 
@@ -955,6 +1077,12 @@ describe('useSyncStore', () => {
       totalBytes: 0,
       downloadedTracks: 0,
       cachedTracks: 0,
+    });
+    vi.mocked(tauriService.getSetting).mockResolvedValue(null);
+    vi.mocked(tauriService.hasYtmusicCookie).mockResolvedValue(false);
+    vi.mocked(tauriService.getExtensionConfig).mockResolvedValue({
+      preferFirst: false,
+      servers: [],
     });
 
     vi.mocked(tauriService.configureCloudSync).mockResolvedValueOnce({

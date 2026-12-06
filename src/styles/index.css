@@ -2,24 +2,43 @@
 
 :root {
   color-scheme: dark;
-  --bg-primary: #09090b;
-  --bg-elevated: #111114;
-  --bg-surface: #18181b;
-  --bg-surface-hover: #27272a;
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --text-primary: #f4f4f5;
-  --text-secondary: #a1a1aa;
-  --accent: #10b981;
-  --accent-muted: rgba(16, 185, 129, 0.16);
+  --bg-canvas: #0A0A09;
+  --bg-rail: #0E0D0B;
+  --bg-surface: #131210;
+  --bg-elevated: #1C1B18;
+  --bg-elevated-hover: #24221E;
+  --border-hairline: rgba(244, 241, 234, 0.08);
+  --border-strong: rgba(244, 241, 234, 0.14);
+  --text-primary: #F4F1EA;
+  --text-secondary: #A09A8E;
+  --text-muted: #6D685E;
+  --accent-gold: #D4AF6A;
+  --accent-gold-soft: rgba(212, 175, 106, 0.14);
+  --accent-gold-border: rgba(212, 175, 106, 0.36);
+  --semantic-ok: #7FB685;
+  --semantic-warn: #D4A359;
+  --semantic-error: #D96B6B;
+  --art-ambient-rgb: 44, 38, 28;
+  --ease-vesper: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Compatibility aliases */
+  --bg-primary: var(--bg-canvas);
+  --bg-surface-hover: var(--bg-elevated-hover);
+  --border-subtle: var(--border-hairline);
+  --accent: var(--accent-gold);
+  --accent-muted: var(--accent-gold-soft);
 }
 
 html,
 body,
 #root {
   height: 100%;
-  background-color: var(--bg-primary);
+  max-width: 100%;
+  overflow-x: hidden;
+  background-color: var(--bg-canvas);
   color: var(--text-primary);
   font-family:
+    "Instrument Sans",
     Inter,
     ui-sans-serif,
     system-ui,
@@ -28,12 +47,66 @@ body,
     "Segoe UI",
     Roboto,
     sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 select,
 option {
-  background-color: var(--bg-surface);
+  background-color: var(--bg-elevated);
   color: var(--text-primary);
+}
+
+/* Custom hairline range sliders for scrubber & volume */
+input[type="range"].vesper-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].vesper-range:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+input[type="range"].vesper-range::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 9999px;
+}
+
+input[type="range"].vesper-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 12px;
+  width: 12px;
+  margin-top: -4.5px;
+  border-radius: 9999px;
+  background-color: #F4F1EA;
+  border: 1px solid rgba(10, 10, 9, 0.45);
+  transition: transform 150ms var(--ease-vesper), background-color 150ms var(--ease-vesper);
+}
+
+input[type="range"].vesper-range:hover:not(:disabled)::-webkit-slider-thumb {
+  background-color: #D4AF6A;
+  transform: scale(1.1);
+}
+
+input[type="range"].vesper-range::-moz-range-track {
+  height: 3px;
+  border-radius: 9999px;
+  background: rgba(244, 241, 234, 0.14);
+}
+
+input[type="range"].vesper-range::-moz-range-thumb {
+  height: 12px;
+  width: 12px;
+  border-radius: 9999px;
+  background-color: #F4F1EA;
+  border: 1px solid rgba(10, 10, 9, 0.45);
 }
 
 .pt-safe {
@@ -49,7 +122,7 @@ option {
   padding-right: env(safe-area-inset-right, 0px);
 }
 
-/* Subtle custom scrollbars for dark theme */
+/* Subtle warm-charcoal scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -60,10 +133,21 @@ option {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(161, 161, 170, 0.25);
+  background: rgba(160, 154, 142, 0.22);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(161, 161, 170, 0.45);
+  background: rgba(212, 175, 106, 0.4);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

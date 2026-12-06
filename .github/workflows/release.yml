@@ -253,9 +253,9 @@ jobs:
           test -d "$NDK_HOME" || (echo "Missing NDK directory: $NDK_HOME" && exit 1)
           npx tauri android build --apk --target aarch64
           mkdir -p dist-artifacts
-          APK_OUT="dist-artifacts/AGMusic-${RELEASE_VERSION}-android-arm64.apk"
+          APK_OUT="dist-artifacts/Vesper-${RELEASE_VERSION}-android-arm64.apk"
           cp src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "$APK_OUT"
-          (cd dist-artifacts && sha256sum "AGMusic-${RELEASE_VERSION}-android-arm64.apk" > "AGMusic-${RELEASE_VERSION}-android-arm64.apk.sha256")
+          (cd dist-artifacts && sha256sum "Vesper-${RELEASE_VERSION}-android-arm64.apk" > "Vesper-${RELEASE_VERSION}-android-arm64.apk.sha256")
           ls -lh dist-artifacts/
 
       - uses: actions/upload-artifact@v4
@@ -282,7 +282,7 @@ jobs:
           mkdir -p final-release
           find release-assets -type f -exec cp {} final-release/ \;
 
-          NOTES_TEXT=$(cat final-release/release-notes.txt || echo "AGMusic ${RELEASE_TAG}")
+          NOTES_TEXT=$(cat final-release/release-notes.txt || echo "Vesper ${RELEASE_TAG}")
           rm -f final-release/release-notes.txt
 
           APPIMAGE_PATH=$(find final-release -maxdepth 1 -name '*.AppImage' | head -n1)
@@ -341,6 +341,6 @@ jobs:
           gh release create "$RELEASE_TAG" final-release/* \
             --repo "$REPO" \
             --target "$GITHUB_SHA" \
-            --title "AGMusic ${RELEASE_TAG}" \
+            --title "Vesper ${RELEASE_TAG}" \
             --notes-file "$RUNNER_TEMP/notes.md" \
             --latest

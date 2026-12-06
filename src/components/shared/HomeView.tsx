@@ -25,9 +25,25 @@ import { usePlayerStore } from '../../stores/usePlayerStore';
 import { usePluginStore } from '../../stores/usePluginStore';
 import { useSettingsStore } from '../../stores/useSettingsStore';
 import { mediaKey } from '../../stores/utils';
-import type { Playlist, Track } from '../../types';
+import type { Album, Playlist, StreamQuality, Track } from '../../types';
 import { PullToRefresh } from './PullToRefresh';
 import { TrackRow } from './TrackRow';
+
+function qualityToBitrateLabel(
+  quality: StreamQuality,
+  preferExtension: boolean,
+): string {
+  if (preferExtension) {
+    return '320 kbps';
+  }
+  if (quality === 'high') {
+    return '256 kbps';
+  }
+  if (quality === 'medium') {
+    return '160 kbps';
+  }
+  return '128 kbps';
+}
 
 function HorizontalTrackStrip({
   tracks,
@@ -47,29 +63,29 @@ function HorizontalTrackStrip({
         return (
           <div
             key={`${track.pluginId}:${track.id}:${idx}`}
-            className={`group flex w-36 shrink-0 flex-col rounded-2xl border p-2.5 transition sm:w-40 ${
+            className={`group flex w-36 shrink-0 flex-col rounded-[8px] border p-2.5 transition-colors sm:w-40 ${
               isActive
-                ? 'border-emerald-500/40 bg-emerald-500/10'
-                : 'border-white/10 bg-zinc-900/60 hover:border-white/20 hover:bg-zinc-900'
+                ? 'border-[rgba(212,175,106,0.36)] bg-[#1C1B18]'
+                : 'border-[rgba(244,241,234,0.08)] bg-[#131210] hover:border-[rgba(244,241,234,0.16)] hover:bg-[#1C1B18]'
             }`}
           >
             <button
               type="button"
               onClick={() => onPlay(track, tracks)}
-              className="relative mb-2.5 flex aspect-square w-full items-center justify-center overflow-hidden rounded-xl bg-zinc-800"
+              className="relative mb-2.5 flex aspect-square w-full items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]"
             >
               {track.artworkUrl ? (
                 <img
                   src={track.artworkUrl}
                   alt={track.title}
                   loading="lazy"
-                  className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                  className="h-full w-full object-cover"
                 />
               ) : (
-                <Music2 className="h-8 w-8 text-zinc-500" />
+                <Music2 className="h-6 w-6 text-[#6D685E]" strokeWidth={1.5} />
               )}
-              <span className="absolute bottom-2 right-2 flex h-9 w-9 items-center justify-center rounded-full bg-emerald-500 text-zinc-950 shadow-lg opacity-95 transition group-hover:scale-105">
-                <Play className="h-4 w-4 translate-x-0.5 fill-current" />
+              <span className="absolute bottom-2 right-2 flex h-8 w-8 items-center justify-center rounded-full bg-[#F4F1EA] text-[#0A0A09] opacity-95 transition-colors group-hover:bg-[#EAE5DA]">
+                <Play className="h-3.5 w-3.5 translate-x-0.5 fill-current" strokeWidth={1.5} />
               </span>
             </button>
 
@@ -81,12 +97,12 @@ function HorizontalTrackStrip({
               >
                 <p
                   className={`truncate text-sm font-medium ${
-                    isActive ? 'text-emerald-300' : 'text-zinc-100'
+                    isActive ? 'text-[#D4AF6A]' : 'text-[#F4F1EA]'
                   }`}
                 >
                   {track.title}
                 </p>
-                <p className="truncate text-xs text-zinc-400">
+                <p className="truncate text-xs text-[#A09A8E]">
                   {track.artists.join(', ')}
                 </p>
               </button>
@@ -94,9 +110,9 @@ function HorizontalTrackStrip({
                 type="button"
                 aria-label={`More options for ${track.title}`}
                 onClick={() => openContextMenu(track)}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[#6D685E] transition-colors hover:bg-[#24221E] hover:text-[#F4F1EA]"
               >
-                <MoreVertical className="h-4 w-4" />
+                <MoreVertical className="h-4 w-4" strokeWidth={1.5} />
               </button>
             </div>
           </div>
@@ -106,7 +122,7 @@ function HorizontalTrackStrip({
   );
 }
 
-/** Home discovery view with Continue Listening, Quick Picks, Recently Played, and catalog feed carousels. */
+/** Home discovery view in Obsidian Warm Charcoal & Gold with Heavy Rotation, Recent Tracks, and catalog shelves. */
 export function HomeView() {
   const activeCatalogPluginId = usePluginStore((s) => s.activeCatalogPluginId);
   const playback = usePlayerStore((s) => s.playback);
@@ -116,6 +132,7 @@ export function HomeView() {
 
   const likedTracks = useLibraryStore((s) => s.likedTracks);
   const history = useLibraryStore((s) => s.history);
+  const savedAlbums = useLibraryStore((s) => s.savedAlbums);
 
   const openAlbum = useNavigationStore((s) => s.openAlbum);
   const setActiveTab = useNavigationStore((s) => s.setActiveTab);
@@ -123,6 +140,8 @@ export function HomeView() {
   const queryClient = useQueryClient();
   const downloadPlaylist = useDownloadStore((s) => s.downloadPlaylist);
   const downloadQuality = useSettingsStore((s) => s.downloadQuality);
+  const wifiQuality = useSettingsStore((s) => s.wifiQuality);
+  const extensionConfig = useSettingsStore((s) => s.extensionConfig);
   const offlineMode = useSettingsStore((s) => s.offlineMode);
   const setOfflineMode = useSettingsStore((s) => s.setOfflineMode);
 
@@ -164,12 +183,12 @@ export function HomeView() {
     enabled: isTauriRuntime() && Boolean(selectedPlaylist),
   });
 
-  const quickPicks = useMemo(() => {
+  const recentTracks = useMemo(() => {
     const seen = new Set<string>();
     const collected: Track[] = [];
     const feedTracks = (feedQuery.data ?? []).flatMap((section) => section.tracks);
 
-    for (const track of [...likedTracks, ...history, ...feedTracks]) {
+    for (const track of [...history, ...likedTracks, ...feedTracks]) {
       const key = mediaKey(track.pluginId, track.id);
       if (seen.has(key)) {
         continue;
@@ -183,7 +202,32 @@ export function HomeView() {
     return collected;
   }, [likedTracks, history, feedQuery.data]);
 
+  const heavyRotationAlbums = useMemo(() => {
+    const seen = new Set<string>();
+    const collected: Album[] = [];
+    const feedAlbums = (feedQuery.data ?? []).flatMap((section) => section.albums);
+
+    for (const album of [...savedAlbums, ...feedAlbums]) {
+      const key = mediaKey(album.pluginId, album.id);
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      collected.push(album);
+      if (collected.length >= 12) {
+        break;
+      }
+    }
+    return collected;
+  }, [savedAlbums, feedQuery.data]);
+
+  const preferExtension =
+    extensionConfig.preferFirst &&
+    extensionConfig.servers.some((s) => s.enabled);
+  const fallbackBitrateLabel = qualityToBitrateLabel(wifiQuality, preferExtension);
+
   const currentTrack = playback.currentTrack;
+  const currentStream = playback.currentStream;
   const isPlaying = playback.status === 'playing';
 
   const handleRefreshHome = async () => {
@@ -200,9 +244,9 @@ export function HomeView() {
           <button
             type="button"
             onClick={() => setSelectedPlaylist(null)}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-zinc-900 px-3.5 py-2 text-sm font-medium text-zinc-200 transition hover:bg-zinc-800"
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3.5 py-2 text-sm font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
           >
-            <ArrowLeft className="h-4 w-4" />
+            <ArrowLeft className="h-4 w-4" strokeWidth={1.5} />
             <span>Back to Home</span>
           </button>
 
@@ -211,10 +255,10 @@ export function HomeView() {
               type="button"
               disabled={tracks.length === 0}
               onClick={() => void play(tracks[0], tracks)}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-sm font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-40"
             >
-              <Play className="h-4 w-4 fill-current" />
-              <span>Play All</span>
+              <Play className="h-4 w-4 fill-current" strokeWidth={1.5} />
+              <span>Play all</span>
             </button>
             <button
               type="button"
@@ -222,16 +266,16 @@ export function HomeView() {
               onClick={() =>
                 void downloadPlaylist(selectedPlaylist, tracks, downloadQuality)
               }
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-zinc-900 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-40"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-4 py-2 text-sm font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18] disabled:opacity-40"
             >
-              <Download className="h-4 w-4" />
-              <span>Download Playlist</span>
+              <Download className="h-4 w-4" strokeWidth={1.5} />
+              <span>Download playlist</span>
             </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-4 rounded-2xl border border-white/10 bg-zinc-900/60 p-4">
-          <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-zinc-800">
+        <div className="flex items-center gap-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4">
+          <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]">
             {selectedPlaylist.artworkUrl ? (
               <img
                 src={selectedPlaylist.artworkUrl}
@@ -239,14 +283,14 @@ export function HomeView() {
                 className="h-full w-full object-cover"
               />
             ) : (
-              <ListMusic className="h-7 w-7 text-emerald-400" />
+              <ListMusic className="h-6 w-6 text-[#D4AF6A]" strokeWidth={1.5} />
             )}
           </div>
           <div className="min-w-0">
-            <h2 className="truncate text-lg font-semibold text-zinc-100">
+            <h2 className="truncate text-lg font-semibold text-[#F4F1EA]">
               {selectedPlaylist.title}
             </h2>
-            <p className="truncate text-xs text-zinc-400">
+            <p className="truncate text-xs tabular-nums text-[#A09A8E]">
               {tracks.length || selectedPlaylist.trackCount} tracks
               {selectedPlaylist.owner ? ` · ${selectedPlaylist.owner}` : ''}
             </p>
@@ -254,13 +298,13 @@ export function HomeView() {
         </div>
 
         {playlistTracksQuery.isLoading ? (
-          <p className="text-sm text-zinc-400">Loading playlist tracks...</p>
+          <p className="text-sm text-[#A09A8E]">Loading playlist tracks</p>
         ) : playlistTracksQuery.isError ? (
-          <p className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+          <p className="rounded-[10px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-3 text-sm text-[#D96B6B]">
             {(playlistTracksQuery.error as Error).message}
           </p>
         ) : (
-          <div className="rounded-2xl border border-white/10 bg-zinc-900/40 p-1.5 sm:p-2">
+          <div className="rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2">
             {tracks.map((track, idx) => (
               <TrackRow
                 key={`${track.pluginId}:${track.id}:${idx}`}
@@ -279,288 +323,322 @@ export function HomeView() {
     <PullToRefresh onRefresh={handleRefreshHome}>
       <div className="mx-auto max-w-6xl space-y-8 p-4 md:p-6">
         {offlineMode && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[rgba(212,163,89,0.35)] bg-[rgba(212,163,89,0.1)] px-4 py-3 text-xs text-[#F4F1EA]">
             <div className="flex items-center gap-2">
-              <WifiOff className="h-4 w-4 shrink-0 text-amber-400" />
+              <WifiOff className="h-4 w-4 shrink-0 text-[#D4A359]" strokeWidth={1.5} />
               <span>
-                Offline-Only Mode is active. Network streaming is disabled; open Downloads in Library or disable Offline Mode to stream.
+                Offline-only mode is active. Network streaming is paused.
               </span>
             </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setActiveTab('library')}
-                className="rounded-lg bg-zinc-900 px-3 py-1.5 font-medium text-zinc-100 hover:bg-zinc-800"
+                className="rounded-[8px] border border-[rgba(244,241,234,0.1)] bg-[#131210] px-3 py-1.5 font-medium text-[#F4F1EA] hover:bg-[#1C1B18]"
               >
                 Open Library
               </button>
               <button
                 type="button"
                 onClick={() => void setOfflineMode(false)}
-                className="rounded-lg bg-amber-500/25 px-3 py-1.5 font-semibold text-amber-100 hover:bg-amber-500/35"
+                className="rounded-[8px] bg-[#F4F1EA] px-3 py-1.5 font-semibold text-[#0A0A09] hover:bg-[#EAE5DA]"
               >
-                Disable Offline Mode
+                Go online
               </button>
             </div>
           </div>
         )}
-        {/* Continue Listening hero */}
-      {currentTrack && (
-        <section className="space-y-3">
-          <h2 className="text-base font-semibold text-zinc-100">
-            Continue Listening
-          </h2>
-          <div className="flex items-center justify-between gap-4 rounded-3xl border border-emerald-500/25 bg-gradient-to-r from-emerald-500/15 via-zinc-900/90 to-zinc-900/80 p-4">
-            <button
-              type="button"
-              onClick={openNowPlaying}
-              className="flex min-w-0 flex-1 items-center gap-4 text-left"
-            >
-              <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-zinc-800 shadow-md sm:h-20 sm:w-20">
-                {currentTrack.artworkUrl ? (
-                  <img
-                    src={currentTrack.artworkUrl}
-                    alt={currentTrack.title}
-                    className="h-full w-full object-cover"
-                  />
+
+        {/* Continue Listening */}
+        {currentTrack && (
+          <section className="space-y-3">
+            <h2 className="text-base font-semibold text-[#F4F1EA]">
+              Continue listening
+            </h2>
+            <div className="flex items-center justify-between gap-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4">
+              <button
+                type="button"
+                onClick={openNowPlaying}
+                className="flex min-w-0 flex-1 items-center gap-4 text-left"
+              >
+                <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] sm:h-20 sm:w-20">
+                  {currentTrack.artworkUrl ? (
+                    <img
+                      src={currentTrack.artworkUrl}
+                      alt={currentTrack.title}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <Music2 className="h-6 w-6 text-[#6D685E]" strokeWidth={1.5} />
+                  )}
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-medium text-[#D4AF6A]">
+                      {isPlaying ? 'Now playing' : 'Paused'}
+                    </span>
+                    {currentStream && (
+                      <span className="rounded-[4px] border border-[rgba(212,175,106,0.36)] bg-[#1C1B18] px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[#D4AF6A]">
+                        {currentStream.bitrate} kbps
+                      </span>
+                    )}
+                  </div>
+                  <p className="truncate text-base font-semibold text-[#F4F1EA] sm:text-lg">
+                    {currentTrack.title}
+                  </p>
+                  <p className="truncate text-xs text-[#A09A8E] sm:text-sm">
+                    {currentTrack.artists.join(', ')}
+                    {currentTrack.album ? ` · ${currentTrack.album}` : ''}
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                aria-label={isPlaying ? 'Pause playback' : 'Resume playback'}
+                onClick={() => void togglePlayPause()}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#F4F1EA] text-[#0A0A09] transition-colors hover:bg-[#EAE5DA]"
+              >
+                {isPlaying ? (
+                  <Pause className="h-5 w-5 fill-current" strokeWidth={1.5} />
                 ) : (
-                  <Music2 className="h-7 w-7 text-zinc-500" />
+                  <Play className="h-5 w-5 translate-x-0.5 fill-current" strokeWidth={1.5} />
                 )}
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
-                  {isPlaying ? 'Now Playing' : 'Paused'}
-                </p>
-                <p className="truncate text-base font-semibold text-zinc-100 sm:text-lg">
-                  {currentTrack.title}
-                </p>
-                <p className="truncate text-xs text-zinc-400 sm:text-sm">
-                  {currentTrack.artists.join(', ')}
-                  {currentTrack.album ? ` · ${currentTrack.album}` : ''}
-                </p>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              aria-label={isPlaying ? 'Pause playback' : 'Resume playback'}
-              onClick={() => void togglePlayPause()}
-              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-zinc-950 shadow-lg transition hover:bg-emerald-400"
-            >
-              {isPlaying ? (
-                <Pause className="h-5 w-5 fill-current" />
-              ) : (
-                <Play className="h-5 w-5 translate-x-0.5 fill-current" />
-              )}
-            </button>
-          </div>
-        </section>
-      )}
-
-      {/* Quick Picks */}
-      {quickPicks.length > 0 && (
-        <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-zinc-100">Quick Picks</h2>
-            <button
-              type="button"
-              onClick={() => void play(quickPicks[0], quickPicks)}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-white/10 bg-zinc-900 px-3 py-1 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800"
-            >
-              <Play className="h-3 w-3 fill-current text-emerald-400" />
-              <span>Play All</span>
-            </button>
-          </div>
-          <div className="grid grid-cols-1 gap-1 rounded-2xl border border-white/10 bg-zinc-900/40 p-1.5 lg:grid-cols-2">
-            {quickPicks.map((track, idx) => (
-              <TrackRow
-                key={`${track.pluginId}:${track.id}:${idx}`}
-                track={track}
-                queue={quickPicks}
-                compact
-              />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Recently Played */}
-      {history.length > 0 && (
-        <section className="space-y-3">
-          <h2 className="text-base font-semibold text-zinc-100">
-            Recently Played
-          </h2>
-          <HorizontalTrackStrip
-            tracks={history.slice(0, 15)}
-            currentTrackId={currentTrack?.id}
-            onPlay={(track, queue) => void play(track, queue)}
-          />
-        </section>
-      )}
-
-      {/* Catalog Feed & Playlists */}
-      {!activeCatalogPluginId ? (
-        <div className="rounded-2xl border border-dashed border-white/15 bg-zinc-900/40 p-8 text-center">
-          <Music2 className="mx-auto mb-2 h-8 w-8 text-zinc-500" />
-          <p className="text-sm font-medium text-zinc-200">
-            No catalog plugin enabled
-          </p>
-          <p className="mt-1 text-xs text-zinc-400">
-            Enable a catalog plugin such as YouTube Music in Settings to load
-            personalized recommendations.
-          </p>
-          <button
-            type="button"
-            onClick={() => setActiveTab('settings')}
-            className="mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400"
-          >
-            <Settings className="h-4 w-4" />
-            <span>Open Settings & Plugins</span>
-          </button>
-        </div>
-      ) : (
-        <div className="space-y-8">
-          {(userPlaylistsQuery.data ?? []).length > 0 && (
-            <section className="space-y-3">
-              <h2 className="text-base font-semibold text-zinc-100">
-                Catalog Playlists
-              </h2>
-              <div className="flex gap-3 overflow-x-auto pb-2">
-                {(userPlaylistsQuery.data ?? []).map((playlist) => (
-                  <button
-                    key={`${playlist.pluginId}:${playlist.id}`}
-                    type="button"
-                    onClick={() => setSelectedPlaylist(playlist)}
-                    className="group flex w-40 shrink-0 flex-col rounded-2xl border border-white/10 bg-zinc-900/60 p-2.5 text-left transition hover:border-emerald-500/40 hover:bg-zinc-900"
-                  >
-                    <div className="mb-2.5 flex aspect-square w-full items-center justify-center overflow-hidden rounded-xl bg-zinc-800">
-                      {playlist.artworkUrl ? (
-                        <img
-                          src={playlist.artworkUrl}
-                          alt={playlist.title}
-                          loading="lazy"
-                          className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                        />
-                      ) : (
-                        <ListMusic className="h-8 w-8 text-emerald-400" />
-                      )}
-                    </div>
-                    <p className="truncate text-sm font-medium text-zinc-100">
-                      {playlist.title}
-                    </p>
-                    <p className="truncate text-xs text-zinc-400">
-                      {playlist.trackCount} tracks
-                    </p>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {feedQuery.isLoading ? (
-            <div className="space-y-4">
-              <div className="h-5 w-40 animate-pulse rounded bg-zinc-800" />
-              <div className="flex gap-3 overflow-hidden">
-                {Array.from({ length: 4 }).map((_, idx) => (
-                  <div
-                    key={idx}
-                    className="h-48 w-36 shrink-0 animate-pulse rounded-2xl bg-zinc-900"
-                  />
-                ))}
-              </div>
+              </button>
             </div>
-          ) : feedQuery.isError ? (
-            <p className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
-              {(feedQuery.error as Error).message}
+          </section>
+        )}
+
+        {/* Heavy Rotation horizontal album shelf */}
+        {heavyRotationAlbums.length > 0 && (
+          <section className="space-y-3">
+            <h2 className="text-base font-semibold text-[#F4F1EA]">
+              Heavy rotation
+            </h2>
+            <div className="flex gap-3 overflow-x-auto pb-2">
+              {heavyRotationAlbums.map((album) => (
+                <button
+                  key={`${album.pluginId}:${album.id}`}
+                  type="button"
+                  onClick={() => openAlbum(album.pluginId, album.id, album)}
+                  className="group flex w-36 shrink-0 flex-col rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2.5 text-left transition-colors hover:border-[rgba(212,175,106,0.36)] hover:bg-[#1C1B18] sm:w-44"
+                >
+                  <div className="mb-2.5 flex aspect-square w-full items-center justify-center overflow-hidden rounded-[4px] bg-[#1C1B18]">
+                    {album.artworkUrl ? (
+                      <img
+                        src={album.artworkUrl}
+                        alt={album.title}
+                        loading="lazy"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <Disc className="h-7 w-7 text-[#6D685E]" strokeWidth={1.5} />
+                    )}
+                  </div>
+                  <p className="truncate text-sm font-medium text-[#F4F1EA]">
+                    {album.title}
+                  </p>
+                  <p className="truncate text-xs text-[#A09A8E]">
+                    {album.artists.join(', ')}
+                  </p>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Recent Tracks 2-column grid with square thumbnails, bitrate pills, and tabular durations */}
+        {recentTracks.length > 0 && (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-[#F4F1EA]">
+                Recent tracks
+              </h2>
+              <button
+                type="button"
+                onClick={() => void play(recentTracks[0], recentTracks)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
+              >
+                <Play className="h-3.5 w-3.5 fill-current text-[#D4AF6A]" strokeWidth={1.5} />
+                <span>Play all</span>
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-1.5 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2 lg:grid-cols-2">
+              {recentTracks.map((track, idx) => (
+                <TrackRow
+                  key={`${track.pluginId}:${track.id}:${idx}`}
+                  track={track}
+                  queue={recentTracks}
+                  compact
+                  bitrateLabel={fallbackBitrateLabel}
+                />
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Catalog Feed & Playlists */}
+        {!activeCatalogPluginId ? (
+          <div className="rounded-[12px] border border-dashed border-[rgba(244,241,234,0.12)] bg-[#131210] p-8 text-center">
+            <Music2 className="mx-auto mb-2 h-6 w-6 text-[#6D685E]" strokeWidth={1.5} />
+            <p className="text-sm font-medium text-[#F4F1EA]">
+              No catalog plugin enabled
             </p>
-          ) : (feedQuery.data ?? []).length === 0 ? (
-            <p className="text-sm text-zinc-400">
-              No feed recommendations available yet. Try searching for tracks!
+            <p className="mt-1 text-xs text-[#A09A8E]">
+              Enable a catalog plugin in Settings to load personalized albums and tracks
             </p>
-          ) : (
-            (feedQuery.data ?? []).map((section) => (
-              <section key={section.id} className="space-y-3">
-                <h2 className="text-base font-semibold text-zinc-100">
-                  {section.title}
+            <button
+              type="button"
+              onClick={() => setActiveTab('settings')}
+              className="mt-4 inline-flex min-h-[40px] items-center gap-2 rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-sm font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA]"
+            >
+              <Settings className="h-4 w-4" strokeWidth={1.5} />
+              <span>Open settings</span>
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-8">
+            {(userPlaylistsQuery.data ?? []).length > 0 && (
+              <section className="space-y-3">
+                <h2 className="text-base font-semibold text-[#F4F1EA]">
+                  Catalog playlists
                 </h2>
-
-                {section.tracks.length > 0 && (
-                  <HorizontalTrackStrip
-                    tracks={section.tracks}
-                    currentTrackId={currentTrack?.id}
-                    onPlay={(track, queue) => void play(track, queue)}
-                  />
-                )}
-
-                {section.albums.length > 0 && (
-                  <div className="flex gap-3 overflow-x-auto pb-2">
-                    {section.albums.map((album) => (
-                      <button
-                        key={`${album.pluginId}:${album.id}`}
-                        type="button"
-                        onClick={() => openAlbum(album.pluginId, album.id, album)}
-                        className="group flex w-36 shrink-0 flex-col rounded-2xl border border-white/10 bg-zinc-900/60 p-2.5 text-left transition hover:border-emerald-500/40 hover:bg-zinc-900 sm:w-40"
-                      >
-                        <div className="mb-2.5 flex aspect-square w-full items-center justify-center overflow-hidden rounded-xl bg-zinc-800">
-                          {album.artworkUrl ? (
-                            <img
-                              src={album.artworkUrl}
-                              alt={album.title}
-                              loading="lazy"
-                              className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                            />
-                          ) : (
-                            <Disc className="h-8 w-8 text-zinc-500" />
-                          )}
-                        </div>
-                        <p className="truncate text-sm font-medium text-zinc-100">
-                          {album.title}
-                        </p>
-                        <p className="truncate text-xs text-zinc-400">
-                          {album.artists.join(', ')}
-                        </p>
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {section.playlists.length > 0 && (
-                  <div className="flex gap-3 overflow-x-auto pb-2">
-                    {section.playlists.map((playlist) => (
-                      <button
-                        key={`${playlist.pluginId}:${playlist.id}`}
-                        type="button"
-                        onClick={() => setSelectedPlaylist(playlist)}
-                        className="group flex w-36 shrink-0 flex-col rounded-2xl border border-white/10 bg-zinc-900/60 p-2.5 text-left transition hover:border-emerald-500/40 hover:bg-zinc-900 sm:w-40"
-                      >
-                        <div className="mb-2.5 flex aspect-square w-full items-center justify-center overflow-hidden rounded-xl bg-zinc-800">
-                          {playlist.artworkUrl ? (
-                            <img
-                              src={playlist.artworkUrl}
-                              alt={playlist.title}
-                              loading="lazy"
-                              className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                            />
-                          ) : (
-                            <ListMusic className="h-8 w-8 text-emerald-400" />
-                          )}
-                        </div>
-                        <p className="truncate text-sm font-medium text-zinc-100">
-                          {playlist.title}
-                        </p>
-                        <p className="truncate text-xs text-zinc-400">
-                          {playlist.trackCount} tracks
-                          {playlist.owner ? ` · ${playlist.owner}` : ''}
-                        </p>
-                      </button>
-                    ))}
-                  </div>
-                )}
+                <div className="flex gap-3 overflow-x-auto pb-2">
+                  {(userPlaylistsQuery.data ?? []).map((playlist) => (
+                    <button
+                      key={`${playlist.pluginId}:${playlist.id}`}
+                      type="button"
+                      onClick={() => setSelectedPlaylist(playlist)}
+                      className="flex w-40 shrink-0 flex-col rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2.5 text-left transition-colors hover:border-[rgba(212,175,106,0.36)] hover:bg-[#1C1B18]"
+                    >
+                      <div className="mb-2.5 flex aspect-square w-full items-center justify-center overflow-hidden rounded-[4px] bg-[#1C1B18]">
+                        {playlist.artworkUrl ? (
+                          <img
+                            src={playlist.artworkUrl}
+                            alt={playlist.title}
+                            loading="lazy"
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <ListMusic className="h-6 w-6 text-[#D4AF6A]" strokeWidth={1.5} />
+                        )}
+                      </div>
+                      <p className="truncate text-sm font-medium text-[#F4F1EA]">
+                        {playlist.title}
+                      </p>
+                      <p className="truncate text-xs tabular-nums text-[#A09A8E]">
+                        {playlist.trackCount} tracks
+                      </p>
+                    </button>
+                  ))}
+                </div>
               </section>
-            ))
-          )}
-        </div>
-      )}
+            )}
+
+            {feedQuery.isLoading ? (
+              <div className="space-y-3">
+                <div className="h-5 w-40 rounded-[4px] bg-[#1C1B18]" />
+                <div className="flex gap-3 overflow-hidden">
+                  {Array.from({ length: 4 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className="h-48 w-36 shrink-0 rounded-[6px] border border-[rgba(244,241,234,0.06)] bg-[#131210]"
+                    />
+                  ))}
+                </div>
+              </div>
+            ) : feedQuery.isError ? (
+              <p className="rounded-[10px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-3 text-sm text-[#D96B6B]">
+                {(feedQuery.error as Error).message}
+              </p>
+            ) : (feedQuery.data ?? []).length === 0 ? (
+              <p className="text-sm text-[#A09A8E]">
+                No feed recommendations yet. Search to discover tracks and albums.
+              </p>
+            ) : (
+              (feedQuery.data ?? []).map((section) => (
+                <section key={section.id} className="space-y-3">
+                  <h2 className="text-base font-semibold text-[#F4F1EA]">
+                    {section.title}
+                  </h2>
+
+                  {section.tracks.length > 0 && (
+                    <HorizontalTrackStrip
+                      tracks={section.tracks}
+                      currentTrackId={currentTrack?.id}
+                      onPlay={(track, queue) => void play(track, queue)}
+                    />
+                  )}
+
+                  {section.albums.length > 0 && (
+                    <div className="flex gap-3 overflow-x-auto pb-2">
+                      {section.albums.map((album) => (
+                        <button
+                          key={`${album.pluginId}:${album.id}`}
+                          type="button"
+                          onClick={() => openAlbum(album.pluginId, album.id, album)}
+                          className="flex w-36 shrink-0 flex-col rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2.5 text-left transition-colors hover:border-[rgba(212,175,106,0.36)] hover:bg-[#1C1B18] sm:w-40"
+                        >
+                          <div className="mb-2.5 flex aspect-square w-full items-center justify-center overflow-hidden rounded-[4px] bg-[#1C1B18]">
+                            {album.artworkUrl ? (
+                              <img
+                                src={album.artworkUrl}
+                                alt={album.title}
+                                loading="lazy"
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <Disc className="h-7 w-7 text-[#6D685E]" strokeWidth={1.5} />
+                            )}
+                          </div>
+                          <p className="truncate text-sm font-medium text-[#F4F1EA]">
+                            {album.title}
+                          </p>
+                          <p className="truncate text-xs text-[#A09A8E]">
+                            {album.artists.join(', ')}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {section.playlists.length > 0 && (
+                    <div className="flex gap-3 overflow-x-auto pb-2">
+                      {section.playlists.map((playlist) => (
+                        <button
+                          key={`${playlist.pluginId}:${playlist.id}`}
+                          type="button"
+                          onClick={() => setSelectedPlaylist(playlist)}
+                          className="flex w-36 shrink-0 flex-col rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2.5 text-left transition-colors hover:border-[rgba(212,175,106,0.36)] hover:bg-[#1C1B18] sm:w-40"
+                        >
+                          <div className="mb-2.5 flex aspect-square w-full items-center justify-center overflow-hidden rounded-[4px] bg-[#1C1B18]">
+                            {playlist.artworkUrl ? (
+                              <img
+                                src={playlist.artworkUrl}
+                                alt={playlist.title}
+                                loading="lazy"
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <ListMusic className="h-7 w-7 text-[#D4AF6A]" strokeWidth={1.5} />
+                            )}
+                          </div>
+                          <p className="truncate text-sm font-medium text-[#F4F1EA]">
+                            {playlist.title}
+                          </p>
+                          <p className="truncate text-xs tabular-nums text-[#A09A8E]">
+                            {playlist.trackCount} tracks
+                            {playlist.owner ? ` · ${playlist.owner}` : ''}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              ))
+            )}
+          </div>
+        )}
       </div>
     </PullToRefresh>
   );

@@ -17,6 +17,8 @@ import {
   Loader2,
   LogIn,
   LogOut,
+  Plus,
+  Radio,
   RefreshCw,
   Sliders,
   Trash2,
@@ -34,7 +36,7 @@ import { useSettingsStore } from '../../stores/useSettingsStore';
 import { useSyncStore } from '../../stores/useSyncStore';
 import { useToastStore } from '../../stores/useToastStore';
 import { useUpdateStore } from '../../stores/useUpdateStore';
-import type { StreamQuality } from '../../types';
+import type { ExtensionTestResult, StreamQuality } from '../../types';
 import { EqualizerModal } from './EqualizerModal';
 import { formatBytes } from './LibraryView';
 import { PluginsView } from './PluginsView';
@@ -66,11 +68,11 @@ function QualitySelector({
 }) {
   return (
     <div className="flex flex-col justify-between gap-3 py-3 sm:flex-row sm:items-center">
-      <div>
-        <p className="text-sm font-medium text-zinc-100">{label}</p>
-        <p className="text-xs text-zinc-400">{description}</p>
+      <div className="min-w-0">
+        <p className="text-sm font-medium text-[#F4F1EA]">{label}</p>
+        <p className="text-xs text-[#A09A8E]">{description}</p>
       </div>
-      <div className="inline-flex rounded-xl border border-white/10 bg-zinc-950 p-1">
+      <div className="inline-flex shrink-0 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-1">
         {QUALITY_OPTIONS.map((option) => {
           const active = value === option.value;
           return (
@@ -79,10 +81,10 @@ function QualitySelector({
               type="button"
               aria-pressed={active}
               onClick={() => onChange(option.value)}
-              className={`min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+              className={`min-h-[34px] rounded-[6px] px-3 py-1 text-xs font-medium transition-colors ${
                 active
-                  ? 'bg-emerald-500 text-zinc-950'
-                  : 'text-zinc-300 hover:bg-zinc-900'
+                  ? 'bg-[#1C1B18] text-[#D4AF6A] border border-[rgba(212,175,106,0.36)]'
+                  : 'border border-transparent text-[#A09A8E] hover:text-[#F4F1EA]'
               }`}
             >
               {option.label}
@@ -107,22 +109,26 @@ function ToggleRow({
 }) {
   return (
     <div className="flex items-center justify-between gap-4 py-3">
-      <div>
-        <p className="text-sm font-medium text-zinc-100">{label}</p>
-        <p className="text-xs text-zinc-400">{description}</p>
+      <div className="min-w-0">
+        <p className="text-sm font-medium text-[#F4F1EA]">{label}</p>
+        <p className="text-xs text-[#A09A8E]">{description}</p>
       </div>
       <button
         type="button"
         role="switch"
         aria-checked={checked}
         onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition ${
-          checked ? 'bg-emerald-500' : 'bg-zinc-700'
+        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border p-0.5 transition-colors ${
+          checked
+            ? 'border-[rgba(212,175,106,0.5)] bg-[#D4AF6A]'
+            : 'border-[rgba(244,241,234,0.12)] bg-[#1C1B18]'
         }`}
       >
         <span
-          className={`h-6 w-6 rounded-full bg-white shadow transition-transform ${
-            checked ? 'translate-x-5' : 'translate-x-0'
+          className={`h-4 w-4 rounded-full transition-transform ${
+            checked
+              ? 'translate-x-5 bg-[#0A0A09]'
+              : 'translate-x-0 bg-[#A09A8E]'
           }`}
         />
       </button>
@@ -130,7 +136,7 @@ function ToggleRow({
   );
 }
 
-/** Application settings view for audio quality, Android tools, YT Music cookie, storage, and plugins. */
+/** Application settings view organized into logical groups including High-bitrate source (extension). */
 export function SettingsView() {
   const queryClient = useQueryClient();
   const { isAndroid } = usePlatform();
@@ -146,6 +152,7 @@ export function SettingsView() {
   const offlineMode = useSettingsStore((s) => s.offlineMode);
   const hasYtmusicCookie = useSettingsStore((s) => s.hasYtmusicCookie);
   const ytdlpStatus = useSettingsStore((s) => s.ytdlpStatus);
+  const extensionConfig = useSettingsStore((s) => s.extensionConfig);
   const busy = useSettingsStore((s) => s.busy);
 
   const setWifiQuality = useSettingsStore((s) => s.setWifiQuality);
@@ -163,6 +170,13 @@ export function SettingsView() {
     (s) => s.openBatteryOptimization,
   );
   const updateYtDlp = useSettingsStore((s) => s.updateYtDlp);
+
+  const addExtensionServer = useSettingsStore((s) => s.addExtensionServer);
+  const removeExtensionServer = useSettingsStore((s) => s.removeExtensionServer);
+  const setExtensionPreferFirst = useSettingsStore(
+    (s) => s.setExtensionPreferFirst,
+  );
+  const testExtensionServer = useSettingsStore((s) => s.testExtensionServer);
 
   const loadDownloads = useDownloadStore((s) => s.loadDownloads);
   const storageStats = useDownloadStore((s) => s.storageStats);
@@ -198,6 +212,15 @@ export function SettingsView() {
   const [backupBusy, setBackupBusy] = useState(false);
   const [importingFolder, setImportingFolder] = useState(false);
   const [eqOpen, setEqOpen] = useState(false);
+
+  const [extNameInput, setExtNameInput] = useState('');
+  const [extUrlInput, setExtUrlInput] = useState('');
+  const [extTesting, setExtTesting] = useState(false);
+  const [extTestResult, setExtTestResult] = useState<ExtensionTestResult | null>(
+    null,
+  );
+  const [testingServerId, setTestingServerId] = useState<string | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const invalidateYtQueries = () => {
@@ -227,6 +250,46 @@ export function SettingsView() {
     invalidateYtQueries();
   };
 
+  const handleAddExtensionServer = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const baseUrl = extUrlInput.trim();
+    if (!baseUrl) {
+      return;
+    }
+    const name = extNameInput.trim() || 'Saavn Worker';
+    const updated = await addExtensionServer(name, baseUrl);
+    if (updated) {
+      setExtNameInput('');
+      setExtUrlInput('');
+      setExtTestResult(null);
+      showToast(`Added extension server "${name}"`);
+    }
+  };
+
+  const handleTestInputServer = async () => {
+    const baseUrl = extUrlInput.trim();
+    if (!baseUrl || extTesting) {
+      return;
+    }
+    setExtTesting(true);
+    try {
+      const result = await testExtensionServer(baseUrl);
+      setExtTestResult(result);
+    } finally {
+      setExtTesting(false);
+    }
+  };
+
+  const handleTestSavedServer = async (serverId: string, baseUrl: string) => {
+    setTestingServerId(serverId);
+    try {
+      const result = await testExtensionServer(baseUrl);
+      setExtTestResult(result);
+    } finally {
+      setTestingServerId(null);
+    }
+  };
+
   const handleExportBackup = async () => {
     setBackupBusy(true);
     try {
@@ -243,7 +306,7 @@ export function SettingsView() {
         const url = URL.createObjectURL(blob);
         const anchor = document.createElement('a');
         anchor.href = url;
-        anchor.download = `agmusic-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        anchor.download = `vesper-backup-${new Date().toISOString().slice(0, 10)}.json`;
         document.body.appendChild(anchor);
         anchor.click();
         anchor.remove();
@@ -321,83 +384,80 @@ export function SettingsView() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-6 p-4 md:p-6">
-      <div>
-        <h1 className="text-xl font-bold tracking-tight text-zinc-100">
+      <div className="border-b border-[rgba(244,241,234,0.08)] pb-4">
+        <h1 className="text-2xl font-semibold tracking-tight text-[#F4F1EA]">
           Settings
         </h1>
-        <p className="text-xs text-zinc-400">
-          Configure streaming quality, playback behavior, system tools, account
-          cookies, and plugins.
+        <p className="mt-1 text-xs text-[#A09A8E]">
+          Audio quality, high-bitrate extension sources, system tools, account sync, and plugins
         </p>
       </div>
 
-      {/* Audio Quality & Playback */}
-      <section className="rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
+      {/* 1. Audio Quality & Playback */}
+      <section className="rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
         <div className="mb-2 flex items-center gap-2">
-          <Volume2 className="h-4 w-4 text-emerald-400" />
-          <h2 className="text-base font-semibold text-zinc-100">
-            Audio Quality &amp; Playback
+          <Volume2 className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
+          <h2 className="text-base font-semibold text-[#F4F1EA]">
+            Audio quality &amp; playback
           </h2>
         </div>
 
-        <div className="divide-y divide-white/10">
+        <div className="divide-y divide-[rgba(244,241,234,0.08)]">
           <QualitySelector
-            label="Wi-Fi Streaming Quality"
-            description="Preferred bitrate when connected to Wi-Fi or Ethernet."
+            label="Wi-Fi streaming quality"
+            description="Preferred bitrate when connected to Wi-Fi or Ethernet"
             value={wifiQuality}
             onChange={(q) => void setWifiQuality(q)}
           />
 
           <QualitySelector
-            label="Cellular Streaming Quality"
-            description="Preferred bitrate on mobile data connections."
+            label="Cellular streaming quality"
+            description="Preferred bitrate on mobile data connections"
             value={cellularQuality}
             onChange={(q) => void setCellularQuality(q)}
           />
 
           <QualitySelector
-            label="Offline Download Quality"
-            description="Bitrate saved when downloading tracks and playlists."
+            label="Offline download quality"
+            description="Bitrate saved when downloading tracks and playlists"
             value={downloadQuality}
             onChange={(q) => void setDownloadQuality(q)}
           />
 
           <ToggleRow
-            label="Auto-Play Similar Tracks"
-            description="Automatically queue related songs when the queue finishes."
+            label="Auto-play similar tracks"
+            description="Automatically queue related songs when the queue finishes"
             checked={autoplay}
             onChange={(next) => void setAutoplay(next)}
           />
 
           <ToggleRow
-            label="Volume Normalization"
-            description="Balance loudness levels consistently across tracks."
+            label="Volume normalization"
+            description="Balance loudness levels consistently across tracks"
             checked={normalization}
             onChange={(next) => void setNormalization(next)}
           />
 
           <ToggleRow
-            label="Offline-Only Mode"
-            description="Only play downloaded local files and prevent network streaming requests."
+            label="Offline-only mode"
+            description="Only play downloaded local files and prevent network streaming requests"
             checked={offlineMode}
             onChange={(next) => {
               void setOfflineMode(next);
               showToast(
-                next
-                  ? 'Offline-Only Mode enabled'
-                  : 'Offline-Only Mode disabled',
+                next ? 'Offline-only mode enabled' : 'Offline-only mode disabled',
               );
             }}
           />
 
           <div className="flex flex-col justify-between gap-3 py-3 sm:flex-row sm:items-center">
             <div>
-              <p className="text-sm font-medium text-zinc-100">Playback Speed</p>
-              <p className="text-xs text-zinc-400">
-                Adjust audio tempo without changing pitch.
+              <p className="text-sm font-medium text-[#F4F1EA]">Playback speed</p>
+              <p className="text-xs text-[#A09A8E]">
+                Adjust audio tempo without changing pitch
               </p>
             </div>
-            <div className="inline-flex flex-wrap gap-1 rounded-xl border border-white/10 bg-zinc-950 p-1">
+            <div className="inline-flex flex-wrap gap-1 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-1">
               {SPEED_OPTIONS.map((option) => {
                 const active = Math.abs(playbackSpeed - option.value) < 0.01;
                 return (
@@ -406,10 +466,10 @@ export function SettingsView() {
                     type="button"
                     aria-pressed={active}
                     onClick={() => void setPlaybackSpeed(option.value)}
-                    className={`min-h-[38px] rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                    className={`min-h-[34px] rounded-[6px] px-2.5 py-1 text-xs font-medium tabular-nums transition-colors ${
                       active
-                        ? 'bg-emerald-500 text-zinc-950'
-                        : 'text-zinc-300 hover:bg-zinc-900'
+                        ? 'border border-[rgba(212,175,106,0.36)] bg-[#1C1B18] text-[#D4AF6A]'
+                        : 'border border-transparent text-[#A09A8E] hover:text-[#F4F1EA]'
                     }`}
                   >
                     {option.label}
@@ -421,32 +481,211 @@ export function SettingsView() {
         </div>
       </section>
 
-      {/* Android & Platform System Tools */}
-      <section className="space-y-4 rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
+      {/* 2. High-bitrate source (extension) */}
+      <section className="space-y-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Radio className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
+            <h2 className="text-base font-semibold text-[#F4F1EA]">
+              High-bitrate source (extension)
+            </h2>
+          </div>
+          <span className="rounded-[4px] border border-[rgba(212,175,106,0.36)] bg-[#1C1B18] px-2 py-0.5 text-[11px] font-medium tabular-nums text-[#D4AF6A]">
+            320 kbps
+          </span>
+        </div>
+
+        {/* Step-by-step Cloudflare Workers guide */}
+        <div className="rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-4 space-y-2.5">
+          <p className="text-xs font-medium text-[#F4F1EA]">
+            Cloudflare Workers setup guide
+          </p>
+          <ol className="list-decimal space-y-2 pl-4 text-xs leading-relaxed text-[#A09A8E]">
+            <li>
+              Clone or open{' '}
+              <code className="rounded-[4px] bg-[#1C1B18] px-1.5 py-0.5 font-mono text-[11px] text-[#F4F1EA]">
+                github.com/EchoMusicApp/saavn-extension
+              </code>
+              {' '}(build:{' '}
+              <code className="rounded-[4px] bg-[#1C1B18] px-1.5 py-0.5 font-mono text-[11px] text-[#D4AF6A]">
+                npm run check &amp;&amp; npm run test:echo
+              </code>
+              , deploy:{' '}
+              <code className="rounded-[4px] bg-[#1C1B18] px-1.5 py-0.5 font-mono text-[11px] text-[#D4AF6A]">
+                npx wrangler deploy
+              </code>
+              ).
+            </li>
+            <li>
+              Copy only the deployed{' '}
+              <code className="rounded-[4px] bg-[#1C1B18] px-1.5 py-0.5 font-mono text-[11px] text-[#F4F1EA]">
+                *.workers.dev
+              </code>{' '}
+              base URL (do not add{' '}
+              <code className="rounded-[4px] bg-[#1C1B18] px-1.5 py-0.5 font-mono text-[11px] text-[#F4F1EA]">
+                /search
+              </code>{' '}
+              or{' '}
+              <code className="rounded-[4px] bg-[#1C1B18] px-1.5 py-0.5 font-mono text-[11px] text-[#F4F1EA]">
+                /stream
+              </code>
+              ).
+            </li>
+            <li>
+              Paste below, optionally name it, press <strong className="font-medium text-[#F4F1EA]">Add</strong>, optionally <strong className="font-medium text-[#F4F1EA]">Test</strong>, and enable <strong className="font-medium text-[#F4F1EA]">&ldquo;Try my extension server first&rdquo;</strong> (automatically falls back to YouTube if there is no match).
+            </li>
+          </ol>
+          <p className="pt-1 text-[11px] text-[#6D685E]">
+            Note: This is an unofficial third-party community source; deploy and operate your own worker responsibly.
+          </p>
+        </div>
+
+        <div className="border-y border-[rgba(244,241,234,0.08)]">
+          <ToggleRow
+            label="Try my extension server first"
+            description="Query enabled extension servers for 320 kbps audio before falling back to YouTube"
+            checked={extensionConfig.preferFirst}
+            onChange={(next) => void setExtensionPreferFirst(next)}
+          />
+        </div>
+
+        <form
+          onSubmit={(e) => void handleAddExtensionServer(e)}
+          className="space-y-3"
+        >
+          <div className="grid gap-2.5 sm:grid-cols-[0.9fr_1.6fr]">
+            <input
+              type="text"
+              value={extNameInput}
+              onChange={(e) => setExtNameInput(e.target.value)}
+              placeholder="Name (optional, e.g. Personal Worker)"
+              className="min-h-[42px] w-full rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3 py-2 text-sm text-[#F4F1EA] placeholder:text-[#6D685E] outline-none focus:border-[rgba(212,175,106,0.5)]"
+            />
+            <input
+              type="url"
+              value={extUrlInput}
+              onChange={(e) => setExtUrlInput(e.target.value)}
+              placeholder="https://your-worker.username.workers.dev"
+              className="min-h-[42px] w-full rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3 py-2 text-sm text-[#F4F1EA] placeholder:text-[#6D685E] outline-none focus:border-[rgba(212,175,106,0.5)]"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="submit"
+              disabled={!inTauri || !extUrlInput.trim() || busy}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-40"
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
+              <span>Add</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!inTauri || !extUrlInput.trim() || extTesting}
+              onClick={() => void handleTestInputServer()}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[8px] border border-[rgba(244,241,234,0.1)] bg-[#1C1B18] px-4 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:opacity-40"
+            >
+              {extTesting && (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.5} />
+              )}
+              <span>Test</span>
+            </button>
+          </div>
+        </form>
+
+        {extTestResult && (
+          <div
+            className={`rounded-[8px] border px-3.5 py-2.5 text-xs ${
+              extTestResult.ok
+                ? 'border-[rgba(127,182,133,0.35)] bg-[rgba(127,182,133,0.08)] text-[#F4F1EA]'
+                : 'border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.08)] text-[#D96B6B]'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium">{extTestResult.message}</span>
+              <span className="tabular-nums text-[#A09A8E]">
+                {extTestResult.latencyMs} ms
+                {extTestResult.sampleBitrateKbps
+                  ? ` · ${extTestResult.sampleBitrateKbps} kbps`
+                  : ''}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {extensionConfig.servers.length > 0 && (
+          <ul className="space-y-2">
+            {extensionConfig.servers.map((server) => (
+              <li
+                key={server.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-[#F4F1EA]">
+                    {server.name}
+                  </p>
+                  <p className="truncate font-mono text-xs text-[#A09A8E]">
+                    {server.baseUrl}
+                  </p>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!inTauri || testingServerId === server.id}
+                    onClick={() =>
+                      void handleTestSavedServer(server.id, server.baseUrl)
+                    }
+                    className="inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-2.5 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:opacity-40"
+                  >
+                    {testingServerId === server.id && (
+                      <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.5} />
+                    )}
+                    <span>Test</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${server.name}`}
+                    disabled={!inTauri || busy}
+                    onClick={() => void removeExtensionServer(server.id)}
+                    className="flex h-8 w-8 items-center justify-center rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#131210] text-[#A09A8E] transition-colors hover:text-[#D96B6B] disabled:opacity-40"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {/* 3. Android & System Tools */}
+      <section className="space-y-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Sliders className="h-4 w-4 text-emerald-400" />
-            <h2 className="text-base font-semibold text-zinc-100">
-              Android &amp; System Tools
+            <Sliders className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
+            <h2 className="text-base font-semibold text-[#F4F1EA]">
+              System tools
             </h2>
           </div>
           {!isAndroid && (
-            <span className="rounded-full bg-zinc-800 px-2.5 py-0.5 text-[11px] text-zinc-400">
-              Desktop Mode
+            <span className="rounded-[4px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-2 py-0.5 text-[11px] text-[#A09A8E]">
+              Desktop mode
             </span>
           )}
         </div>
 
         <div className={`grid gap-3 ${isAndroid ? 'sm:grid-cols-2' : ''}`}>
-          <div className="flex flex-col justify-between gap-3 rounded-xl border border-white/10 bg-zinc-950/60 p-3.5">
+          <div className="flex flex-col justify-between gap-3 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3.5">
             <div>
-              <p className="text-sm font-medium text-zinc-100">
-                {isAndroid ? 'System Equalizer' : 'Desktop Equalizer'}
+              <p className="text-sm font-medium text-[#F4F1EA]">
+                {isAndroid ? 'System equalizer' : 'Desktop equalizer'}
               </p>
-              <p className="mt-0.5 text-xs text-zinc-400">
+              <p className="mt-0.5 text-xs text-[#A09A8E]">
                 {isAndroid
-                  ? 'Launch Android system audio effects and equalizer.'
-                  : 'Open the 5-band live WebAudio equalizer and presets.'}
+                  ? 'Launch Android system audio effects and equalizer'
+                  : 'Open the 5-band live equalizer and presets'}
               </p>
             </div>
             <button
@@ -459,50 +698,48 @@ export function SettingsView() {
                   setEqOpen(true);
                 }
               }}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/10 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-3.5 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:cursor-not-allowed disabled:opacity-45"
             >
-              <Sliders className="h-4 w-4 text-emerald-400" />
-              <span>{isAndroid ? 'Open System Equalizer' : 'Open Equalizer'}</span>
+              <Sliders className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
+              <span>{isAndroid ? 'Open system equalizer' : 'Open equalizer'}</span>
             </button>
           </div>
 
           {isAndroid && (
-            <div className="flex flex-col justify-between gap-3 rounded-xl border border-white/10 bg-zinc-950/60 p-3.5">
+            <div className="flex flex-col justify-between gap-3 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3.5">
               <div>
-                <p className="text-sm font-medium text-zinc-100">
-                  Battery Optimization
+                <p className="text-sm font-medium text-[#F4F1EA]">
+                  Battery optimization
                 </p>
-                <p className="mt-0.5 text-xs text-zinc-400">
-                  Allow unrestricted background usage to prevent Vivo/FuntouchOS
-                  or OEM battery savers from stopping playback when the screen
-                  turns off.
+                <p className="mt-0.5 text-xs text-[#A09A8E]">
+                  Allow unrestricted background usage so Android OEM savers do not stop playback when the screen turns off.
                 </p>
               </div>
               <button
                 type="button"
                 disabled={!inTauri || busy}
                 onClick={() => void openBatteryOptimization()}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/10 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-3.5 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:cursor-not-allowed disabled:opacity-45"
               >
-                <BatteryCharging className="h-4 w-4 text-emerald-400" />
-                <span>Disable Battery Optimization</span>
+                <BatteryCharging className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
+                <span>Disable battery optimization</span>
               </button>
             </div>
           )}
         </div>
 
-        <div className="flex flex-col justify-between gap-3 rounded-xl border border-white/10 bg-zinc-950/60 p-3.5 sm:flex-row sm:items-center">
+        <div className="flex flex-col justify-between gap-3 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3.5 sm:flex-row sm:items-center">
           <div className="min-w-0">
-            <p className="text-sm font-medium text-zinc-100">
-              yt-dlp Fallback Engine
+            <p className="text-sm font-medium text-[#F4F1EA]">
+              yt-dlp fallback engine
             </p>
-            <p className="text-xs text-zinc-400">
+            <p className="text-xs text-[#A09A8E]">
               {isAndroid
-                ? 'Update the embedded Android yt-dlp extractor for reliable stream resolution.'
-                : 'Download or update the standalone yt-dlp fallback binary for reliable stream resolution.'}
+                ? 'Update the embedded Android yt-dlp extractor for reliable stream resolution'
+                : 'Download or update the standalone yt-dlp fallback binary'}
             </p>
             {ytdlpStatus && (
-              <p className="mt-1 font-mono text-xs text-emerald-300">
+              <p className="mt-1 font-mono text-xs text-[#D4AF6A]">
                 {ytdlpStatus}
               </p>
             )}
@@ -511,49 +748,51 @@ export function SettingsView() {
             type="button"
             disabled={!inTauri || busy}
             onClick={() => void updateYtDlp()}
-            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl border border-white/10 bg-zinc-900 px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-4 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:cursor-not-allowed disabled:opacity-45"
           >
-            <RefreshCw className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} />
+            <RefreshCw
+              className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`}
+              strokeWidth={1.5}
+            />
             <span>Update yt-dlp</span>
           </button>
         </div>
       </section>
 
-      {/* YouTube Music Account */}
-      <section className="space-y-4 rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
+      {/* 4. YouTube Music Account */}
+      <section className="space-y-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <KeyRound className="h-4 w-4 text-emerald-400" />
-            <h2 className="text-base font-semibold text-zinc-100">
-              YouTube Music Account
+            <KeyRound className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
+            <h2 className="text-base font-semibold text-[#F4F1EA]">
+              YouTube Music account
             </h2>
           </div>
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
+            className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2 py-0.5 text-xs font-medium ${
               hasYtmusicCookie
-                ? 'bg-emerald-500/20 text-emerald-300'
-                : 'bg-zinc-800 text-zinc-400'
+                ? 'border-[rgba(127,182,133,0.35)] bg-[rgba(127,182,133,0.1)] text-[#7FB685]'
+                : 'border-[rgba(244,241,234,0.08)] bg-[#1C1B18] text-[#A09A8E]'
             }`}
           >
-            {hasYtmusicCookie && <CheckCircle2 className="h-3.5 w-3.5" />}
+            {hasYtmusicCookie && <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.5} />}
             <span>{hasYtmusicCookie ? 'Signed in' : 'Anonymous mode'}</span>
           </span>
         </div>
 
-        <p className="text-xs text-zinc-400">
-          Sign in to fetch your personal YouTube Music playlists for offline
-          download and reduce YouTube bot-check interruptions during playback.
+        <p className="text-xs text-[#A09A8E]">
+          Sign in to fetch personal YouTube Music playlists for offline download and reduce bot-check interruptions.
         </p>
 
-        <div className="flex flex-wrap gap-2.5">
+        <div className="flex flex-wrap gap-2">
           {!hasYtmusicCookie ? (
             <button
               type="button"
               disabled={!inTauri || busy}
               onClick={() => void handleSignIn()}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-45"
+              className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-45"
             >
-              <LogIn className="h-4 w-4" />
+              <LogIn className="h-4 w-4" strokeWidth={1.5} />
               <span>Sign in to YouTube Music</span>
             </button>
           ) : (
@@ -561,19 +800,19 @@ export function SettingsView() {
               <button
                 type="button"
                 onClick={() => setActiveTab('library')}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400"
+                className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA]"
               >
-                <ListMusic className="h-4 w-4" />
-                <span>Browse YouTube Playlists</span>
+                <ListMusic className="h-4 w-4" strokeWidth={1.5} />
+                <span>Browse YouTube playlists</span>
               </button>
               <button
                 type="button"
                 disabled={!inTauri || busy}
                 onClick={() => void handleClearCookie()}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 transition hover:bg-red-500/20 disabled:opacity-40"
+                className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-[8px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-2 text-xs font-medium text-[#D96B6B] transition-colors hover:bg-[rgba(217,107,107,0.18)] disabled:opacity-40"
               >
-                <LogOut className="h-4 w-4" />
-                <span>Sign Out</span>
+                <LogOut className="h-4 w-4" strokeWidth={1.5} />
+                <span>Sign out</span>
               </button>
             </>
           )}
@@ -583,28 +822,28 @@ export function SettingsView() {
           onSubmit={(e) => void handleSaveCookie(e)}
           className="space-y-2"
         >
-          <p className="text-[11px] font-medium text-zinc-500">
+          <p className="text-[11px] font-medium text-[#6D685E]">
             Or paste Cookie header manually
           </p>
-          <div className="flex flex-col gap-2.5 sm:flex-row">
+          <div className="flex flex-col gap-2 sm:flex-row">
             <div className="relative flex-1">
               <input
                 type={showCookie ? 'text' : 'password'}
                 value={cookieInput}
                 onChange={(e) => setCookieInput(e.target.value)}
-                placeholder="Paste YouTube Music Cookie header..."
-                className="min-h-[44px] w-full rounded-xl border border-white/10 bg-zinc-950 py-2 pl-3.5 pr-11 text-sm text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-emerald-500/60"
+                placeholder="Paste YouTube Music Cookie header"
+                className="min-h-[42px] w-full rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] py-2 pl-3.5 pr-11 text-sm text-[#F4F1EA] placeholder:text-[#6D685E] outline-none focus:border-[rgba(212,175,106,0.5)]"
               />
               <button
                 type="button"
                 aria-label={showCookie ? 'Hide cookie' : 'Show cookie'}
                 onClick={() => setShowCookie((prev) => !prev)}
-                className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-[6px] text-[#A09A8E] hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
               >
                 {showCookie ? (
-                  <EyeOff className="h-4 w-4" />
+                  <EyeOff className="h-4 w-4" strokeWidth={1.5} />
                 ) : (
-                  <Eye className="h-4 w-4" />
+                  <Eye className="h-4 w-4" strokeWidth={1.5} />
                 )}
               </button>
             </div>
@@ -612,9 +851,9 @@ export function SettingsView() {
             <button
               type="submit"
               disabled={!inTauri || !cookieInput.trim() || busy}
-              className="min-h-[44px] rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
+              className="min-h-[42px] rounded-[8px] border border-[rgba(244,241,234,0.1)] bg-[#1C1B18] px-4 py-2 text-xs font-semibold text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:opacity-40"
             >
-              Save Cookie
+              Save cookie
             </button>
 
             {hasYtmusicCookie && (
@@ -622,205 +861,37 @@ export function SettingsView() {
                 type="button"
                 disabled={!inTauri || busy}
                 onClick={() => void handleClearCookie()}
-                className="min-h-[44px] rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 transition hover:bg-red-500/20 disabled:opacity-40"
+                className="min-h-[42px] rounded-[8px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-2 text-xs font-medium text-[#D96B6B] transition-colors hover:bg-[rgba(217,107,107,0.18)] disabled:opacity-40"
               >
-                Clear Cookie
+                Clear cookie
               </button>
             )}
           </div>
         </form>
       </section>
 
-      {/* Storage */}
-      <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
-            <HardDrive className="h-5 w-5" />
-          </div>
-          <div>
-            <h2 className="text-base font-semibold text-zinc-100">Storage</h2>
-            <p className="text-xs text-zinc-400">
-              {storageStats.downloadedTracks} downloaded ·{' '}
-              {storageStats.cachedTracks} cached ·{' '}
-              {formatBytes(storageStats.totalBytes)} used
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {confirmClearStorage ? (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  void clearAllDownloads();
-                  setConfirmClearStorage(false);
-                }}
-                className="min-h-[44px] rounded-xl bg-red-500 px-4 py-2 text-xs font-semibold text-white transition hover:bg-red-400"
-              >
-                Confirm Delete All
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmClearStorage(false)}
-                className="min-h-[44px] rounded-xl border border-white/10 bg-zinc-800 px-3.5 py-2 text-xs text-zinc-200"
-              >
-                Cancel
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              disabled={storageStats.totalBytes === 0 && storageStats.downloadedTracks === 0}
-              onClick={() => setConfirmClearStorage(true)}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 transition hover:bg-red-500/20 disabled:opacity-40"
-            >
-              <Trash2 className="h-4 w-4" />
-              <span>Clear All Downloads</span>
-            </button>
-          )}
-        </div>
-      </section>
-
-      {/* Library Backup & Restore (JSON) */}
-      <section className="space-y-4 rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
+      {/* 5. Cloud Sync (Private GitHub Gist) */}
+      <section className="space-y-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
-              {offlineMode ? (
-                <WifiOff className="h-5 w-5" />
-              ) : (
-                <FileJson className="h-5 w-5" />
-              )}
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] text-[#D4AF6A]">
+              <Cloud className="h-5 w-5" strokeWidth={1.5} />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-zinc-100">
-                Playlists &amp; Likes Backup
+              <h2 className="text-base font-semibold text-[#F4F1EA]">
+                Cloud sync across devices
               </h2>
-              <p className="text-xs text-zinc-400">
-                Export or restore local playlists and liked songs as JSON across devices or fresh installs.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={!inTauri || backupBusy || importingFolder}
-              onClick={() => void handleImportAudioFolder()}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-40"
-            >
-              <FolderPlus className="h-4 w-4" />
-              <span>
-                {importingFolder ? 'Importing Folder...' : 'Import Audio Folder'}
-              </span>
-            </button>
-            <button
-              type="button"
-              disabled={!inTauri || backupBusy}
-              onClick={() => void handleExportBackup()}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
-            >
-              <Download className="h-4 w-4" />
-              <span>Export JSON</span>
-            </button>
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json,application/json"
-              onChange={(e) => void handleImportFile(e)}
-              className="hidden"
-            />
-            <button
-              type="button"
-              disabled={!inTauri || backupBusy}
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-zinc-950 px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-40"
-            >
-              <Upload className="h-4 w-4" />
-              <span>Import File</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowImportPaste((prev) => !prev)}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-zinc-950 px-3.5 py-2 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800"
-            >
-              <span>{showImportPaste ? 'Hide Paste' : 'Paste JSON'}</span>
-            </button>
-          </div>
-        </div>
-
-        {showImportPaste && (
-          <div className="space-y-2 rounded-xl border border-white/10 bg-zinc-950 p-3">
-            <textarea
-              value={importJsonInput}
-              onChange={(e) => setImportJsonInput(e.target.value)}
-              rows={5}
-              placeholder="Paste exported AGMusic backup JSON here..."
-              className="w-full rounded-lg border border-white/10 bg-zinc-900 p-2.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-emerald-500/60"
-            />
-            <div className="flex justify-end">
-              <button
-                type="button"
-                disabled={!inTauri || backupBusy || !importJsonInput.trim()}
-                onClick={() => void runImportBackup(importJsonInput)}
-                className="min-h-[40px] rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
-              >
-                Import Pasted Backup
-              </button>
-            </div>
-          </div>
-        )}
-
-        {backupJsonPreview && (
-          <div className="space-y-2 rounded-xl border border-white/10 bg-zinc-950 p-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-zinc-300">
-                Exported Backup JSON (copied to clipboard)
-              </span>
-              <button
-                type="button"
-                onClick={() => setBackupJsonPreview(null)}
-                className="text-xs text-zinc-400 hover:text-zinc-200"
-              >
-                Close
-              </button>
-            </div>
-            <textarea
-              readOnly
-              value={backupJsonPreview}
-              rows={4}
-              onFocus={(e) => e.currentTarget.select()}
-              className="w-full rounded-lg border border-white/10 bg-zinc-900 p-2 font-mono text-[11px] text-zinc-300 outline-none"
-            />
-          </div>
-        )}
-      </section>
-
-      {/* Cloud Sync (Private GitHub Gist) */}
-      <section className="space-y-4 rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
-              <Cloud className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-semibold text-zinc-100">
-                Cloud Sync across Devices
-              </h2>
-              <p className="text-xs text-zinc-400">
-                Sync playlists, liked songs, and downloaded tracks across your phone and laptops using a private GitHub Gist on your own account.
+              <p className="text-xs text-[#A09A8E]">
+                Sync playlists, liked songs, settings, extension servers, and downloads via private GitHub Gist
               </p>
             </div>
           </div>
 
           <span
-            className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
+            className={`rounded-[4px] border px-2.5 py-1 text-[11px] font-medium ${
               syncStatus.configured
-                ? 'border border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
-                : 'border border-white/10 bg-zinc-950 text-zinc-400'
+                ? 'border-[rgba(127,182,133,0.35)] bg-[rgba(127,182,133,0.1)] text-[#7FB685]'
+                : 'border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] text-[#A09A8E]'
             }`}
           >
             {syncStatus.configured
@@ -831,7 +902,7 @@ export function SettingsView() {
 
         {syncStatus.configured ? (
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-zinc-950/70 px-3.5 py-2.5 text-xs text-zinc-300">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2.5 text-xs tabular-nums text-[#A09A8E]">
               <span>
                 {syncStatus.syncedPlaylistsCount} playlists ·{' '}
                 {syncStatus.syncedDownloadsCount} synced downloads
@@ -840,12 +911,12 @@ export function SettingsView() {
                   : ''}
               </span>
               {syncStatus.lastError && (
-                <span className="text-amber-300">{syncStatus.lastError}</span>
+                <span className="text-[#D4A359]">{syncStatus.lastError}</span>
               )}
             </div>
 
             <div className="grid gap-2.5 sm:grid-cols-2">
-              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-zinc-950/50 px-3.5 py-2.5 text-xs text-zinc-200">
+              <label className="flex cursor-pointer items-center justify-between rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2.5 text-xs text-[#F4F1EA]">
                 <span>Auto-download synced tracks</span>
                 <input
                   type="checkbox"
@@ -856,11 +927,11 @@ export function SettingsView() {
                       syncStatus.wifiOnlyDownloads,
                     )
                   }
-                  className="h-4 w-4 accent-emerald-500"
+                  className="h-4 w-4 accent-[#D4AF6A]"
                 />
               </label>
 
-              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-zinc-950/50 px-3.5 py-2.5 text-xs text-zinc-200">
+              <label className="flex cursor-pointer items-center justify-between rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2.5 text-xs text-[#F4F1EA]">
                 <span>Download over Wi-Fi only</span>
                 <input
                   type="checkbox"
@@ -872,7 +943,7 @@ export function SettingsView() {
                       e.target.checked,
                     )
                   }
-                  className="h-4 w-4 accent-emerald-500 disabled:opacity-40"
+                  className="h-4 w-4 accent-[#D4AF6A] disabled:opacity-40"
                 />
               </label>
             </div>
@@ -889,21 +960,21 @@ export function SettingsView() {
                     );
                   }
                 }}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-45"
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-45"
               >
                 {syncing ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} />
                 ) : (
-                  <RefreshCw className="h-4 w-4" />
+                  <RefreshCw className="h-4 w-4" strokeWidth={1.5} />
                 )}
-                <span>{syncing ? 'Syncing...' : 'Sync Now'}</span>
+                <span>{syncing ? 'Syncing' : 'Sync now'}</span>
               </button>
 
               <button
                 type="button"
                 disabled={!inTauri || syncing}
                 onClick={() => void disconnectSync()}
-                className="min-h-[44px] rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 transition hover:bg-red-500/20 disabled:opacity-45"
+                className="min-h-[40px] rounded-[8px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-2 text-xs font-medium text-[#D96B6B] transition-colors hover:bg-[rgba(217,107,107,0.18)] disabled:opacity-45"
               >
                 Disconnect
               </button>
@@ -932,7 +1003,7 @@ export function SettingsView() {
                   type="button"
                   onClick={async () => {
                     const githubTokenUrl =
-                      'https://github.com/settings/tokens/new?scopes=gist&description=AGMusic+Cloud+Sync';
+                      'https://github.com/settings/tokens/new?scopes=gist&description=Vesper+Cloud+Sync';
                     if (inTauri) {
                       try {
                         await openExternalUrl(githubTokenUrl);
@@ -943,52 +1014,52 @@ export function SettingsView() {
                     }
                     window.open(githubTokenUrl, '_blank', 'noopener,noreferrer');
                   }}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/25"
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[8px] border border-[rgba(212,175,106,0.36)] bg-[#1C1B18] px-3 py-1.5 text-xs font-medium text-[#D4AF6A] transition-colors hover:bg-[#24221E]"
                 >
-                  <span>Open GitHub Token Page (Browser)</span>
-                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>Open GitHub token page</span>
+                  <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.5} />
                 </button>
 
                 <button
                   type="button"
                   onClick={() => {
                     const githubTokenUrl =
-                      'https://github.com/settings/tokens/new?scopes=gist&description=AGMusic+Cloud+Sync';
+                      'https://github.com/settings/tokens/new?scopes=gist&description=Vesper+Cloud+Sync';
                     void navigator.clipboard
                       ?.writeText(githubTokenUrl)
-                      .then(() => showToast('GitHub token URL copied to clipboard'))
+                      .then(() => showToast('GitHub token URL copied'))
                       .catch(() => {});
                   }}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/10 bg-zinc-950 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800"
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3 py-1.5 text-xs font-medium text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
                 >
-                  <Copy className="h-3.5 w-3.5" />
-                  <span>Copy Link</span>
+                  <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <span>Copy link</span>
                 </button>
               </div>
-              <span className="text-[11px] text-zinc-500">
-                Opens your default browser (Google Sign-In &amp; Passkeys supported) · paste same token on each device
+              <span className="text-[11px] text-[#6D685E]">
+                Paste the same token on each device
               </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="relative min-w-[240px] flex-1">
+              <div className="relative min-w-[220px] flex-1">
                 <input
                   type={showSyncToken ? 'text' : 'password'}
                   value={syncTokenInput}
                   onChange={(e) => setSyncTokenInput(e.target.value)}
                   placeholder="Paste GitHub Personal Access Token (ghp_...)"
-                  className="min-h-[44px] w-full rounded-xl border border-white/10 bg-zinc-950 py-2 pl-3.5 pr-11 text-sm text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-emerald-500/60"
+                  className="min-h-[42px] w-full rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] py-2 pl-3.5 pr-11 text-sm text-[#F4F1EA] placeholder:text-[#6D685E] outline-none focus:border-[rgba(212,175,106,0.5)]"
                 />
                 <button
                   type="button"
                   aria-label={showSyncToken ? 'Hide token' : 'Show token'}
                   onClick={() => setShowSyncToken((prev) => !prev)}
-                  className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                  className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-[6px] text-[#A09A8E] hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
                 >
                   {showSyncToken ? (
-                    <EyeOff className="h-4 w-4" />
+                    <EyeOff className="h-4 w-4" strokeWidth={1.5} />
                   ) : (
-                    <Eye className="h-4 w-4" />
+                    <Eye className="h-4 w-4" strokeWidth={1.5} />
                   )}
                 </button>
               </div>
@@ -996,27 +1067,195 @@ export function SettingsView() {
               <button
                 type="submit"
                 disabled={!inTauri || !syncTokenInput.trim() || syncing}
-                className="min-h-[44px] rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
+                className="min-h-[42px] rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-40"
               >
-                {syncing ? 'Connecting...' : 'Connect & Sync'}
+                {syncing ? 'Connecting' : 'Connect & sync'}
               </button>
             </div>
           </form>
         )}
       </section>
 
-      {/* App Updates */}
-      <section className="space-y-3 rounded-2xl border border-white/10 bg-zinc-900/60 p-4 md:p-5">
+      {/* 6. Storage */}
+      <section className="flex flex-wrap items-center justify-between gap-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] text-[#D4AF6A]">
+            <HardDrive className="h-5 w-5" strokeWidth={1.5} />
+          </div>
+          <div>
+            <h2 className="text-base font-semibold text-[#F4F1EA]">Storage</h2>
+            <p className="text-xs tabular-nums text-[#A09A8E]">
+              {storageStats.downloadedTracks} downloaded ·{' '}
+              {storageStats.cachedTracks} cached ·{' '}
+              {formatBytes(storageStats.totalBytes)} used
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {confirmClearStorage ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  void clearAllDownloads();
+                  setConfirmClearStorage(false);
+                }}
+                className="min-h-[40px] rounded-[8px] bg-[#D96B6B] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:opacity-90"
+              >
+                Confirm delete all
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmClearStorage(false)}
+                className="min-h-[40px] rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-3.5 py-2 text-xs text-[#F4F1EA]"
+              >
+                Cancel
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={storageStats.totalBytes === 0 && storageStats.downloadedTracks === 0}
+              onClick={() => setConfirmClearStorage(true)}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-2 text-xs font-medium text-[#D96B6B] transition-colors hover:bg-[rgba(217,107,107,0.18)] disabled:opacity-40"
+            >
+              <Trash2 className="h-4 w-4" strokeWidth={1.5} />
+              <span>Clear all downloads</span>
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* 7. Library Backup & Restore (JSON) */}
+      <section className="space-y-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
-              <ArrowUpCircle className="h-5 w-5" />
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] text-[#D4AF6A]">
+              {offlineMode ? (
+                <WifiOff className="h-5 w-5" strokeWidth={1.5} />
+              ) : (
+                <FileJson className="h-5 w-5" strokeWidth={1.5} />
+              )}
             </div>
             <div>
-              <h2 className="text-base font-semibold text-zinc-100">
-                App Updates
+              <h2 className="text-base font-semibold text-[#F4F1EA]">
+                Playlists &amp; likes backup
               </h2>
-              <p className="text-xs text-zinc-400">
+              <p className="text-xs text-[#A09A8E]">
+                Export or restore local playlists and liked songs as JSON across devices
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={!inTauri || backupBusy || importingFolder}
+              onClick={() => void handleImportAudioFolder()}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(212,175,106,0.36)] bg-[#1C1B18] px-3.5 py-2 text-xs font-medium text-[#D4AF6A] transition-colors hover:bg-[#24221E] disabled:opacity-40"
+            >
+              <FolderPlus className="h-4 w-4" strokeWidth={1.5} />
+              <span>
+                {importingFolder ? 'Importing folder' : 'Import audio folder'}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={!inTauri || backupBusy}
+              onClick={() => void handleExportBackup()}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-40"
+            >
+              <Download className="h-4 w-4" strokeWidth={1.5} />
+              <span>Export JSON</span>
+            </button>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={(e) => void handleImportFile(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={!inTauri || backupBusy}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18] disabled:opacity-40"
+            >
+              <Upload className="h-4 w-4" strokeWidth={1.5} />
+              <span>Import file</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowImportPaste((prev) => !prev)}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2 text-xs font-medium text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
+            >
+              <span>{showImportPaste ? 'Hide paste' : 'Paste JSON'}</span>
+            </button>
+          </div>
+        </div>
+
+        {showImportPaste && (
+          <div className="space-y-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3">
+            <textarea
+              value={importJsonInput}
+              onChange={(e) => setImportJsonInput(e.target.value)}
+              rows={5}
+              placeholder="Paste exported Vesper backup JSON"
+              className="w-full rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2.5 font-mono text-xs text-[#F4F1EA] placeholder:text-[#6D685E] outline-none focus:border-[rgba(212,175,106,0.5)]"
+            />
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={!inTauri || backupBusy || !importJsonInput.trim()}
+                onClick={() => void runImportBackup(importJsonInput)}
+                className="min-h-[38px] rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-40"
+              >
+                Import pasted backup
+              </button>
+            </div>
+          </div>
+        )}
+
+        {backupJsonPreview && (
+          <div className="space-y-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-[#A09A8E]">
+                Exported backup JSON (copied to clipboard)
+              </span>
+              <button
+                type="button"
+                onClick={() => setBackupJsonPreview(null)}
+                className="text-xs text-[#A09A8E] hover:text-[#F4F1EA]"
+              >
+                Close
+              </button>
+            </div>
+            <textarea
+              readOnly
+              value={backupJsonPreview}
+              rows={4}
+              onFocus={(e) => e.currentTarget.select()}
+              className="w-full rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2 font-mono text-[11px] text-[#A09A8E] outline-none"
+            />
+          </div>
+        )}
+      </section>
+
+      {/* 8. App Updates */}
+      <section className="space-y-3 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] text-[#D4AF6A]">
+              <ArrowUpCircle className="h-5 w-5" strokeWidth={1.5} />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-[#F4F1EA]">
+                App updates
+              </h2>
+              <p className="text-xs tabular-nums text-[#A09A8E]">
                 Current: v{updateInfo?.currentVersion ?? '0.1.0'} ·{' '}
                 {updateStatusMessage ??
                   'Automatic updates across Android, Linux, and Windows'}
@@ -1029,15 +1268,15 @@ export function SettingsView() {
               type="button"
               disabled={!inTauri || updateChecking || updateInstalling}
               onClick={() => void checkForUpdates(false)}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-zinc-950 px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-45"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18] disabled:opacity-45"
             >
               {updateChecking ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} />
               ) : (
-                <RefreshCw className="h-4 w-4" />
+                <RefreshCw className="h-4 w-4" strokeWidth={1.5} />
               )}
               <span>
-                {updateChecking ? 'Checking...' : 'Check for Updates'}
+                {updateChecking ? 'Checking' : 'Check for updates'}
               </span>
             </button>
 
@@ -1046,16 +1285,16 @@ export function SettingsView() {
                 type="button"
                 disabled={!inTauri || updateInstalling}
                 onClick={() => void installUpdate()}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-45"
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-45"
               >
                 {updateInstalling ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} />
                 ) : (
-                  <Download className="h-4 w-4" />
+                  <Download className="h-4 w-4" strokeWidth={1.5} />
                 )}
                 <span>
                   {updateInstalling
-                    ? 'Installing...'
+                    ? 'Installing'
                     : `Install v${updateInfo.latestVersion ?? 'latest'}`}
                 </span>
               </button>
@@ -1064,14 +1303,14 @@ export function SettingsView() {
         </div>
 
         {updateInfo?.available && updateInfo.notes && (
-          <div className="rounded-xl border border-emerald-500/20 bg-zinc-950/70 p-3 text-xs text-zinc-300 whitespace-pre-wrap">
+          <div className="whitespace-pre-wrap rounded-[8px] border border-[rgba(212,175,106,0.28)] bg-[#0E0D0B] p-3 text-xs text-[#A09A8E]">
             {updateInfo.notes}
           </div>
         )}
       </section>
 
-      {/* Embedded Plugins Manager */}
-      <section className="rounded-2xl border border-white/10 bg-zinc-900/40">
+      {/* 9. Embedded Plugins Manager */}
+      <section className="rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210]">
         <PluginsView />
       </section>
 

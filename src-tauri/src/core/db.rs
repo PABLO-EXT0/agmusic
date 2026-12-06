@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
@@ -143,6 +144,27 @@ pub struct SyncedDownload {
     pub track: Track,
     pub updated_at: i64,
 }
+
+/// Cloud-sync representation of a user setting with its last-updated timestamp for LWW comparison.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncedSetting {
+    pub value: String,
+    pub updated_at: i64,
+}
+
+/// User setting keys eligible for bidirectional Cloud Sync (excludes per-device `cloud_sync_*` keys).
+pub const SYNCABLE_SETTING_KEYS: &[&str] = &[
+    "wifi_quality",
+    "cellular_quality",
+    "download_quality",
+    "autoplay",
+    "normalization",
+    "playback_speed",
+    "offline_mode",
+    "extension_servers",
+    "extension_prefer_first",
+];
 
 const SETTING_SYNC_DELETED_PLAYLISTS: &str = "cloud_sync_deleted_playlists";
 const SETTING_SYNC_DELETED_DOWNLOADS: &str = "cloud_sync_deleted_downloads";
@@ -428,6 +450,61 @@ impl Database {
         let conn = self.lock_conn()?;
         conn.execute("DELETE FROM settings WHERE key = ?1", params![key])?;
         Ok(())
+    }
+
+    /// Returns all syncable user settings with timestamps (excluding local/per-device `cloud_sync_*` keys).
+    pub fn list_syncable_settings(&self) -> AppResult<HashMap<String, SyncedSetting>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare("SELECT key, value, updated_at FROM settings")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?;
+        let mut map = HashMap::new();
+        for row in rows {
+            let (key, value, updated_at) = row?;
+            if SYNCABLE_SETTING_KEYS.contains(&key.as_str()) {
+                map.insert(key, SyncedSetting { value, updated_at });
+            }
+        }
+        Ok(map)
+    }
+
+    /// Applies a cloud-synced setting when `key` is syncable and `updated_at` is newer than local state.
+    pub fn upsert_sync_setting(
+        &self,
+        key: &str,
+        value: &str,
+        updated_at: i64,
+    ) -> AppResult<bool> {
+        if !SYNCABLE_SETTING_KEYS.contains(&key) {
+            return Ok(false);
+        }
+        let conn = self.lock_conn()?;
+        let existing: Option<(String, i64)> = conn
+            .query_row(
+                "SELECT value, updated_at FROM settings WHERE key = ?1",
+                params![key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some((cur_val, cur_ts)) = existing {
+            if cur_ts > updated_at || (cur_ts == updated_at && cur_val == value) {
+                return Ok(false);
+            }
+        }
+        conn.execute(
+            "INSERT INTO settings (key, value, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET
+                 value = excluded.value,
+                 updated_at = excluded.updated_at",
+            params![key, value, updated_at],
+        )?;
+        Ok(true)
     }
 
     /// Returns whether a plugin is persisted as enabled, or `None` if never configured.
@@ -2506,6 +2583,24 @@ mod tests {
         assert_eq!(db.get_setting("theme").unwrap().as_deref(), Some("light"));
 
         assert!(db.set_setting("   ", "val").is_err());
+
+        db.set_setting("autoplay", "false").unwrap();
+        db.set_setting("cloud_sync_gist_id", "gist-123").unwrap();
+        let syncable = db.list_syncable_settings().unwrap();
+        assert_eq!(syncable.len(), 1);
+        assert_eq!(syncable["autoplay"].value, "false");
+        assert!(!syncable.contains_key("cloud_sync_gist_id"));
+
+        // Older timestamp does not overwrite, newer timestamp updates, non-syncable key ignored
+        let cur_ts = syncable["autoplay"].updated_at;
+        assert!(!db.upsert_sync_setting("autoplay", "true", cur_ts - 10).unwrap());
+        assert!(db.upsert_sync_setting("autoplay", "true", cur_ts + 10).unwrap());
+        assert_eq!(db.get_setting("autoplay").unwrap().as_deref(), Some("true"));
+        assert!(!db.upsert_sync_setting("cloud_sync_gist_id", "hacked", cur_ts + 100).unwrap());
+        assert_eq!(
+            db.get_setting("cloud_sync_gist_id").unwrap().as_deref(),
+            Some("gist-123")
+        );
     }
 
     #[test]

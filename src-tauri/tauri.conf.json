@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "AGMusic",
+  "productName": "Vesper",
   "version": "0.1.0",
   "identifier": "com.agmusic.app",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "AGMusic",
+        "title": "Vesper",
         "width": 1280,
         "height": 800,
         "minWidth": 360,

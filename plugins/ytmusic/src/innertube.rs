@@ -9,6 +9,7 @@ use agmusic_plugin_api::{
 };
 use chrono::Utc;
 use reqwest::{Client, RequestBuilder};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::RwLock;
 use tracing::{debug, warn};
@@ -84,12 +85,34 @@ const PLAYER_CLIENTS: &[PlayerClientProfile] = &[
     },
 ];
 
+/// Resolved direct H.264/MP4 video stream URL and playback metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoStream {
+    pub url: String,
+    pub mime_type: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub headers: HashMap<String, String>,
+}
+
 /// Parsed audio-only candidate from InnerTube `streamingData.adaptiveFormats`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AdaptiveAudioFormat {
     pub url: String,
     pub mime_type: String,
     pub bitrate_bps: u32,
+}
+
+/// Parsed video candidate from InnerTube `streamingData.adaptiveFormats` or `streamingData.formats`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VideoFormatCandidate {
+    pub url: String,
+    pub mime_type: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub bitrate_bps: u32,
+    pub itag: Option<u64>,
 }
 
 /// Pure Rust InnerTube HTTP client for YouTube Music catalog and audio stream resolution.
@@ -455,6 +478,97 @@ impl InnerTubeClient {
         }
     }
 
+    /// Resolves a direct H.264 MP4 video stream URL for `video_id` via InnerTube player clients,
+    /// falling back to anonymous requests or `yt-dlp` on desktop when needed.
+    pub(crate) async fn resolve_video_stream(&self, video_id: &str) -> PluginResult<VideoStream> {
+        let cookie = self.cookie.read().await.clone();
+        let cached_vd = self.visitor_data.read().await.clone();
+
+        let (mut stream_res, fresh_vd) = race_player_clients_with(
+            &self.http,
+            video_id,
+            cached_vd.clone(),
+            cookie.as_deref(),
+            |http_c, vid, profile, vd, ck| async move {
+                fetch_profile_video_stream(&http_c, &vid, profile, vd.as_deref(), ck.as_deref())
+                    .await
+            },
+        )
+        .await;
+
+        if stream_res.is_err() && cookie.is_some() {
+            warn!(video_id, "authenticated InnerTube video clients failed; retrying anonymously");
+            let (anon_res, anon_vd) = race_player_clients_with(
+                &self.http,
+                video_id,
+                None,
+                None,
+                |http_c, vid, profile, vd, ck| async move {
+                    fetch_profile_video_stream(&http_c, &vid, profile, vd.as_deref(), ck.as_deref())
+                        .await
+                },
+            )
+            .await;
+            if anon_res.is_ok() {
+                stream_res = anon_res;
+            }
+            if let Some(vd) = anon_vd {
+                *self.visitor_data.write().await = Some(vd);
+            }
+        } else if let Some(vd) = fresh_vd {
+            if cached_vd.is_none() {
+                *self.visitor_data.write().await = Some(vd);
+            }
+        }
+
+        match stream_res {
+            Ok(stream) => Ok(stream),
+            Err(err) => {
+                warn!(video_id, error = %err, "all InnerTube video player clients failed");
+                *self.visitor_data.write().await = None;
+
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                {
+                    debug!(video_id, "attempting yt-dlp video fallback");
+                    match resolve_video_via_ytdlp(video_id, cookie.as_deref()).await {
+                        Ok(stream) => return Ok(stream),
+                        Err(yt_err) => {
+                            warn!(video_id, error = %yt_err, "yt-dlp video fallback failed");
+                        }
+                    }
+                }
+
+                if cookie.is_none() && cached_vd.is_some() {
+                    let (retry_res, retry_vd) = race_player_clients_with(
+                        &self.http,
+                        video_id,
+                        None,
+                        None,
+                        |http_c, vid, profile, vd, ck| async move {
+                            fetch_profile_video_stream(
+                                &http_c,
+                                &vid,
+                                profile,
+                                vd.as_deref(),
+                                ck.as_deref(),
+                            )
+                            .await
+                        },
+                    )
+                    .await;
+                    if let Some(vd) = retry_vd {
+                        *self.visitor_data.write().await = Some(vd);
+                    }
+                    if let Ok(stream) = retry_res {
+                        return Ok(stream);
+                    }
+                }
+
+                Err(err)
+            }
+        }
+    }
+
     async fn post_web_remix(&self, url: &str, body: &Value) -> PluginResult<Value> {
         let cookie = self.cookie.read().await.clone();
         let request = self
@@ -527,26 +641,48 @@ async fn race_player_clients(
     cached_visitor_data: Option<String>,
     cookie: Option<&str>,
 ) -> (PluginResult<AudioStream>, Option<String>) {
+    race_player_clients_with(
+        http,
+        video_id,
+        cached_visitor_data,
+        cookie,
+        move |http_c, vid, profile, vd, ck| async move {
+            fetch_profile_stream(&http_c, &vid, profile, quality, vd.as_deref(), ck.as_deref())
+                .await
+        },
+    )
+    .await
+}
+
+async fn race_player_clients_with<T, F, Fut>(
+    http: &Client,
+    video_id: &str,
+    cached_visitor_data: Option<String>,
+    cookie: Option<&str>,
+    fetch_fn: F,
+) -> (PluginResult<T>, Option<String>)
+where
+    T: Send + 'static,
+    F: Fn(Client, String, &'static PlayerClientProfile, Option<String>, Option<String>) -> Fut
+        + Clone
+        + Send
+        + Sync
+        + 'static,
+    Fut: Future<Output = PluginResult<T>> + Send,
+{
     let mut set = tokio::task::JoinSet::new();
     for profile in PLAYER_CLIENTS {
         let http_c = http.clone();
         let vid = video_id.to_string();
         let vd = cached_visitor_data.clone();
         let ck = cookie.map(str::to_string);
+        let f = fetch_fn.clone();
         set.spawn(async move {
             let used_vd = match vd {
                 Some(v) => Some(v),
                 None => fetch_visitor_data(&http_c, profile).await,
             };
-            let res = fetch_profile_stream(
-                &http_c,
-                &vid,
-                profile,
-                quality,
-                used_vd.as_deref(),
-                ck.as_deref(),
-            )
-            .await;
+            let res = f(http_c, vid, profile, used_vd.clone(), ck).await;
             (profile.name, res, used_vd)
         });
     }
@@ -577,10 +713,39 @@ async fn race_player_clients(
 
     (
         Err(last_err.unwrap_or_else(|| {
-            PluginError::NotFound(format!("no playable audio stream found for `{video_id}`"))
+            PluginError::NotFound(format!("no playable stream found for `{video_id}`"))
         })),
         fetched_vd,
     )
+}
+
+async fn send_player_request(
+    http: &Client,
+    video_id: &str,
+    profile: &PlayerClientProfile,
+    visitor_data: Option<&str>,
+    cookie: Option<&str>,
+) -> PluginResult<Value> {
+    let body = build_player_request_body(video_id, profile, visitor_data);
+    let mut request = http
+        .post(YOUTUBE_PLAYER_URL)
+        .header("Content-Type", "application/json")
+        .header("User-Agent", profile.user_agent)
+        .header("Origin", "https://www.youtube.com")
+        .header("X-YouTube-Client-Name", profile.client_id)
+        .header("X-YouTube-Client-Version", profile.version);
+    if let Some(vd) = visitor_data {
+        request = request.header("X-Goog-Visitor-Id", vd);
+    }
+    request = apply_cookie_auth(request, cookie, "https://www.youtube.com");
+
+    let response = request
+        .json(&body)
+        .send()
+        .await
+        .map_err(|err| PluginError::Network(format!("InnerTube player request failed: {err}")))?;
+
+    parse_http_json(response).await
 }
 
 async fn fetch_visitor_data(http: &Client, profile: &PlayerClientProfile) -> Option<String> {
@@ -632,26 +797,7 @@ async fn fetch_profile_stream(
     visitor_data: Option<&str>,
     cookie: Option<&str>,
 ) -> PluginResult<AudioStream> {
-    let body = build_player_request_body(video_id, profile, visitor_data);
-    let mut request = http
-        .post(YOUTUBE_PLAYER_URL)
-        .header("Content-Type", "application/json")
-        .header("User-Agent", profile.user_agent)
-        .header("Origin", "https://www.youtube.com")
-        .header("X-YouTube-Client-Name", profile.client_id)
-        .header("X-YouTube-Client-Version", profile.version);
-    if let Some(vd) = visitor_data {
-        request = request.header("X-Goog-Visitor-Id", vd);
-    }
-    request = apply_cookie_auth(request, cookie, "https://www.youtube.com");
-
-    let response = request
-        .json(&body)
-        .send()
-        .await
-        .map_err(|err| PluginError::Network(format!("InnerTube player request failed: {err}")))?;
-
-    let payload = parse_http_json(response).await?;
+    let payload = send_player_request(http, video_id, profile, visitor_data, cookie).await?;
     let formats = extract_adaptive_audio_formats(&payload);
     let selected = select_best_audio_format(&formats, quality).ok_or_else(|| {
         let reason = payload
@@ -677,6 +823,38 @@ async fn fetch_profile_stream(
         headers: Some(headers),
         resolver_plugin_id: PLUGIN_ID.to_string(),
         resolved_track_id: Some(video_id.to_string()),
+    })
+}
+
+async fn fetch_profile_video_stream(
+    http: &Client,
+    video_id: &str,
+    profile: &PlayerClientProfile,
+    visitor_data: Option<&str>,
+    cookie: Option<&str>,
+) -> PluginResult<VideoStream> {
+    let payload = send_player_request(http, video_id, profile, visitor_data, cookie).await?;
+    let (adaptive, progressive) = extract_video_formats(&payload);
+    let selected = select_best_video_format(&adaptive, &progressive).ok_or_else(|| {
+        let reason = payload
+            .pointer("/playabilityStatus/reason")
+            .and_then(Value::as_str)
+            .unwrap_or("no direct H.264 MP4 video stream");
+        PluginError::NotFound(format!(
+            "client `{}` returned no direct video stream for `{video_id}`: {reason}",
+            profile.name
+        ))
+    })?;
+
+    let mut headers = HashMap::new();
+    headers.insert("User-Agent".to_string(), profile.user_agent.to_string());
+
+    Ok(VideoStream {
+        url: selected.url.clone(),
+        mime_type: selected.mime_type.clone(),
+        width: selected.width,
+        height: selected.height,
+        headers,
     })
 }
 
@@ -986,30 +1164,6 @@ pub(crate) fn select_best_audio_format(
         return None;
     }
 
-    #[cfg(all(not(target_os = "android"), not(test)))]
-    {
-        let mp4_formats: Vec<AdaptiveAudioFormat> = formats
-            .iter()
-            .filter(|f| f.mime_type.to_ascii_lowercase().starts_with("audio/mp4"))
-            .cloned()
-            .collect();
-        if !mp4_formats.is_empty() {
-            if let Some(best_mp4) = select_best_audio_format_inner(&mp4_formats, quality) {
-                return formats
-                    .iter()
-                    .find(|f| f.url == best_mp4.url && f.bitrate_bps == best_mp4.bitrate_bps);
-            }
-        }
-    }
-
-    select_best_audio_format_inner(formats, quality)
-}
-
-fn select_best_audio_format_inner(
-    formats: &[AdaptiveAudioFormat],
-    quality: StreamQuality,
-) -> Option<&AdaptiveAudioFormat> {
-
     match quality {
         StreamQuality::Low => {
             let within_cap = formats
@@ -1049,12 +1203,131 @@ fn select_best_audio_format_inner(
     }
 }
 
+/// Extracts direct-URL `video/mp4` candidates from `streamingData.adaptiveFormats` and `streamingData.formats`.
+pub(crate) fn extract_video_formats(
+    payload: &Value,
+) -> (Vec<VideoFormatCandidate>, Vec<VideoFormatCandidate>) {
+    let parse_list = |pointer: &str| -> Vec<VideoFormatCandidate> {
+        let Some(entries) = payload.pointer(pointer).and_then(Value::as_array) else {
+            return Vec::new();
+        };
+        entries
+            .iter()
+            .filter_map(|entry| {
+                let mime_type = entry.get("mimeType").and_then(Value::as_str)?.trim();
+                if !mime_type.to_ascii_lowercase().starts_with("video/mp4") {
+                    return None;
+                }
+                let url = entry
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|u| !u.is_empty())?;
+                let width = entry
+                    .get("width")
+                    .and_then(Value::as_u64)
+                    .and_then(|v| u32::try_from(v).ok());
+                let height = entry
+                    .get("height")
+                    .and_then(Value::as_u64)
+                    .and_then(|v| u32::try_from(v).ok());
+                let bitrate_bps = entry
+                    .get("bitrate")
+                    .and_then(Value::as_u64)
+                    .or_else(|| entry.get("averageBitrate").and_then(Value::as_u64))
+                    .unwrap_or(0)
+                    .min(u32::MAX as u64) as u32;
+                let itag = entry.get("itag").and_then(Value::as_u64);
+                Some(VideoFormatCandidate {
+                    url: url.to_string(),
+                    mime_type: mime_type.to_string(),
+                    width,
+                    height,
+                    bitrate_bps,
+                    itag,
+                })
+            })
+            .collect()
+    };
+
+    (
+        parse_list("/streamingData/adaptiveFormats"),
+        parse_list("/streamingData/formats"),
+    )
+}
+
+fn is_avc1_mime(mime_type: &str) -> bool {
+    mime_type.to_ascii_lowercase().contains("avc1")
+}
+
+/// Picks the best H.264 MP4 stream (`avc1`, `<= 720p` highest resolution), falling back to
+/// progressive `formats` (`itag 22` / `18`) or remaining `video/mp4` entries.
+pub(crate) fn select_best_video_format<'a>(
+    adaptive: &'a [VideoFormatCandidate],
+    progressive: &'a [VideoFormatCandidate],
+) -> Option<&'a VideoFormatCandidate> {
+    let mp4_adaptive = adaptive
+        .iter()
+        .filter(|f| f.mime_type.to_ascii_lowercase().starts_with("video/mp4"));
+
+    // 1. Prefer H.264 (avc1) adaptive MP4 <= 720p, highest resolution
+    if let Some(best) = mp4_adaptive
+        .clone()
+        .filter(|f| is_avc1_mime(&f.mime_type) && f.height.is_some_and(|h| h <= 720))
+        .max_by_key(|f| (f.height.unwrap_or(0), f.width.unwrap_or(0), f.bitrate_bps))
+    {
+        return Some(best);
+    }
+
+    // 2. Fallback to progressive formats (itag 22 = 720p, itag 18 = 360p)
+    let mp4_progressive = progressive
+        .iter()
+        .filter(|f| f.mime_type.to_ascii_lowercase().starts_with("video/mp4"));
+    if let Some(best_prog) = mp4_progressive
+        .clone()
+        .filter(|f| matches!(f.itag, Some(18) | Some(22)) || is_avc1_mime(&f.mime_type))
+        .max_by_key(|f| {
+            let preferred_itag = u8::from(matches!(f.itag, Some(18) | Some(22)));
+            let under_720 = u8::from(f.height.is_some_and(|h| h <= 720));
+            (
+                preferred_itag,
+                under_720,
+                f.height.unwrap_or(0),
+                f.bitrate_bps,
+            )
+        })
+    {
+        return Some(best_prog);
+    }
+
+    // 3. Any adaptive avc1 (>720p if no <=720p or progressive available), preferring smallest >720p
+    if let Some(best_hi_avc) = mp4_adaptive
+        .clone()
+        .filter(|f| is_avc1_mime(&f.mime_type))
+        .min_by_key(|f| (f.height.unwrap_or(u32::MAX), std::cmp::Reverse(f.bitrate_bps)))
+    {
+        return Some(best_hi_avc);
+    }
+
+    // 4. Any remaining video/mp4 (e.g. progressive without avc1 tag, or non-avc1 adaptive <=720p)
+    mp4_progressive
+        .max_by_key(|f| (f.height.unwrap_or(0), f.bitrate_bps))
+        .or_else(|| {
+            mp4_adaptive
+                .filter(|f| f.height.is_some_and(|h| h <= 720))
+                .max_by_key(|f| (f.height.unwrap_or(0), f.bitrate_bps))
+        })
+}
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-async fn resolve_via_ytdlp(video_id: &str, cookie: Option<&str>) -> PluginResult<AudioStream> {
-    let watch_url = format!("https://music.youtube.com/watch?v={video_id}");
+async fn run_ytdlp_json(
+    watch_url: String,
+    format_selector: &str,
+    cookie: Option<&str>,
+) -> PluginResult<String> {
     let mut args = vec![
         "-f".to_string(),
-        "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best".to_string(),
+        format_selector.to_string(),
         "-j".to_string(),
         "--no-playlist".to_string(),
         "--no-update".to_string(),
@@ -1093,9 +1366,32 @@ async fn resolve_via_ytdlp(video_id: &str, cookie: Option<&str>) -> PluginResult
         )));
     }
 
-    let stdout = String::from_utf8(output.stdout)
-        .map_err(|err| PluginError::Internal(format!("invalid UTF-8 from yt-dlp: {err}")))?;
+    String::from_utf8(output.stdout)
+        .map_err(|err| PluginError::Internal(format!("invalid UTF-8 from yt-dlp: {err}")))
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+async fn resolve_via_ytdlp(video_id: &str, cookie: Option<&str>) -> PluginResult<AudioStream> {
+    let watch_url = format!("https://music.youtube.com/watch?v={video_id}");
+    let stdout = run_ytdlp_json(
+        watch_url,
+        "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best",
+        cookie,
+    )
+    .await?;
     parse_ytdlp_json(video_id, &stdout)
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+async fn resolve_video_via_ytdlp(video_id: &str, cookie: Option<&str>) -> PluginResult<VideoStream> {
+    let watch_url = format!("https://www.youtube.com/watch?v={video_id}");
+    let stdout = run_ytdlp_json(
+        watch_url,
+        "bestvideo[ext=mp4][vcodec^=avc1][height<=720]/best[ext=mp4][vcodec^=avc1][height<=720]/bestvideo[ext=mp4][height<=720]/best[ext=mp4][height<=720]/best[ext=mp4]",
+        cookie,
+    )
+    .await?;
+    parse_ytdlp_video_json(video_id, &stdout)
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -1173,6 +1469,62 @@ pub(crate) fn parse_ytdlp_json(video_id: &str, raw_json: &str) -> PluginResult<A
         headers,
         resolver_plugin_id: PLUGIN_ID.to_string(),
         resolved_track_id: Some(video_id.to_string()),
+    })
+}
+
+#[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
+pub(crate) fn parse_ytdlp_video_json(video_id: &str, raw_json: &str) -> PluginResult<VideoStream> {
+    let first_line = raw_json
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .ok_or_else(|| PluginError::NotFound("yt-dlp returned empty output".to_string()))?;
+
+    let info: Value = serde_json::from_str(first_line)
+        .map_err(|err| PluginError::Internal(format!("invalid yt-dlp JSON: {err}")))?;
+
+    let url = info
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .ok_or_else(|| {
+            PluginError::NotFound(format!("yt-dlp output missing video url for `{video_id}`"))
+        })?
+        .to_string();
+
+    let vcodec = info.get("vcodec").and_then(Value::as_str).unwrap_or("");
+    let mime_type = if vcodec.to_ascii_lowercase().starts_with("avc1") {
+        format!("video/mp4; codecs=\"{vcodec}\"")
+    } else {
+        "video/mp4".to_string()
+    };
+
+    let width = info
+        .get("width")
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok());
+    let height = info
+        .get("height")
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok());
+
+    let headers = info
+        .get("http_headers")
+        .and_then(Value::as_object)
+        .map(|obj| {
+            obj.iter()
+                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                .collect::<HashMap<String, String>>()
+        })
+        .unwrap_or_default();
+
+    Ok(VideoStream {
+        url,
+        mime_type,
+        width,
+        height,
+        headers,
     })
 }
 

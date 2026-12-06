@@ -10,6 +10,7 @@ import {
 import type { CloudSyncResult, CloudSyncStatus } from '../types';
 import { useDownloadStore } from './useDownloadStore';
 import { useLibraryStore } from './useLibraryStore';
+import { useSettingsStore } from './useSettingsStore';
 import { toErrorMessage } from './utils';
 
 interface NavigatorWithConnection extends Navigator {
@@ -93,6 +94,8 @@ export const useSyncStore = create<SyncStoreState>((set, get) => ({
       await Promise.all([
         useLibraryStore.getState().loadLibrary(),
         useDownloadStore.getState().loadDownloads(),
+        useSettingsStore.getState().loadSettings(),
+        useSettingsStore.getState().loadExtensionConfig(),
       ]);
       return result;
     } catch (err) {
@@ -148,16 +151,21 @@ export const useSyncStore = create<SyncStoreState>((set, get) => ({
       );
       const result = await syncCloudNow(allowDownloads);
       set({ status: result.status, lastResult: result, syncing: false });
+      const refreshes: Promise<unknown>[] = [
+        useSettingsStore.getState().loadSettings(),
+        useSettingsStore.getState().loadExtensionConfig(),
+      ];
       if (
         result.playlistsUpdated > 0 ||
         result.likesAdded > 0 ||
         result.downloadsQueued > 0
       ) {
-        await Promise.all([
+        refreshes.push(
           useLibraryStore.getState().loadLibrary(),
           useDownloadStore.getState().loadDownloads(),
-        ]);
+        );
       }
+      await Promise.all(refreshes);
       return result;
     } catch (err) {
       const msg = toErrorMessage(err);

@@ -13,13 +13,15 @@ use async_trait::async_trait;
 use reqwest::StatusCode;
 use rodio::source::SeekError;
 use rodio::{OutputStream, OutputStreamHandle, Sink, Source};
-use symphonia::core::audio::{AudioBufferRef, SampleBuffer, SignalSpec};
-use symphonia::core::codecs::{Decoder as SymphDecoder, DecoderOptions, CODEC_TYPE_NULL};
+use symphonia::core::audio::AudioSpec;
+use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
+use symphonia::core::codecs::registry::CodecRegistry;
+use symphonia::core::common::Tier;
 use symphonia::core::errors::Error as SymphError;
-use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
 use symphonia::core::units::Time;
 use tauri::AppHandle;
 use tracing::warn;
@@ -102,6 +104,7 @@ impl Default for AudioActorState {
 }
 
 type ActiveStreamCancelSlot = Arc<Mutex<Option<Weak<StreamShared>>>>;
+type PrebufferSlot = Arc<Mutex<Option<(String, ProgressiveHttpReader)>>>;
 
 /// Pure-Rust desktop [`AudioBackend`] powered by `rodio` + direct `symphonia` decoding (no WebKit/GStreamer).
 pub struct DesktopAudioBackend {
@@ -109,6 +112,9 @@ pub struct DesktopAudioBackend {
     eq_bands: Arc<RwLock<[f32; 5]>>,
     normalization: Arc<AtomicBool>,
     active_stream_cancel: ActiveStreamCancelSlot,
+    prebuffer: PrebufferSlot,
+    client: reqwest::Client,
+    rt_handle: Option<tokio::runtime::Handle>,
 }
 
 impl DesktopAudioBackend {
@@ -128,6 +134,7 @@ impl DesktopAudioBackend {
         let eq_bands = Arc::new(RwLock::new([0.0; 5]));
         let normalization = Arc::new(AtomicBool::new(false));
         let active_stream_cancel: ActiveStreamCancelSlot = Arc::new(Mutex::new(None));
+        let prebuffer: PrebufferSlot = Arc::new(Mutex::new(None));
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
             .build()
@@ -136,11 +143,22 @@ impl DesktopAudioBackend {
         let eq_clone = Arc::clone(&eq_bands);
         let norm_clone = Arc::clone(&normalization);
         let cancel_slot_clone = Arc::clone(&active_stream_cancel);
+        let prebuffer_clone = Arc::clone(&prebuffer);
+        let actor_client = client.clone();
+        let actor_rt = rt_handle.clone();
 
         let _ = std::thread::Builder::new()
             .name("agmusic-audio".into())
             .spawn(move || {
-                run_audio_actor(rx, eq_clone, norm_clone, client, rt_handle, cancel_slot_clone);
+                run_audio_actor(
+                    rx,
+                    eq_clone,
+                    norm_clone,
+                    actor_client,
+                    actor_rt,
+                    cancel_slot_clone,
+                    prebuffer_clone,
+                );
             });
 
         Self {
@@ -148,6 +166,9 @@ impl DesktopAudioBackend {
             eq_bands,
             normalization,
             active_stream_cancel,
+            prebuffer,
+            client,
+            rt_handle,
         }
     }
 
@@ -235,6 +256,9 @@ impl AudioBackend for DesktopAudioBackend {
 
     async fn stop(&self) -> AppResult<()> {
         self.cancel_in_flight_stream();
+        if let Ok(mut guard) = self.prebuffer.lock() {
+            *guard = None;
+        }
         self.send_cmd(|reply| AudioActorCmd::Stop { reply }).await
     }
 
@@ -258,6 +282,45 @@ impl AudioBackend for DesktopAudioBackend {
     async fn set_normalization(&self, enabled: bool) -> AppResult<()> {
         self.normalization.store(enabled, Ordering::Relaxed);
         Ok(())
+    }
+
+    async fn prebuffer_stream(&self, _track: &Track, stream: &AudioStream) {
+        if stream.url.starts_with("file://") {
+            return;
+        }
+        if let Ok(guard) = self.prebuffer.lock() {
+            if guard
+                .as_ref()
+                .is_some_and(|(url, reader)| url == &stream.url && reader.is_ready_for_reuse())
+            {
+                return;
+            }
+        }
+
+        let client = self.client.clone();
+        let url = stream.url.clone();
+        let headers = stream.headers.clone().unwrap_or_default();
+        let rt_handle = self
+            .rt_handle
+            .clone()
+            .or_else(|| tokio::runtime::Handle::try_current().ok());
+        let prebuffer = Arc::clone(&self.prebuffer);
+
+        let _ = tokio::task::spawn_blocking(move || {
+            let cancel = Arc::new(AtomicBool::new(false));
+            if let Ok(reader) = ProgressiveHttpReader::open(
+                client,
+                url.clone(),
+                headers,
+                cancel,
+                rt_handle.as_ref(),
+            ) {
+                if let Ok(mut guard) = prebuffer.lock() {
+                    *guard = Some((url, reader));
+                }
+            }
+        })
+        .await;
     }
 }
 
@@ -284,6 +347,7 @@ fn run_audio_actor(
     client: reqwest::Client,
     rt_handle: Option<tokio::runtime::Handle>,
     active_stream_cancel: ActiveStreamCancelSlot,
+    prebuffer: PrebufferSlot,
 ) {
     let mut actor = AudioActorState::default();
 
@@ -304,6 +368,7 @@ fn run_audio_actor(
                         &client,
                         rt_handle.as_ref(),
                         &active_stream_cancel,
+                        &prebuffer,
                     )
                 });
                 let _ = reply.send(res);
@@ -450,6 +515,7 @@ fn handle_load(
     client: &reqwest::Client,
     rt_handle: Option<&tokio::runtime::Handle>,
     active_stream_cancel: &ActiveStreamCancelSlot,
+    prebuffer: &PrebufferSlot,
 ) -> AppResult<()> {
     stop_active_sink(actor);
     if let Ok(mut slot) = active_stream_cancel.lock() {
@@ -462,7 +528,7 @@ fn handle_load(
     sink.set_volume(actor.volume);
     sink.set_speed(actor.speed);
 
-    let cancel = Arc::new(AtomicBool::new(false));
+    let mut cancel = Arc::new(AtomicBool::new(false));
     let symphonia_src = if stream.url.starts_with("file://") {
         let parsed = url::Url::parse(&stream.url).map_err(|err| {
             AppError::Audio(format!("invalid file URL '{}': {err}", stream.url))
@@ -477,15 +543,27 @@ fn handle_load(
         let hint = extension_hint_from_stream(stream, ext.as_deref());
         SymphoniaSource::new(Box::new(file), hint.as_deref())?
     } else {
-        let headers = stream.headers.clone().unwrap_or_default();
-        let reader = ProgressiveHttpReader::open_with_cancel_slot(
-            client.clone(),
-            stream.url.clone(),
-            headers,
-            Arc::clone(&cancel),
-            rt_handle,
-            Some(active_stream_cancel),
-        )?;
+        let prebuffered = prebuffer.lock().ok().and_then(|mut g| g.take());
+        let reader = match prebuffered {
+            Some((cached_url, r)) if cached_url == stream.url && r.is_ready_for_reuse() => {
+                cancel = Arc::clone(&r.shared.cancel);
+                if let Ok(mut slot) = active_stream_cancel.lock() {
+                    *slot = Some(Arc::downgrade(&r.shared));
+                }
+                r
+            }
+            _ => {
+                let headers = stream.headers.clone().unwrap_or_default();
+                ProgressiveHttpReader::open_with_cancel_slot(
+                    client.clone(),
+                    stream.url.clone(),
+                    headers,
+                    Arc::clone(&cancel),
+                    rt_handle,
+                    Some(active_stream_cancel),
+                )?
+            }
+        };
         let hint = extension_hint_from_stream(stream, None);
         SymphoniaSource::new(Box::new(reader), hint.as_deref())?
     };
@@ -511,10 +589,10 @@ fn handle_load(
 /// Direct Symphonia audio decoder implementing `rodio::Source<Item = f32>` cleanly without panicking.
 pub struct SymphoniaSource {
     format: Box<dyn FormatReader>,
-    decoder: Box<dyn SymphDecoder>,
+    decoder: Box<dyn AudioDecoder>,
     track_id: u32,
-    spec: SignalSpec,
-    buffer: SampleBuffer<f32>,
+    spec: AudioSpec,
+    buffer: Vec<f32>,
     offset: usize,
     total_duration: Option<Duration>,
 }
@@ -527,50 +605,59 @@ impl SymphoniaSource {
             hint.with_extension(ext);
         }
         let mss = MediaSourceStream::new(media, Default::default());
-        let format_opts = FormatOptions {
-            enable_gapless: true,
-            ..Default::default()
-        };
-        let probed = symphonia::default::get_probe()
-            .format(&hint, mss, &format_opts, &MetadataOptions::default())
+        let format_opts = FormatOptions::default();
+        let mut format = symphonia::default::get_probe()
+            .probe(&hint, mss, format_opts, MetadataOptions::default())
             .map_err(|err| AppError::Audio(format!("unsupported audio format: {err}")))?;
 
-        let mut format = probed.format;
         let selected_track = format
-            .default_track()
-            .filter(|t| t.codec_params.codec != CODEC_TYPE_NULL)
-            .or_else(|| {
-                format
-                    .tracks()
-                    .iter()
-                    .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
-            })
+            .default_track(TrackType::Audio)
+            .or_else(|| format.first_track_known_codec(TrackType::Audio))
             .ok_or_else(|| AppError::Audio("no supported audio stream found".into()))?;
 
         let track_id = selected_track.id;
-        let codec_params = selected_track.codec_params.clone();
-        let total_duration = codec_params.time_base.zip(codec_params.n_frames).map(|(tb, n)| {
-            let t = tb.calc_time(n);
-            Duration::from_secs(t.seconds) + Duration::from_nanos((t.frac * 1e9) as u64)
-        });
+        let codec_params = selected_track
+            .codec_params
+            .as_ref()
+            .and_then(|p| p.audio())
+            .ok_or_else(|| AppError::Audio("track does not carry audio codec parameters".into()))?
+            .clone();
+        let total_duration = selected_track
+            .time_base
+            .zip(selected_track.duration)
+            .and_then(|(tb, d)| tb.calc_duration(d))
+            .map(|t| Duration::from_nanos(t.as_nanos().max(0) as u64));
 
-        let mut decoder = symphonia::default::get_codecs()
-            .make(&codec_params, &DecoderOptions::default())
+        let mut codecs = CodecRegistry::new();
+        symphonia::default::register_enabled_codecs(&mut codecs);
+        codecs.register_audio_decoder_at_tier::<symphonia_opus::OpusDecoder>(Tier::Fallback);
+        let mut decoder = codecs
+            .make_audio_decoder(&codec_params, &AudioDecoderOptions::default())
             .map_err(|err| AppError::Audio(format!("unsupported audio codec: {err}")))?;
 
         let mut err_count = 0usize;
-        let first_decoded = loop {
+        let (spec, buffer) = loop {
             let packet = match format.next_packet() {
-                Ok(pkt) => pkt,
+                Ok(Some(pkt)) => pkt,
+                Ok(None) => {
+                    return Err(AppError::Audio(
+                        "audio stream ended before first decoded frame".into(),
+                    ));
+                }
                 Err(err) => {
                     return Err(AppError::Audio(format!("failed reading audio packet: {err}")));
                 }
             };
-            if packet.track_id() != track_id {
+            if packet.track_id != track_id {
                 continue;
             }
             match decoder.decode(&packet) {
-                Ok(decoded) if decoded.frames() > 0 => break decoded,
+                Ok(decoded) if decoded.frames() > 0 => {
+                    let spec = decoded.spec().clone();
+                    let mut buf = Vec::with_capacity(decoded.samples_interleaved());
+                    decoded.copy_to_vec_interleaved::<f32>(&mut buf);
+                    break (spec, buf);
+                }
                 Ok(_) => continue,
                 Err(SymphError::DecodeError(msg)) => {
                     err_count += 1;
@@ -583,9 +670,6 @@ impl SymphoniaSource {
                 }
             }
         };
-
-        let spec = *first_decoded.spec();
-        let buffer = copy_to_f32_buffer(first_decoded, &spec);
 
         Ok(Self {
             format,
@@ -602,17 +686,17 @@ impl SymphoniaSource {
         let mut errs = 0usize;
         loop {
             let packet = match self.format.next_packet() {
-                Ok(pkt) => pkt,
-                Err(_) => return false,
+                Ok(Some(pkt)) => pkt,
+                Ok(None) | Err(_) => return false,
             };
-            if packet.track_id() != self.track_id {
+            if packet.track_id != self.track_id {
                 continue;
             }
             match self.decoder.decode(&packet) {
                 Ok(decoded) if decoded.frames() > 0 => {
-                    let spec = *decoded.spec();
-                    self.spec = spec;
-                    self.buffer = copy_to_f32_buffer(decoded, &spec);
+                    self.spec = decoded.spec().clone();
+                    self.buffer.clear();
+                    decoded.copy_to_vec_interleaved::<f32>(&mut self.buffer);
                     self.offset = 0;
                     return true;
                 }
@@ -629,21 +713,13 @@ impl SymphoniaSource {
     }
 }
 
-fn copy_to_f32_buffer(decoded: AudioBufferRef<'_>, spec: &SignalSpec) -> SampleBuffer<f32> {
-    let duration = symphonia::core::units::Duration::from(decoded.capacity() as u64);
-    let mut buffer = SampleBuffer::<f32>::new(duration, *spec);
-    buffer.copy_interleaved_ref(decoded);
-    buffer
-}
-
 impl Iterator for SymphoniaSource {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
         loop {
-            let samples = self.buffer.samples();
-            if self.offset < samples.len() {
-                let val = samples[self.offset];
+            if self.offset < self.buffer.len() {
+                let val = self.buffer[self.offset];
                 self.offset += 1;
                 return Some(val);
             }
@@ -656,15 +732,15 @@ impl Iterator for SymphoniaSource {
 
 impl Source for SymphoniaSource {
     fn current_frame_len(&self) -> Option<usize> {
-        Some(self.buffer.samples().len().saturating_sub(self.offset))
+        Some(self.buffer.len().saturating_sub(self.offset))
     }
 
     fn channels(&self) -> u16 {
-        self.spec.channels.count().max(1) as u16
+        self.spec.channels().count().max(1) as u16
     }
 
     fn sample_rate(&self) -> u32 {
-        self.spec.rate.max(1)
+        self.spec.rate().max(1)
     }
 
     fn total_duration(&self) -> Option<Duration> {
@@ -672,7 +748,7 @@ impl Source for SymphoniaSource {
     }
 
     fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
-        let time = Time::new(pos.as_secs(), pos.subsec_nanos() as f64 / 1e9);
+        let time = Time::from_millis_u64(pos.as_millis() as u64);
         self.format
             .seek(
                 SeekMode::Accurate,
@@ -685,7 +761,7 @@ impl Source for SymphoniaSource {
                 underlying_source: "symphonia format seek failed",
             })?;
         self.decoder.reset();
-        self.offset = self.buffer.samples().len();
+        self.offset = self.buffer.len();
         Ok(())
     }
 }
@@ -741,6 +817,16 @@ impl MediaSource for ProgressiveHttpReader {
 }
 
 impl ProgressiveHttpReader {
+    fn is_ready_for_reuse(&self) -> bool {
+        if self.shared.cancel.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.shared
+            .lock
+            .lock()
+            .is_ok_and(|g| !(g.finished && g.written == 0 && g.error.is_some()))
+    }
+
     /// Starts streaming `url` with custom request headers into a temp file and blocks until buffered.
     pub fn open(
         client: reqwest::Client,

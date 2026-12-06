@@ -9,7 +9,7 @@ use agmusic_plugin_api::{
 };
 use async_trait::async_trait;
 
-pub use crate::innertube::StreamFallbackFn;
+pub use crate::innertube::{StreamFallbackFn, VideoStream};
 use crate::innertube::{InnerTubeClient, PLUGIN_ID};
 
 /// YouTube Music catalog and ad-free direct audio stream resolver plugin powered by InnerTube.
@@ -41,6 +41,23 @@ impl YtMusicPlugin {
     /// Sets or clears the optional Google/YouTube Music session cookie for authenticated InnerTube requests.
     pub async fn set_cookie(&self, cookie: Option<String>) {
         self.client.set_cookie(cookie).await;
+    }
+
+    /// Resolves a direct H.264 MP4 video stream URL for `track`.
+    pub async fn resolve_video_stream(&self, track: &Track) -> PluginResult<VideoStream> {
+        let video_id = if track.plugin_id == PLUGIN_ID {
+            track.id.trim().to_string()
+        } else {
+            self.find_matching_video_id(track).await?
+        };
+
+        if video_id.is_empty() {
+            return Err(PluginError::NotFound(
+                "track videoId cannot be empty".to_string(),
+            ));
+        }
+
+        self.client.resolve_video_stream(&video_id).await
     }
 
     async fn find_matching_video_id(&self, track: &Track) -> PluginResult<String> {
@@ -273,11 +290,12 @@ mod tests {
     use super::*;
     use crate::innertube::{
         build_sapisidhash_header, extract_adaptive_audio_formats, extract_expire_timestamp,
-        merge_all_search_results, normalize_playlist_browse_id, parse_album_detail_response,
-        parse_artist_detail_response, parse_duration_ms, parse_home_feed_response,
-        parse_playlist_tracks_response, parse_related_tracks_response, parse_search_response,
-        parse_search_suggestions_response, parse_ytdlp_json, search_params,
-        select_best_audio_format, sha1_hex, AdaptiveAudioFormat,
+        extract_video_formats, merge_all_search_results, normalize_playlist_browse_id,
+        parse_album_detail_response, parse_artist_detail_response, parse_duration_ms,
+        parse_home_feed_response, parse_playlist_tracks_response, parse_related_tracks_response,
+        parse_search_response, parse_search_suggestions_response, parse_ytdlp_json,
+        parse_ytdlp_video_json, search_params, select_best_audio_format, select_best_video_format,
+        sha1_hex, AdaptiveAudioFormat,
     };
 
     #[test]
@@ -1301,5 +1319,123 @@ mod tests {
             "https://fallback.invalid/audio?src=https://www.youtube.com/watch?v=00000000000"
         );
         assert_eq!(stream.resolved_track_id.as_deref(), Some("00000000000"));
+    }
+
+    #[test]
+    fn selects_best_h264_mp4_video_format_with_progressive_fallback() {
+        let player_fixture = json!({
+            "streamingData": {
+                "formats": [
+                    {
+                        "itag": 18,
+                        "mimeType": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
+                        "width": 640,
+                        "height": 360,
+                        "bitrate": 500_000,
+                        "url": "https://rr1.googlevideo.com/prog360"
+                    }
+                ],
+                "adaptiveFormats": [
+                    {
+                        "itag": 247,
+                        "mimeType": "video/webm; codecs=\"vp9\"",
+                        "width": 1280,
+                        "height": 720,
+                        "bitrate": 1_200_000,
+                        "url": "https://rr1.googlevideo.com/vp9_720"
+                    },
+                    {
+                        "itag": 398,
+                        "mimeType": "video/mp4; codecs=\"av01.0.05M.08\"",
+                        "width": 1280,
+                        "height": 720,
+                        "bitrate": 900_000,
+                        "url": "https://rr1.googlevideo.com/av01_720"
+                    },
+                    {
+                        "itag": 135,
+                        "mimeType": "video/mp4; codecs=\"avc1.4d401f\"",
+                        "width": 854,
+                        "height": 480,
+                        "bitrate": 800_000,
+                        "url": "https://rr1.googlevideo.com/avc1_480"
+                    },
+                    {
+                        "itag": 136,
+                        "mimeType": "video/mp4; codecs=\"avc1.4d401f\"",
+                        "width": 1280,
+                        "height": 720,
+                        "bitrate": 1_800_000,
+                        "url": "https://rr1.googlevideo.com/avc1_720"
+                    },
+                    {
+                        "itag": 137,
+                        "mimeType": "video/mp4; codecs=\"avc1.640028\"",
+                        "width": 1920,
+                        "height": 1080,
+                        "bitrate": 3_200_000,
+                        "url": "https://rr1.googlevideo.com/avc1_1080"
+                    }
+                ]
+            }
+        });
+
+        let (adaptive, progressive) = extract_video_formats(&player_fixture);
+        let best = select_best_video_format(&adaptive, &progressive).expect("best video");
+        assert_eq!(best.url, "https://rr1.googlevideo.com/avc1_720");
+        assert_eq!(best.height, Some(720));
+
+        // When adaptive has no avc1 <=720p, falls back to progressive itag 18/22
+        let prog_only_fixture = json!({
+            "streamingData": {
+                "formats": [
+                    {
+                        "itag": 18,
+                        "mimeType": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
+                        "width": 640,
+                        "height": 360,
+                        "bitrate": 500_000,
+                        "url": "https://rr1.googlevideo.com/prog360"
+                    },
+                    {
+                        "itag": 22,
+                        "mimeType": "video/mp4; codecs=\"avc1.64001F, mp4a.40.2\"",
+                        "width": 1280,
+                        "height": 720,
+                        "bitrate": 1_500_000,
+                        "url": "https://rr1.googlevideo.com/prog720"
+                    }
+                ],
+                "adaptiveFormats": [
+                    {
+                        "itag": 247,
+                        "mimeType": "video/webm; codecs=\"vp9\"",
+                        "width": 1280,
+                        "height": 720,
+                        "bitrate": 1_200_000,
+                        "url": "https://rr1.googlevideo.com/vp9_720"
+                    }
+                ]
+            }
+        });
+        let (ad2, pr2) = extract_video_formats(&prog_only_fixture);
+        let best2 = select_best_video_format(&ad2, &pr2).expect("progressive fallback");
+        assert_eq!(best2.url, "https://rr1.googlevideo.com/prog720");
+        assert_eq!(best2.height, Some(720));
+
+        let ytdlp_video = json!({
+            "url": "https://rr1.googlevideo.com/video720",
+            "ext": "mp4",
+            "vcodec": "avc1.4d401f",
+            "width": 1280,
+            "height": 720,
+            "http_headers": { "User-Agent": "Mozilla/5.0" }
+        })
+        .to_string();
+        let parsed = parse_ytdlp_video_json("vid-1", &ytdlp_video).expect("yt-dlp video");
+        assert_eq!(parsed.url, "https://rr1.googlevideo.com/video720");
+        assert_eq!(parsed.width, Some(1280));
+        assert_eq!(parsed.height, Some(720));
+        assert!(parsed.mime_type.contains("avc1"));
     }
 }

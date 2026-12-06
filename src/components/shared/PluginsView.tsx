@@ -1,24 +1,12 @@
-import { CheckCircle2, Power, RefreshCw, Sparkles } from 'lucide-react';
+import { CheckCircle2, Power, RefreshCw } from 'lucide-react';
 import { usePluginStore } from '../../stores/usePluginStore';
 import type { PluginCapability } from '../../types';
 
-const CAPABILITY_LABELS: Record<PluginCapability, { label: string; style: string }> = {
-  catalog: {
-    label: 'Catalog',
-    style: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
-  },
-  stream_resolver: {
-    label: 'Stream Resolver',
-    style: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  },
-  lyrics: {
-    label: 'Lyrics',
-    style: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
-  },
-  scrobbler: {
-    label: 'Scrobbler',
-    style: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-  },
+const CAPABILITY_LABELS: Record<PluginCapability, string> = {
+  catalog: 'Catalog',
+  stream_resolver: 'Stream resolver',
+  lyrics: 'Lyrics',
+  scrobbler: 'Scrobbler',
 };
 
 /** Plugin manager view for inspecting capabilities, toggling plugins, and selecting the default resolver. */
@@ -32,34 +20,39 @@ export function PluginsView() {
   const setActiveCatalogPlugin = usePluginStore((s) => s.setActiveCatalogPlugin);
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 p-4 md:p-6">
+    <div className="space-y-4 p-4 md:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-semibold text-zinc-100">Installed Plugins</h2>
-          <p className="text-sm text-zinc-400">
-            Configure catalog providers, stream resolvers, lyrics, and scrobblers.
+          <h2 className="text-base font-semibold text-[#F4F1EA]">
+            Installed plugins
+          </h2>
+          <p className="text-xs text-[#A09A8E]">
+            Configure catalog providers, stream resolvers, lyrics, and scrobblers
           </p>
         </div>
         <button
           type="button"
           onClick={() => void fetchPlugins()}
           disabled={loading}
-          className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-zinc-900 px-3.5 py-2 text-sm font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-50"
+          className="inline-flex h-9 items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-3 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:opacity-50"
         >
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          <RefreshCw
+            className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+            strokeWidth={1.5}
+          />
           <span>Refresh</span>
         </button>
       </div>
 
       {plugins.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-white/15 bg-zinc-900/40 p-8 text-center">
-          <p className="text-sm font-medium text-zinc-300">No plugins loaded</p>
-          <p className="mt-1 text-xs text-zinc-500">
-            Launch AGMusic via Tauri to register native Rust plugins.
+        <div className="rounded-[10px] border border-dashed border-[rgba(244,241,234,0.12)] bg-[#0E0D0B] p-8 text-center">
+          <p className="text-sm font-medium text-[#F4F1EA]">No plugins loaded</p>
+          <p className="mt-1 text-xs text-[#6D685E]">
+            Launch Vesper via Tauri to register native Rust plugins
           </p>
         </div>
       ) : (
-        <div className="grid gap-4">
+        <div className="grid gap-3">
           {plugins.map((plugin) => {
             const { manifest, enabled, isDefaultResolver } = plugin;
             const canResolve = manifest.capabilities.includes('stream_resolver');
@@ -69,45 +62,43 @@ export function PluginsView() {
             return (
               <div
                 key={manifest.id}
-                className="flex flex-col justify-between gap-4 rounded-2xl border border-white/10 bg-zinc-900/70 p-4 transition hover:border-white/20 sm:flex-row sm:items-center"
+                className="flex flex-col justify-between gap-4 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-4 transition-colors hover:border-[rgba(244,241,234,0.14)] sm:flex-row sm:items-center"
               >
-                <div className="space-y-2">
+                <div className="min-w-0 space-y-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-base font-semibold text-zinc-100">
+                    <h3 className="text-sm font-semibold text-[#F4F1EA]">
                       {manifest.name}
                     </h3>
-                    <span className="rounded-md bg-zinc-800 px-2 py-0.5 font-mono text-xs text-zinc-400">
+                    <span className="rounded-[4px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-2 py-0.5 text-[11px] tabular-nums text-[#A09A8E]">
                       {manifest.id} · v{manifest.version}
                     </span>
                     {isDefaultResolver && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-xs font-medium text-emerald-300">
-                        <Sparkles className="h-3 w-3" />
-                        Default Resolver
+                      <span className="inline-flex items-center gap-1 rounded-[4px] border border-[rgba(212,175,106,0.36)] bg-[rgba(212,175,106,0.14)] px-2 py-0.5 text-[11px] font-medium text-[#D4AF6A]">
+                        Default resolver
                       </span>
                     )}
                     {isActiveCatalog && enabled && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/20 px-2.5 py-0.5 text-xs font-medium text-sky-300">
-                        <CheckCircle2 className="h-3 w-3" />
-                        Active Catalog
+                      <span className="inline-flex items-center gap-1 rounded-[4px] border border-[rgba(244,241,234,0.14)] bg-[#1C1B18] px-2 py-0.5 text-[11px] font-medium text-[#F4F1EA]">
+                        <CheckCircle2 className="h-3 w-3 text-[#D4AF6A]" strokeWidth={1.5} />
+                        Active catalog
                       </span>
                     )}
                   </div>
 
-                  <p className="text-sm text-zinc-400">{manifest.description}</p>
+                  <p className="text-xs text-[#A09A8E]">{manifest.description}</p>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    {manifest.capabilities.map((cap) => {
-                      const badge = CAPABILITY_LABELS[cap];
-                      return (
-                        <span
-                          key={cap}
-                          className={`rounded-lg border px-2 py-0.5 text-xs font-medium ${badge.style}`}
-                        >
-                          {badge.label}
-                        </span>
-                      );
-                    })}
-                    <span className="text-xs text-zinc-500">by {manifest.author}</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {manifest.capabilities.map((cap) => (
+                      <span
+                        key={cap}
+                        className="rounded-[4px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-2 py-0.5 text-[11px] text-[#A09A8E]"
+                      >
+                        {CAPABILITY_LABELS[cap]}
+                      </span>
+                    ))}
+                    <span className="text-[11px] text-[#6D685E]">
+                      by {manifest.author}
+                    </span>
                   </div>
                 </div>
 
@@ -116,9 +107,9 @@ export function PluginsView() {
                     <button
                       type="button"
                       onClick={() => setActiveCatalogPlugin(manifest.id)}
-                      className="rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs font-medium text-sky-300 transition hover:bg-sky-500/20"
+                      className="rounded-[8px] border border-[rgba(244,241,234,0.1)] bg-[#1C1B18] px-3 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E]"
                     >
-                      Use Catalog
+                      Use catalog
                     </button>
                   )}
 
@@ -127,9 +118,9 @@ export function PluginsView() {
                       type="button"
                       disabled={!enabled || loading}
                       onClick={() => void makeDefaultResolver(manifest.id)}
-                      className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                      className="rounded-[8px] border border-[rgba(212,175,106,0.36)] bg-[rgba(212,175,106,0.12)] px-3 py-2 text-xs font-medium text-[#D4AF6A] transition-colors hover:bg-[rgba(212,175,106,0.2)] disabled:cursor-not-allowed disabled:opacity-40"
                     >
-                      Set Default Stream Resolver
+                      Set default resolver
                     </button>
                   )}
 
@@ -138,13 +129,13 @@ export function PluginsView() {
                     aria-pressed={enabled}
                     disabled={loading}
                     onClick={() => void togglePluginEnabled(manifest.id, !enabled)}
-                    className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition disabled:opacity-50 ${
+                    className={`inline-flex items-center gap-1.5 rounded-[8px] px-3.5 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
                       enabled
-                        ? 'border border-white/10 bg-zinc-800 text-zinc-200 hover:bg-zinc-700'
-                        : 'bg-emerald-500 text-zinc-950 hover:bg-emerald-400'
+                        ? 'border border-[rgba(244,241,234,0.1)] bg-[#1C1B18] text-[#F4F1EA] hover:bg-[#24221E]'
+                        : 'bg-[#F4F1EA] text-[#0A0A09] hover:bg-[#EAE5DA]'
                     }`}
                   >
-                    <Power className="h-3.5 w-3.5" />
+                    <Power className="h-3.5 w-3.5" strokeWidth={1.5} />
                     <span>{enabled ? 'Disable' : 'Enable'}</span>
                   </button>
                 </div>

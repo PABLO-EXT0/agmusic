@@ -9,7 +9,10 @@ use serde::{Deserialize, Serialize};
 use tracing::warn;
 use uuid::Uuid;
 
-use crate::core::db::{DeletedDownloadEntry, DeletedEntry, SyncedDownload, SyncedPlaylist};
+use crate::core::db::{
+    DeletedDownloadEntry, DeletedEntry, SyncedDownload, SyncedPlaylist, SyncedSetting,
+    SYNCABLE_SETTING_KEYS,
+};
 use crate::core::{Database, DownloadManager, SecretStore};
 use crate::error::{AppError, AppResult};
 
@@ -43,6 +46,8 @@ pub struct CloudSyncPayload {
     pub desired_downloads: Vec<SyncedDownload>,
     #[serde(default)]
     pub deleted_downloads: Vec<DeletedDownloadEntry>,
+    #[serde(default)]
+    pub settings: HashMap<String, SyncedSetting>,
 }
 
 /// Current Cloud Sync configuration and last sync summary exposed to Settings UI.
@@ -78,6 +83,7 @@ pub struct MergeOutcome {
     pub playlists_to_delete_locally: Vec<(String, i64)>,
     pub likes_to_add_locally: Vec<Track>,
     pub missing_local_downloads: Vec<Track>,
+    pub settings_to_apply_locally: HashMap<String, SyncedSetting>,
 }
 
 /// Synchronizes playlists, liked tracks, and cross-device downloads via the user's private GitHub Gist.
@@ -304,6 +310,7 @@ impl CloudSyncManager {
                 playlists_to_delete_locally: Vec::new(),
                 likes_to_add_locally: Vec::new(),
                 missing_local_downloads: Vec::new(),
+                settings_to_apply_locally: HashMap::new(),
             },
         };
 
@@ -322,6 +329,10 @@ impl CloudSyncManager {
         let likes_added = self
             .db
             .add_liked_tracks_bulk(&outcome.likes_to_add_locally)?;
+        for (key, setting) in &outcome.settings_to_apply_locally {
+            self.db
+                .upsert_sync_setting(key, &setting.value, setting.updated_at)?;
+        }
         self.db
             .save_deleted_playlist_tombstones(&outcome.merged.deleted_playlist_ids)?;
         self.db
@@ -394,6 +405,7 @@ impl CloudSyncManager {
             deleted_playlist_ids: self.db.list_deleted_playlist_tombstones()?,
             desired_downloads: self.db.list_syncable_downloads()?,
             deleted_downloads: self.db.list_deleted_download_tombstones()?,
+            settings: self.db.list_syncable_settings()?,
         })
     }
 
@@ -819,6 +831,28 @@ pub fn merge_sync_payloads(
         .collect();
     deleted_downloads.sort_by(|a, b| a.track_id.cmp(&b.track_id));
 
+    // 5. Merge syncable user settings with last-write-wins (updated_at).
+    let mut merged_settings: HashMap<String, SyncedSetting> = local
+        .settings
+        .iter()
+        .filter(|(k, _)| SYNCABLE_SETTING_KEYS.contains(&k.as_str()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let mut settings_to_apply_locally: HashMap<String, SyncedSetting> = HashMap::new();
+    for (key, r_setting) in &remote.settings {
+        if !SYNCABLE_SETTING_KEYS.contains(&key.as_str()) {
+            continue;
+        }
+        let take_remote = match merged_settings.get(key) {
+            Some(l_setting) => r_setting.updated_at > l_setting.updated_at,
+            None => true,
+        };
+        if take_remote {
+            merged_settings.insert(key.clone(), r_setting.clone());
+            settings_to_apply_locally.insert(key.clone(), r_setting.clone());
+        }
+    }
+
     MergeOutcome {
         merged: CloudSyncPayload {
             version: 1,
@@ -829,11 +863,13 @@ pub fn merge_sync_payloads(
             deleted_playlist_ids,
             desired_downloads,
             deleted_downloads,
+            settings: merged_settings,
         },
         playlists_to_upsert_locally,
         playlists_to_delete_locally,
         likes_to_add_locally,
         missing_local_downloads,
+        settings_to_apply_locally,
     }
 }
 
@@ -891,6 +927,22 @@ mod tests {
                 track_id: "t-removed".into(),
                 deleted_at: 900,
             }],
+            settings: HashMap::from([
+                (
+                    "autoplay".into(),
+                    SyncedSetting {
+                        value: "false".into(),
+                        updated_at: 500,
+                    },
+                ),
+                (
+                    "normalization".into(),
+                    SyncedSetting {
+                        value: "true".into(),
+                        updated_at: 900,
+                    },
+                ),
+            ]),
         };
 
         let remote = CloudSyncPayload {
@@ -935,6 +987,36 @@ mod tests {
                 },
             ],
             deleted_downloads: vec![],
+            settings: HashMap::from([
+                (
+                    "autoplay".into(),
+                    SyncedSetting {
+                        value: "true".into(),
+                        updated_at: 800,
+                    },
+                ),
+                (
+                    "normalization".into(),
+                    SyncedSetting {
+                        value: "false".into(),
+                        updated_at: 400,
+                    },
+                ),
+                (
+                    "extension_prefer_first".into(),
+                    SyncedSetting {
+                        value: "true".into(),
+                        updated_at: 850,
+                    },
+                ),
+                (
+                    "cloud_sync_gist_id".into(),
+                    SyncedSetting {
+                        value: "should-be-ignored".into(),
+                        updated_at: 9999,
+                    },
+                ),
+            ]),
         };
 
         let out = merge_sync_payloads(&local, &remote, 1_200);
@@ -958,5 +1040,17 @@ mod tests {
         // Missing laptop download is queued locally, while deleted tombstone blocks t-removed (900 > 600)
         assert_eq!(out.missing_local_downloads, vec![track("t-from-laptop")]);
         assert_eq!(out.merged.desired_downloads.len(), 2);
+
+        // Settings merged with LWW; non-syncable cloud_sync_* keys excluded
+        assert_eq!(out.merged.settings["autoplay"].value, "true");
+        assert_eq!(out.merged.settings["normalization"].value, "true");
+        assert_eq!(out.merged.settings["extension_prefer_first"].value, "true");
+        assert!(!out.merged.settings.contains_key("cloud_sync_gist_id"));
+        assert_eq!(out.settings_to_apply_locally.len(), 2);
+        assert_eq!(out.settings_to_apply_locally["autoplay"].value, "true");
+        assert_eq!(
+            out.settings_to_apply_locally["extension_prefer_first"].value,
+            "true"
+        );
     }
 }

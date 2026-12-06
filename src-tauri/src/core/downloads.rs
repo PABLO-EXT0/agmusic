@@ -15,9 +15,9 @@ use crate::core::db::{Database, DownloadItem, OfflinePlaylist, StorageStats};
 use crate::error::{AppError, AppResult};
 use crate::plugins::PluginHost;
 
-const MAX_CONCURRENT_DOWNLOADS: usize = 5;
+const MAX_CONCURRENT_DOWNLOADS: usize = 8;
 const GOOGLEVIDEO_CHUNK_BYTES: u64 = 2 * 1024 * 1024;
-const CHUNK_PIPELINE_CONCURRENCY: usize = 4;
+const CHUNK_PIPELINE_CONCURRENCY: usize = 6;
 const CHUNK_MAX_ATTEMPTS: usize = 3;
 const CHUNK_RETRY_BACKOFFS_MS: [u64; 2] = [300, 800];
 const TASK_MAX_ATTEMPTS: usize = 3;
@@ -66,7 +66,7 @@ impl DownloadManager {
         let http = Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(20))
-            .pool_max_idle_per_host(16)
+            .pool_max_idle_per_host(32)
             .tcp_nodelay(true)
             .build()
             .map_err(|err| AppError::Download(format!("failed to build HTTP client: {err}")))?;

@@ -1,18 +1,28 @@
 import { create } from 'zustand';
 import {
+  addExtensionServer as addExtensionServerIpc,
+  getExtensionConfig as getExtensionConfigIpc,
   getSetting,
   hasYtmusicCookie as hasYtmusicCookieIpc,
   isTauriRuntime,
   openBatteryOptimizationSettings,
   openEqualizer as openEqualizerIpc,
+  removeExtensionServer as removeExtensionServerIpc,
+  setExtensionPreferFirst as setExtensionPreferFirstIpc,
   setNormalization as setNormalizationIpc,
   setPlaybackSpeed as setPlaybackSpeedIpc,
   setSetting,
   setYtmusicCookie,
   signInYtmusic as signInYtmusicIpc,
+  testExtensionServer as testExtensionServerIpc,
   updateYtDlp as updateYtDlpIpc,
 } from '../services/tauri';
-import type { StreamQuality } from '../types';
+import type {
+  ExtensionConfig,
+  ExtensionTestResult,
+  StreamQuality,
+} from '../types';
+import { useSyncStore } from './useSyncStore';
 import { toErrorMessage } from './utils';
 
 const SETTING_WIFI_QUALITY = 'wifi_quality';
@@ -22,6 +32,11 @@ const SETTING_AUTOPLAY = 'autoplay';
 const SETTING_NORMALIZATION = 'normalization';
 const SETTING_PLAYBACK_SPEED = 'playback_speed';
 const SETTING_OFFLINE_MODE = 'offline_mode';
+
+const DEFAULT_EXTENSION_CONFIG: ExtensionConfig = {
+  preferFirst: false,
+  servers: [],
+};
 
 interface NavigatorWithConnection extends Navigator {
   connection?: {
@@ -71,9 +86,18 @@ export interface SettingsStoreState {
   offlineMode: boolean;
   hasYtmusicCookie: boolean;
   ytdlpStatus: string | null;
+  extensionConfig: ExtensionConfig;
   busy: boolean;
   error: string | null;
   loadSettings: () => Promise<void>;
+  loadExtensionConfig: () => Promise<void>;
+  addExtensionServer: (
+    name: string,
+    baseUrl: string,
+  ) => Promise<ExtensionConfig | null>;
+  removeExtensionServer: (id: string) => Promise<void>;
+  setExtensionPreferFirst: (preferFirst: boolean) => Promise<void>;
+  testExtensionServer: (baseUrl: string) => Promise<ExtensionTestResult | null>;
   setWifiQuality: (quality: StreamQuality) => Promise<void>;
   setCellularQuality: (quality: StreamQuality) => Promise<void>;
   setDownloadQuality: (quality: StreamQuality) => Promise<void>;
@@ -91,7 +115,7 @@ export interface SettingsStoreState {
   clearError: () => void;
 }
 
-/** Zustand store persisting audio quality, playback preferences, and platform integrations. */
+/** Zustand store persisting audio quality, playback preferences, extension servers, and platform integrations. */
 export const useSettingsStore = create<SettingsStoreState>((set, get) => {
   async function runBusyAction(action: () => Promise<void>): Promise<void> {
     set({ busy: true, error: null });
@@ -109,6 +133,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
     }
     try {
       await setSetting(key, value);
+      useSyncStore.getState().scheduleSync();
     } catch (err) {
       set({ error: toErrorMessage(err) });
     }
@@ -124,6 +149,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
     offlineMode: false,
     hasYtmusicCookie: false,
     ytdlpStatus: null,
+    extensionConfig: DEFAULT_EXTENSION_CONFIG,
     busy: false,
     error: null,
 
@@ -165,10 +191,71 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
           normalization,
           playbackSpeed,
           offlineMode,
-          hasYtmusicCookie: cookiePresent,
+          hasYtmusicCookie: Boolean(cookiePresent),
         });
       } catch (err) {
         set({ error: toErrorMessage(err) });
+      }
+    },
+
+    loadExtensionConfig: async () => {
+      if (!isTauriRuntime()) {
+        return;
+      }
+      try {
+        const config = await getExtensionConfigIpc();
+        if (config) {
+          set({ extensionConfig: config });
+        }
+      } catch (err) {
+        set({ error: toErrorMessage(err) });
+      }
+    },
+
+    addExtensionServer: async (name, baseUrl) => {
+      set({ busy: true, error: null });
+      try {
+        const extensionConfig = await addExtensionServerIpc(name, baseUrl);
+        set({ extensionConfig, busy: false });
+        useSyncStore.getState().scheduleSync();
+        return extensionConfig;
+      } catch (err) {
+        set({ busy: false, error: toErrorMessage(err) });
+        return null;
+      }
+    },
+
+    removeExtensionServer: async (id) => {
+      await runBusyAction(async () => {
+        const extensionConfig = await removeExtensionServerIpc(id);
+        set({ extensionConfig });
+        useSyncStore.getState().scheduleSync();
+      });
+    },
+
+    setExtensionPreferFirst: async (preferFirst) => {
+      set({ error: null });
+      try {
+        const extensionConfig = await setExtensionPreferFirstIpc(preferFirst);
+        set({ extensionConfig });
+        useSyncStore.getState().scheduleSync();
+      } catch (err) {
+        set({ error: toErrorMessage(err) });
+      }
+    },
+
+    testExtensionServer: async (baseUrl) => {
+      set({ error: null });
+      try {
+        return await testExtensionServerIpc(baseUrl);
+      } catch (err) {
+        const message = toErrorMessage(err);
+        set({ error: message });
+        return {
+          ok: false,
+          latencyMs: 0,
+          message,
+        };
       }
     },
 
@@ -200,6 +287,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
       try {
         await setNormalizationIpc(enabled);
         await setSetting(SETTING_NORMALIZATION, String(enabled));
+        useSyncStore.getState().scheduleSync();
       } catch (err) {
         set({ error: toErrorMessage(err) });
       }
@@ -214,6 +302,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
       try {
         await setPlaybackSpeedIpc(clamped);
         await setSetting(SETTING_PLAYBACK_SPEED, String(clamped));
+        useSyncStore.getState().scheduleSync();
       } catch (err) {
         set({ error: toErrorMessage(err) });
       }
