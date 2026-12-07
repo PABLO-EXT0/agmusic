@@ -123,6 +123,23 @@ pub struct DeletedDownloadEntry {
     pub deleted_at: i64,
 }
 
+/// Deletion tombstone for an unliked track across devices.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedLikeEntry {
+    pub plugin_id: String,
+    pub track_id: String,
+    pub deleted_at: i64,
+}
+
+/// Cloud-sync representation of a liked track preserving its `liked_at` timestamp for LWW comparison.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncedLikedTrack {
+    pub track: Track,
+    pub liked_at: i64,
+}
+
 /// Cloud-sync representation of a local user playlist preserving its stable ID and update timestamp.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -235,6 +252,7 @@ pub struct ListeningStats {
 
 const SETTING_SYNC_DELETED_PLAYLISTS: &str = "cloud_sync_deleted_playlists";
 const SETTING_SYNC_DELETED_DOWNLOADS: &str = "cloud_sync_deleted_downloads";
+const SETTING_SYNC_UNLIKED_TRACKS: &str = "cloud_sync_unliked_tracks";
 
 /// Pre-copied local audio file entry ready to persist as a downloaded offline track and playlist item.
 #[derive(Debug, Clone, PartialEq)]
@@ -1085,6 +1103,12 @@ impl Database {
             true
         };
         tx.commit()?;
+        drop(conn);
+        if liked {
+            let _ = self.clear_unliked_track_tombstone(&track.plugin_id, &track.id);
+        } else {
+            let _ = self.record_unliked_track_tombstone(&track.plugin_id, &track.id);
+        }
         Ok(liked)
     }
 
@@ -2111,26 +2135,153 @@ impl Database {
 
     /// Inserts synced liked tracks (deduplicated), returning how many were newly liked.
     pub fn add_liked_tracks_bulk(&self, tracks: &[Track]) -> AppResult<u32> {
-        if tracks.is_empty() {
+        let now = Utc::now().timestamp();
+        let entries: Vec<SyncedLikedTrack> = tracks
+            .iter()
+            .cloned()
+            .map(|track| SyncedLikedTrack {
+                track,
+                liked_at: now,
+            })
+            .collect();
+        self.add_liked_tracks_with_timestamps(&entries)
+    }
+
+    /// Lists all liked tracks along with their `liked_at` unix timestamps for Cloud Sync LWW merging.
+    pub fn list_liked_tracks_with_timestamps(&self) -> AppResult<Vec<SyncedLikedTrack>> {
+        let conn = self.lock_conn()?;
+        let sql = format!(
+            "SELECT {TRACK_SELECT_COLS}, l.liked_at
+             FROM liked_tracks l
+             JOIN track_cache t ON t.plugin_id = l.plugin_id AND t.track_id = l.track_id
+             ORDER BY l.liked_at DESC"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([], |row| {
+            let track = parse_track_from_row(row, 0)?;
+            let liked_at: i64 = row.get(10)?;
+            Ok(SyncedLikedTrack { track, liked_at })
+        })?;
+        let mut entries = Vec::new();
+        for row in rows {
+            entries.push(row?);
+        }
+        Ok(entries)
+    }
+
+    /// Inserts or updates synced liked tracks with explicit timestamps, clearing any stale unlike
+    /// tombstones and returning how many newly liked rows were added.
+    pub fn add_liked_tracks_with_timestamps(&self, entries: &[SyncedLikedTrack]) -> AppResult<u32> {
+        if entries.is_empty() {
+            return Ok(0);
+        }
+        let now = Utc::now().timestamp();
+        let mut added = 0u32;
+        {
+            let mut conn = self.lock_conn()?;
+            let tx = conn.transaction()?;
+            for entry in entries {
+                upsert_track_with_conn(&tx, &entry.track)?;
+                let existing: Option<i64> = tx
+                    .query_row(
+                        "SELECT liked_at FROM liked_tracks WHERE plugin_id = ?1 AND track_id = ?2",
+                        params![entry.track.plugin_id, entry.track.id],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let effective_ts = if entry.liked_at > 0 {
+                    entry.liked_at
+                } else {
+                    now
+                };
+                if existing.is_none() {
+                    tx.execute(
+                        "INSERT INTO liked_tracks (plugin_id, track_id, liked_at)
+                         VALUES (?1, ?2, ?3)",
+                        params![entry.track.plugin_id, entry.track.id, effective_ts],
+                    )?;
+                    added = added.saturating_add(1);
+                } else if existing.is_some_and(|prev| effective_ts > prev) {
+                    tx.execute(
+                        "UPDATE liked_tracks SET liked_at = ?3 WHERE plugin_id = ?1 AND track_id = ?2",
+                        params![entry.track.plugin_id, entry.track.id, effective_ts],
+                    )?;
+                }
+            }
+            tx.commit()?;
+        }
+        for entry in entries {
+            let _ = self.clear_unliked_track_tombstone(&entry.track.plugin_id, &entry.track.id);
+        }
+        Ok(added)
+    }
+
+    /// Removes locally liked tracks matched by newer or equal remote unlike tombstones, returning
+    /// the count of removed rows.
+    pub fn remove_liked_tracks_bulk(&self, entries: &[DeletedLikeEntry]) -> AppResult<u32> {
+        if entries.is_empty() {
             return Ok(0);
         }
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction()?;
-        let now = Utc::now().timestamp();
-        let mut added = 0u32;
-        for track in tracks {
-            upsert_track_with_conn(&tx, track)?;
+        let mut removed = 0u32;
+        for entry in entries {
             let changed = tx.execute(
-                "INSERT OR IGNORE INTO liked_tracks (plugin_id, track_id, liked_at)
-                 VALUES (?1, ?2, ?3)",
-                params![track.plugin_id, track.id, now],
+                "DELETE FROM liked_tracks WHERE plugin_id = ?1 AND track_id = ?2 AND liked_at <= ?3",
+                params![entry.plugin_id, entry.track_id, entry.deleted_at],
             )?;
             if changed > 0 {
-                added = added.saturating_add(1);
+                removed = removed.saturating_add(1);
             }
         }
         tx.commit()?;
-        Ok(added)
+        Ok(removed)
+    }
+
+    /// Returns stored unlike tombstones used to prevent unliked tracks from resurrecting across sync.
+    pub fn list_unliked_track_tombstones(&self) -> AppResult<Vec<DeletedLikeEntry>> {
+        let raw = self.get_setting(SETTING_SYNC_UNLIKED_TRACKS)?;
+        Ok(raw
+            .and_then(|s| serde_json::from_str::<Vec<DeletedLikeEntry>>(&s).ok())
+            .unwrap_or_default())
+    }
+
+    /// Persists the merged unlike tombstone list in local settings.
+    pub fn save_unliked_track_tombstones(&self, entries: &[DeletedLikeEntry]) -> AppResult<()> {
+        let json = serde_json::to_string(entries).map_err(|err| {
+            AppError::Database(format!("failed to serialize unliked track tombstones: {err}"))
+        })?;
+        self.set_setting(SETTING_SYNC_UNLIKED_TRACKS, &json)
+    }
+
+    /// Records or refreshes an unlike tombstone for `(plugin_id, track_id)`.
+    pub fn record_unliked_track_tombstone(&self, plugin_id: &str, track_id: &str) -> AppResult<()> {
+        let now = Utc::now().timestamp();
+        let mut list = self.list_unliked_track_tombstones()?;
+        if let Some(existing) = list
+            .iter_mut()
+            .find(|e| e.plugin_id == plugin_id && e.track_id == track_id)
+        {
+            existing.deleted_at = now;
+        } else {
+            list.push(DeletedLikeEntry {
+                plugin_id: plugin_id.to_string(),
+                track_id: track_id.to_string(),
+                deleted_at: now,
+            });
+        }
+        self.save_unliked_track_tombstones(&list)
+    }
+
+    /// Removes any stored unlike tombstone for `(plugin_id, track_id)` after a newer like.
+    pub fn clear_unliked_track_tombstone(&self, plugin_id: &str, track_id: &str) -> AppResult<()> {
+        let mut list = self.list_unliked_track_tombstones()?;
+        let before = list.len();
+        list.retain(|e| !(e.plugin_id == plugin_id && e.track_id == track_id));
+        if list.len() != before {
+            self.save_unliked_track_tombstones(&list)?;
+        }
+        Ok(())
     }
 
     /// Returns non-local tracks currently downloaded, downloading, or queued for download.

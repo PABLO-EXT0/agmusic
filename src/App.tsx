@@ -122,18 +122,20 @@ export function App() {
       if (typeof document === 'undefined' || !document.hidden) {
         void syncNow(true);
       }
-    }, 180_000);
+    }, 30_000);
     const onOnline = () => void syncNow(true);
     const onVisible = () => {
-      if (!document.hidden) {
+      if (typeof document === 'undefined' || !document.hidden) {
         void syncNow(true);
       }
     };
     window.addEventListener('online', onOnline);
+    window.addEventListener('focus', onVisible);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       clearInterval(timer);
       window.removeEventListener('online', onOnline);
+      window.removeEventListener('focus', onVisible);
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [inTauri, syncConfigured, syncNow]);

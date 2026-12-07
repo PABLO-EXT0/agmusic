@@ -95,6 +95,7 @@ export interface CloudSyncResult {
   status: CloudSyncStatus;
   playlistsUpdated: number;
   likesAdded: number;
+  likesRemoved?: number;
   downloadsQueued: number;
 }
 

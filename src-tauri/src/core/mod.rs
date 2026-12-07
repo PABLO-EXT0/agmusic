@@ -7,10 +7,10 @@ pub mod sync;
 
 pub use cache::{CacheManager, CacheStats};
 pub use db::{
-    CachedStreamMatch, Database, DeletedDownloadEntry, DeletedEntry, DownloadItem,
-    ExportedUserPlaylist, ImportBackupResult, LibraryBackup, ListeningStats,
+    CachedStreamMatch, Database, DeletedDownloadEntry, DeletedEntry, DeletedLikeEntry,
+    DownloadItem, ExportedUserPlaylist, ImportBackupResult, LibraryBackup, ListeningStats,
     LocalAudioImportEntry, OfflinePlaylist, PlaybackSession, StorageStats, SyncedDownload,
-    SyncedPlaylist, TopAlbumStat, TopArtistStat, TopTrackStat, UserPlaylist,
+    SyncedLikedTrack, SyncedPlaylist, TopAlbumStat, TopArtistStat, TopTrackStat, UserPlaylist,
 };
 pub use discord::DiscordRpcService;
 pub use downloads::DownloadManager;

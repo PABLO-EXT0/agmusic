@@ -1426,4 +1426,100 @@ describe('useSyncStore', () => {
     expect(tauriService.setSetting).toHaveBeenCalledWith('close_to_tray', 'false');
     await useSettingsStore.getState().setCloseToTray(true);
   });
+
+  it('refreshes library on likesRemoved and queues follow-up sync when triggered mid-sync', async () => {
+    vi.mocked(tauriService.listLikedTracks).mockResolvedValue([]);
+    vi.mocked(tauriService.listHistory).mockResolvedValue([]);
+    vi.mocked(tauriService.listSavedAlbums).mockResolvedValue([]);
+    vi.mocked(tauriService.listSavedArtists).mockResolvedValue([]);
+    vi.mocked(tauriService.listSearchHistory).mockResolvedValue([]);
+    vi.mocked(tauriService.listUserPlaylistsLocal).mockResolvedValue([]);
+    vi.mocked(tauriService.listDownloads).mockResolvedValue([]);
+    vi.mocked(tauriService.listOfflinePlaylists).mockResolvedValue([]);
+    vi.mocked(tauriService.getStorageStats).mockResolvedValue({
+      totalBytes: 0,
+      downloadedTracks: 0,
+      cachedTracks: 0,
+    });
+    vi.mocked(tauriService.getSetting).mockResolvedValue(null);
+    vi.mocked(tauriService.hasYtmusicCookie).mockResolvedValue(false);
+    vi.mocked(tauriService.getExtensionConfig).mockResolvedValue({
+      preferFirst: false,
+      preferLossless: false,
+      servers: [],
+    });
+
+    const connectedStatus = {
+      configured: true,
+      githubUser: 'pablo',
+      gistId: 'gist-unlike',
+      lastSyncedAt: 1700000000,
+      syncDownloads: true,
+      wifiOnlyDownloads: true,
+      syncedPlaylistsCount: 0,
+      syncedDownloadsCount: 0,
+    };
+    vi.mocked(tauriService.configureCloudSync).mockResolvedValueOnce({
+      status: connectedStatus,
+      playlistsUpdated: 0,
+      likesAdded: 0,
+      likesRemoved: 0,
+      downloadsQueued: 0,
+    });
+    await useSyncStore.getState().connect('ghp_test_unlike');
+
+    let resolveFirst!: (val: {
+      status: typeof connectedStatus;
+      playlistsUpdated: number;
+      likesAdded: number;
+      likesRemoved: number;
+      downloadsQueued: number;
+    }) => void;
+    const firstPromise = new Promise<{
+      status: typeof connectedStatus;
+      playlistsUpdated: number;
+      likesAdded: number;
+      likesRemoved: number;
+      downloadsQueued: number;
+    }>((res) => {
+      resolveFirst = res;
+    });
+
+    vi.mocked(tauriService.syncCloudNow)
+      .mockReturnValueOnce(firstPromise)
+      .mockResolvedValueOnce({
+        status: connectedStatus,
+        playlistsUpdated: 0,
+        likesAdded: 0,
+        likesRemoved: 1,
+        downloadsQueued: 0,
+      });
+
+    vi.mocked(tauriService.listLikedTracks).mockClear();
+    const runOne = useSyncStore.getState().syncNow(true);
+    // Triggering another sync while in-flight must queue a follow-up rather than dropping it.
+    await useSyncStore.getState().syncNow(true);
+
+    resolveFirst({
+      status: connectedStatus,
+      playlistsUpdated: 0,
+      likesAdded: 0,
+      likesRemoved: 1,
+      downloadsQueued: 0,
+    });
+    await runOne;
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(tauriService.syncCloudNow).toHaveBeenCalledTimes(2);
+    expect(tauriService.listLikedTracks).toHaveBeenCalled();
+
+    vi.mocked(tauriService.disconnectCloudSync).mockResolvedValueOnce({
+      configured: false,
+      syncDownloads: true,
+      wifiOnlyDownloads: true,
+      syncedPlaylistsCount: 0,
+      syncedDownloadsCount: 0,
+    });
+    await useSyncStore.getState().disconnect();
+  });
 });

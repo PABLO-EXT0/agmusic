@@ -28,8 +28,9 @@ const DEFAULT_STATUS: CloudSyncStatus = {
   syncedDownloadsCount: 0,
 };
 
-const AUTO_SYNC_DEBOUNCE_MS = 3000;
+const AUTO_SYNC_DEBOUNCE_MS = 1500;
 let autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingResync = false;
 
 /** Determines whether auto-downloading synced tracks is allowed on the current connection. */
 export function canAutoDownloadSyncedTracks(wifiOnlyDownloads: boolean): boolean {
@@ -112,6 +113,7 @@ export const useSyncStore = create<SyncStoreState>((set, get) => ({
       clearTimeout(autoSyncTimer);
       autoSyncTimer = null;
     }
+    pendingResync = false;
     set({ syncing: true, error: null });
     try {
       const status = await disconnectCloudSync();
@@ -138,7 +140,11 @@ export const useSyncStore = create<SyncStoreState>((set, get) => ({
   },
 
   syncNow: async (silent = false) => {
-    if (!isTauriRuntime() || !get().status.configured || get().syncing) {
+    if (!isTauriRuntime() || !get().status.configured) {
+      return null;
+    }
+    if (get().syncing) {
+      pendingResync = true;
       return null;
     }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -158,6 +164,7 @@ export const useSyncStore = create<SyncStoreState>((set, get) => ({
       if (
         result.playlistsUpdated > 0 ||
         result.likesAdded > 0 ||
+        (result.likesRemoved ?? 0) > 0 ||
         result.downloadsQueued > 0
       ) {
         refreshes.push(
@@ -178,6 +185,13 @@ export const useSyncStore = create<SyncStoreState>((set, get) => ({
         set({ syncing: false, error: msg });
       }
       return null;
+    } finally {
+      if (pendingResync) {
+        pendingResync = false;
+        if (get().status.configured) {
+          void get().syncNow(true);
+        }
+      }
     }
   },
 
