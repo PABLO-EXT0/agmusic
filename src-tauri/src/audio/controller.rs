@@ -9,6 +9,7 @@ use agmusic_plugin_api::{
 use async_trait::async_trait;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
 use tracing::warn;
 use uuid::Uuid;
 
@@ -426,6 +427,10 @@ pub struct PlaybackController {
     resume_on_bluetooth: AtomicBool,
     current_skip_segments: Arc<RwLock<Option<(String, Vec<SkipSegment>)>>>,
     last_sponsorblock_skip: RwLock<Option<(String, u64, Instant)>>,
+    /// Push channel notified after state mutations (consumed by the remote control server).
+    state_tx: broadcast::Sender<PlaybackState>,
+    /// `(queue fingerprint, revision)`; the revision increments whenever the queue changes.
+    queue_revision: std::sync::Mutex<(u64, u64)>,
 }
 
 impl PlaybackController {
@@ -464,7 +469,42 @@ impl PlaybackController {
             resume_on_bluetooth: AtomicBool::new(resume_on_bluetooth),
             current_skip_segments: Arc::new(RwLock::new(None)),
             last_sponsorblock_skip: RwLock::new(None),
+            state_tx: broadcast::channel(64).0,
+            queue_revision: std::sync::Mutex::new((0, 0)),
         }
+    }
+
+    /// Subscribes to playback state change notifications.
+    pub fn subscribe(&self) -> broadcast::Receiver<PlaybackState> {
+        self.state_tx.subscribe()
+    }
+
+    /// Returns the current queue revision, which increases whenever the queue contents or
+    /// order change (detected lazily from a fingerprint, so every mutation path is covered).
+    pub fn queue_revision(&self) -> u64 {
+        match self.state.read() {
+            Ok(guard) => self.revision_for(&guard.queue),
+            Err(_) => 0,
+        }
+    }
+
+    fn revision_for(&self, queue: &[Track]) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for t in queue {
+            t.plugin_id.hash(&mut hasher);
+            t.id.hash(&mut hasher);
+        }
+        queue.len().hash(&mut hasher);
+        let fingerprint = hasher.finish();
+        let Ok(mut guard) = self.queue_revision.lock() else {
+            return 0;
+        };
+        if guard.0 != fingerprint || guard.1 == 0 {
+            guard.0 = fingerprint;
+            guard.1 += 1;
+        }
+        guard.1
     }
 
     /// Replaces the shared [`PlaybackLogBuffer`], [`SponsorBlockClient`], and [`DiscordRpcService`].
@@ -1530,7 +1570,7 @@ impl PlaybackController {
         self.maybe_persist_playing_session();
     }
 
-    async fn play_at_index(
+    pub(crate) async fn play_at_index(
         &self,
         index: usize,
         quality: Option<StreamQuality>,
@@ -1971,6 +2011,9 @@ impl PlaybackController {
     }
 
     fn persist_session_from_state(&self, state: &PlaybackState) {
+        if self.state_tx.receiver_count() > 0 {
+            let _ = self.state_tx.send(state.clone());
+        }
         let session = PlaybackSession {
             queue: state.queue.clone(),
             queue_index: state.queue_index,
