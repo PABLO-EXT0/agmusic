@@ -449,6 +449,9 @@ pub fn run() {
             commands::remote::remote_create_pairing,
             commands::remote::remote_list_devices,
             commands::remote::remote_revoke_device,
+            commands::remote_client::remote_client_store_token,
+            commands::remote_client::remote_client_get_token,
+            commands::remote_client::remote_client_delete_token,
             commands::updater::check_for_update,
             commands::updater::install_update,
         ])

@@ -801,6 +801,23 @@ export function remoteRevokeDevice(id: string): Promise<boolean> {
   return tauriInvoke<boolean>('remote_revoke_device', { id });
 }
 
+// --- Remote control client (phone side): device tokens for paired desktops ---
+
+/** Stores the device token issued by a paired desktop (secret store, namespaced). */
+export function remoteClientStoreToken(hostId: string, token: string): Promise<void> {
+  return tauriInvoke<void>('remote_client_store_token', { hostId, token });
+}
+
+/** Reads the device token for a paired desktop. */
+export function remoteClientGetToken(hostId: string): Promise<string | null> {
+  return tauriInvoke<string | null>('remote_client_get_token', { hostId });
+}
+
+/** Deletes the device token for a paired desktop. */
+export function remoteClientDeleteToken(hostId: string): Promise<void> {
+  return tauriInvoke<void>('remote_client_delete_token', { hostId });
+}
+
 /** Subscribes to a Tauri backend event; resolves to an unlisten function (no-op outside Tauri). */
 export async function listenTauriEvent<T>(
   event: string,
