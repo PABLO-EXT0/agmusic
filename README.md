@@ -21,6 +21,10 @@ All platforms include built-in auto-updates via Settings.
 - **Library & Backups**: Liked songs, listening history, saved albums/artists, custom playlists (with deduplication & playlist merge), and JSON export/restore across devices.
 - **Modular Plugin System**: Pluggable catalog, stream resolver, lyrics, and `yt-dlp` fallback engine.
 
+## Remote Control
+
+Optionally control the desktop player from an Android phone on the same Wi-Fi network: play/pause, skip, seek, volume, and queue editing. It is off by default and is enabled in **Settings > Remote Control**. See the [Remote Control guide](docs/REMOTE_CONTROL.md) for pairing, firewall setup, and security notes. The connection is plain `ws://` on the LAN, protected by a per-device token.
+
 ## Development
 
 ```bash
