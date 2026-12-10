@@ -3,6 +3,8 @@ pub mod commands;
 pub mod core;
 pub mod error;
 pub mod plugins;
+#[cfg(not(target_os = "android"))]
+pub mod remote;
 
 use std::sync::Arc;
 
@@ -119,6 +121,8 @@ pub struct AppState {
     pub ytmusic: Arc<YtMusicPlugin>,
     pub video_proxy: Arc<VideoProxy>,
     #[cfg(not(target_os = "android"))]
+    pub remote: Arc<crate::remote::RemoteService>,
+    #[cfg(not(target_os = "android"))]
     pub desktop_audio: Arc<DesktopAudioBackend>,
 }
 
@@ -137,6 +141,11 @@ pub fn run() {
         builder = builder
             .plugin(tauri_plugin_updater::Builder::new().build())
             .plugin(tauri_plugin_process::init());
+    }
+
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        builder = builder.plugin(tauri_plugin_barcode_scanner::init());
     }
 
     builder
@@ -255,6 +264,35 @@ pub fn run() {
 
             let video_proxy = Arc::new(VideoProxy::new());
 
+            #[cfg(not(target_os = "android"))]
+            let remote = {
+                use tauri::Emitter;
+                let handle = app.handle().clone();
+                let sink: crate::remote::EventSink = Arc::new(move |event| {
+                    let name = match &event {
+                        crate::remote::RemoteEvent::DevicePaired { .. } => "remote-device-paired",
+                        crate::remote::RemoteEvent::DeviceConnected { .. } => {
+                            "remote-device-connected"
+                        }
+                    };
+                    let _ = handle.emit(name, &event);
+                });
+                let remote = Arc::new(crate::remote::RemoteService::new(
+                    Arc::clone(&db),
+                    Arc::clone(&playback),
+                    Some(sink),
+                ));
+                if remote.is_enabled_setting() {
+                    let remote_start = Arc::clone(&remote);
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(err) = remote_start.start().await {
+                            warn!(error = %err, "failed to restore remote control server");
+                        }
+                    });
+                }
+                remote
+            };
+
             app.manage(AppState {
                 db,
                 secrets,
@@ -266,6 +304,8 @@ pub fn run() {
                 discord,
                 ytmusic,
                 video_proxy,
+                #[cfg(not(target_os = "android"))]
+                remote,
                 #[cfg(not(target_os = "android"))]
                 desktop_audio,
             });
@@ -411,6 +451,14 @@ pub fn run() {
             commands::sync::set_cloud_sync_options,
             commands::sync::sync_cloud_now,
             commands::sync::open_external_url,
+            commands::remote::remote_set_enabled,
+            commands::remote::remote_status,
+            commands::remote::remote_create_pairing,
+            commands::remote::remote_list_devices,
+            commands::remote::remote_revoke_device,
+            commands::remote_client::remote_client_store_token,
+            commands::remote_client::remote_client_get_token,
+            commands::remote_client::remote_client_delete_token,
             commands::updater::check_for_update,
             commands::updater::install_update,
         ])

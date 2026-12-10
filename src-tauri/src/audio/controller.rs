@@ -9,6 +9,7 @@ use agmusic_plugin_api::{
 use async_trait::async_trait;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
 use tracing::warn;
 use uuid::Uuid;
 
@@ -20,6 +21,9 @@ use crate::error::{AppError, AppResult};
 use crate::plugins::host::StreamResolvePriority;
 use crate::plugins::PluginHost;
 
+/// Error message (inside `AppError::InvalidInput`) returned by the `*_checked` queue methods
+/// when the caller's expected queue revision is stale.
+pub const STALE_QUEUE_ERR: &str = "stale_queue";
 const PREV_TRACK_RESTART_THRESHOLD_MS: u64 = 3_000;
 const SESSION_SAVE_INTERVAL: Duration = Duration::from_secs(5);
 const BACKEND_SYNC_CACHE_MS: Duration = Duration::from_millis(1_500);
@@ -426,6 +430,10 @@ pub struct PlaybackController {
     resume_on_bluetooth: AtomicBool,
     current_skip_segments: Arc<RwLock<Option<(String, Vec<SkipSegment>)>>>,
     last_sponsorblock_skip: RwLock<Option<(String, u64, Instant)>>,
+    /// Push channel notified after state mutations (consumed by the remote control server).
+    state_tx: broadcast::Sender<PlaybackState>,
+    /// `(queue fingerprint, revision)`; the revision increments whenever the queue changes.
+    queue_revision: std::sync::Mutex<(u64, u64)>,
 }
 
 impl PlaybackController {
@@ -464,7 +472,51 @@ impl PlaybackController {
             resume_on_bluetooth: AtomicBool::new(resume_on_bluetooth),
             current_skip_segments: Arc::new(RwLock::new(None)),
             last_sponsorblock_skip: RwLock::new(None),
+            state_tx: broadcast::channel(64).0,
+            queue_revision: std::sync::Mutex::new((0, 0)),
         }
+    }
+
+    /// Subscribes to playback state change notifications.
+    pub fn subscribe(&self) -> broadcast::Receiver<PlaybackState> {
+        self.state_tx.subscribe()
+    }
+
+    /// Returns the current queue revision, which increases whenever the queue contents or
+    /// order change (detected lazily from a fingerprint, so every mutation path is covered).
+    pub fn queue_revision(&self) -> u64 {
+        match self.state.read() {
+            Ok(guard) => self.revision_for(&guard.queue),
+            Err(_) => 0,
+        }
+    }
+
+    fn check_revision_locked(&self, state: &PlaybackState, expected: Option<u64>) -> AppResult<()> {
+        match expected {
+            Some(rev) if self.revision_for(&state.queue) != rev => {
+                Err(AppError::InvalidInput(STALE_QUEUE_ERR.to_string()))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn revision_for(&self, queue: &[Track]) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for t in queue {
+            t.plugin_id.hash(&mut hasher);
+            t.id.hash(&mut hasher);
+        }
+        queue.len().hash(&mut hasher);
+        let fingerprint = hasher.finish();
+        let Ok(mut guard) = self.queue_revision.lock() else {
+            return 0;
+        };
+        if guard.0 != fingerprint || guard.1 == 0 {
+            guard.0 = fingerprint;
+            guard.1 += 1;
+        }
+        guard.1
     }
 
     /// Replaces the shared [`PlaybackLogBuffer`], [`SponsorBlockClient`], and [`DiscordRpcService`].
@@ -867,11 +919,22 @@ impl PlaybackController {
 
     /// Removes the track at `index` from the queue while keeping `queue_index` valid.
     pub fn remove_from_queue(&self, index: usize) -> AppResult<PlaybackState> {
+        self.remove_from_queue_checked(index, None)
+    }
+
+    /// Like [`Self::remove_from_queue`], but fails with [`STALE_QUEUE_ERR`] if `expected_revision`
+    /// no longer matches, checked under the same state write lock as the mutation.
+    pub fn remove_from_queue_checked(
+        &self,
+        index: usize,
+        expected_revision: Option<u64>,
+    ) -> AppResult<PlaybackState> {
         let snapshot = {
             let mut guard = self
                 .state
                 .write()
                 .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            self.check_revision_locked(&guard, expected_revision)?;
             if index >= guard.queue.len() {
                 return Err(AppError::InvalidInput(
                     "queue index out of bounds".to_string(),
@@ -897,11 +960,22 @@ impl PlaybackController {
 
     /// Moves a queued item from `from_index` to `to_index` and keeps `queue_index` aligned.
     pub fn reorder_queue(&self, from_index: usize, to_index: usize) -> AppResult<PlaybackState> {
+        self.reorder_queue_checked(from_index, to_index, None)
+    }
+
+    /// Like [`Self::reorder_queue`] with an atomic revision check (see [`Self::remove_from_queue_checked`]).
+    pub fn reorder_queue_checked(
+        &self,
+        from_index: usize,
+        to_index: usize,
+        expected_revision: Option<u64>,
+    ) -> AppResult<PlaybackState> {
         let snapshot = {
             let mut guard = self
                 .state
                 .write()
                 .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            self.check_revision_locked(&guard, expected_revision)?;
             let len = guard.queue.len();
             if from_index >= len || to_index >= len {
                 return Err(AppError::InvalidInput(
@@ -1579,17 +1653,32 @@ impl PlaybackController {
         self.maybe_persist_playing_session();
     }
 
-    async fn play_at_index(
+    pub(crate) async fn play_at_index(
         &self,
         index: usize,
         quality: Option<StreamQuality>,
     ) -> AppResult<PlaybackState> {
+        self.play_at_index_checked(index, quality, None).await
+    }
+
+    /// [`Self::play_at_index`] whose first attempt verifies `expected_revision` under the state
+    /// write lock (fails with [`STALE_QUEUE_ERR`]).
+    pub(crate) async fn play_at_index_checked(
+        &self,
+        index: usize,
+        quality: Option<StreamQuality>,
+        expected_revision: Option<u64>,
+    ) -> AppResult<PlaybackState> {
+        let mut expected_revision = expected_revision;
         let mut current_idx = index;
         let mut consecutive_failures = 0usize;
 
         loop {
-            match self.play_at_index_once(current_idx, quality).await {
+            match self.play_at_index_once(current_idx, quality, expected_revision.take()).await {
                 Ok(state) => return Ok(state),
+                Err(AppError::InvalidInput(m)) if m == STALE_QUEUE_ERR => {
+                    return Err(AppError::InvalidInput(m));
+                }
                 Err(err) => {
                     if !self.is_auto_skip_on_error()
                         || consecutive_failures >= MAX_AUTO_SKIP_CONSECUTIVE_FAILURES
@@ -1642,6 +1731,7 @@ impl PlaybackController {
         &self,
         index: usize,
         quality: Option<StreamQuality>,
+        expected_revision: Option<u64>,
     ) -> AppResult<PlaybackState> {
         let my_gen = self.play_generation.fetch_add(1, Ordering::SeqCst) + 1;
         let track = {
@@ -1649,6 +1739,7 @@ impl PlaybackController {
                 .state
                 .write()
                 .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            self.check_revision_locked(&guard, expected_revision)?;
             let track = guard
                 .queue
                 .get(index)
@@ -2020,6 +2111,9 @@ impl PlaybackController {
     }
 
     fn persist_session_from_state(&self, state: &PlaybackState) {
+        if self.state_tx.receiver_count() > 0 {
+            let _ = self.state_tx.send(state.clone());
+        }
         let session = PlaybackSession {
             queue: state.queue.clone(),
             queue_index: state.queue_index,

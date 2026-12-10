@@ -33,6 +33,17 @@ async-trait.workspace = true
 [target.'cfg(target_os = "android")'.dependencies]
 sha2 = "0.10"
 
+# LAN remote control server (desktop only; never compiled for Android).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+axum = { version = "0.7", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
+local-ip-address = "0.6"
+rand = "0.8"
+sha2 = "0.10"
+subtle = "2"
+
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-barcode-scanner = "2.5"
+
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 keyring = { version = "3", features = ["sync-secret-service", "apple-native", "windows-native"] }
@@ -46,4 +57,6 @@ symphonia-opus = "0.1"
 discord-rich-presence = "1.1"
 
 [dev-dependencies]
+tokio-tungstenite = "0.24"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 agmusic-plugin-mock = { path = "../plugins/mock" }
