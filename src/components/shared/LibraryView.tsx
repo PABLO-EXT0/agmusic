@@ -1294,9 +1294,13 @@ export function LibraryView() {
                   <button
                     type="button"
                     disabled={filteredUserPlaylistTracks.length === 0}
-                    onClick={() => {
-                      void enqueueMany(filteredUserPlaylistTracks);
-                      showToast(`Added to queue: ${filteredUserPlaylistTracks.length} track${filteredUserPlaylistTracks.length === 1 ? '' : 's'}`);
+                    onClick={async () => {
+                      try {
+                        await enqueueMany(filteredUserPlaylistTracks);
+                        showToast(`Added to queue: ${filteredUserPlaylistTracks.length} track${filteredUserPlaylistTracks.length === 1 ? '' : 's'}`);
+                      } catch (error) {
+                        showToast(toErrorMessage(error));
+                      }
                     }}
                     className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3.5 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18] disabled:opacity-40"
                   >
@@ -1305,9 +1309,13 @@ export function LibraryView() {
                   <button
                     type="button"
                     disabled={filteredUserPlaylistTracks.length === 0}
-                    onClick={() => {
-                      void playNextMany(filteredUserPlaylistTracks);
-                      showToast(`Playing next: ${filteredUserPlaylistTracks.length} track${filteredUserPlaylistTracks.length === 1 ? '' : 's'}`);
+                    onClick={async () => {
+                      try {
+                        await playNextMany(filteredUserPlaylistTracks);
+                        showToast(`Playing next: ${filteredUserPlaylistTracks.length} track${filteredUserPlaylistTracks.length === 1 ? '' : 's'}`);
+                      } catch (error) {
+                        showToast(toErrorMessage(error));
+                      }
                     }}
                     className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3.5 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18] disabled:opacity-40"
                   >
@@ -1465,9 +1473,13 @@ export function LibraryView() {
                   <button
                     type="button"
                     disabled={filteredOfflinePlaylistTracks.length === 0}
-                    onClick={() => {
-                      void enqueueMany(filteredOfflinePlaylistTracks);
-                      showToast(`Added to queue: ${filteredOfflinePlaylistTracks.length} track${filteredOfflinePlaylistTracks.length === 1 ? '' : 's'}`);
+                    onClick={async () => {
+                      try {
+                        await enqueueMany(filteredOfflinePlaylistTracks);
+                        showToast(`Added to queue: ${filteredOfflinePlaylistTracks.length} track${filteredOfflinePlaylistTracks.length === 1 ? '' : 's'}`);
+                      } catch (error) {
+                        showToast(toErrorMessage(error));
+                      }
                     }}
                     className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3.5 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18] disabled:opacity-40"
                   >
@@ -1476,9 +1488,13 @@ export function LibraryView() {
                   <button
                     type="button"
                     disabled={filteredOfflinePlaylistTracks.length === 0}
-                    onClick={() => {
-                      void playNextMany(filteredOfflinePlaylistTracks);
-                      showToast(`Playing next: ${filteredOfflinePlaylistTracks.length} track${filteredOfflinePlaylistTracks.length === 1 ? '' : 's'}`);
+                    onClick={async () => {
+                      try {
+                        await playNextMany(filteredOfflinePlaylistTracks);
+                        showToast(`Playing next: ${filteredOfflinePlaylistTracks.length} track${filteredOfflinePlaylistTracks.length === 1 ? '' : 's'}`);
+                      } catch (error) {
+                        showToast(toErrorMessage(error));
+                      }
                     }}
                     className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3.5 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18] disabled:opacity-40"
                   >
@@ -1625,9 +1641,13 @@ export function LibraryView() {
                   <button
                     type="button"
                     disabled={filteredRemotePlaylistTracks.length === 0}
-                    onClick={() => {
-                      void enqueueMany(filteredRemotePlaylistTracks);
-                      showToast(`Added to queue: ${filteredRemotePlaylistTracks.length} track${filteredRemotePlaylistTracks.length === 1 ? '' : 's'}`);
+                    onClick={async () => {
+                      try {
+                        await enqueueMany(filteredRemotePlaylistTracks);
+                        showToast(`Added to queue: ${filteredRemotePlaylistTracks.length} track${filteredRemotePlaylistTracks.length === 1 ? '' : 's'}`);
+                      } catch (error) {
+                        showToast(toErrorMessage(error));
+                      }
                     }}
                     className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3.5 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18] disabled:opacity-40"
                   >
@@ -1636,9 +1656,13 @@ export function LibraryView() {
                   <button
                     type="button"
                     disabled={filteredRemotePlaylistTracks.length === 0}
-                    onClick={() => {
-                      void playNextMany(filteredRemotePlaylistTracks);
-                      showToast(`Playing next: ${filteredRemotePlaylistTracks.length} track${filteredRemotePlaylistTracks.length === 1 ? '' : 's'}`);
+                    onClick={async () => {
+                      try {
+                        await playNextMany(filteredRemotePlaylistTracks);
+                        showToast(`Playing next: ${filteredRemotePlaylistTracks.length} track${filteredRemotePlaylistTracks.length === 1 ? '' : 's'}`);
+                      } catch (error) {
+                        showToast(toErrorMessage(error));
+                      }
                     }}
                     className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3.5 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18] disabled:opacity-40"
                   >

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Download,
   Home,
@@ -54,6 +54,25 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
     x: number;
     y: number;
   } | null>(null);
+
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(
+    null,
+  );
+
+  useLayoutEffect(() => {
+    if (!menu) {
+      setMenuPos(null);
+      return;
+    }
+    const rect = menuRef.current?.getBoundingClientRect();
+    const width = rect?.width || 176;
+    const height = rect?.height || 76;
+    setMenuPos({
+      left: Math.max(0, Math.min(menu.x, window.innerWidth - width)),
+      top: Math.max(0, Math.min(menu.y, window.innerHeight - height)),
+    });
+  }, [menu]);
 
   useEffect(() => {
     if (!menu) {
@@ -213,8 +232,12 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
 
       {menu && (
         <div
+          ref={menuRef}
           role="menu"
-          style={{ left: menu.x, top: menu.y }}
+          style={{
+            left: menuPos?.left ?? menu.x,
+            top: menuPos?.top ?? menu.y,
+          }}
           className="fixed z-50 w-44 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-1 shadow-lg"
           onClick={(event) => event.stopPropagation()}
         >

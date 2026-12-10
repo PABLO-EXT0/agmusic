@@ -435,6 +435,16 @@ describe('usePlayerStore', () => {
     expect(usePlayerStore.getState().playback.queue).toHaveLength(2);
   });
 
+  it('enqueueMany rejects when the backend call fails', async () => {
+    vi.mocked(tauriService.enqueueTracks).mockRejectedValueOnce(
+      new Error('boom'),
+    );
+    await expect(
+      usePlayerStore.getState().enqueueMany([SECOND_TRACK]),
+    ).rejects.toThrow('boom');
+    expect(usePlayerStore.getState().error).toBeTruthy();
+  });
+
   it('handles playNext, removeFromQueue, reorderQueue, and clearQueue', async () => {
     vi.mocked(tauriService.playNext).mockResolvedValueOnce({
       ...PLAYING_STATE,

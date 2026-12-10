@@ -160,6 +160,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
 
   async function runPlaybackAction(
     action: () => Promise<PlaybackState>,
+    rethrow = false,
   ): Promise<void> {
     const prevTrack = get().playback.currentTrack;
     set({ loading: true, error: null });
@@ -173,6 +174,9 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       );
     } catch (err) {
       set({ loading: false, error: toErrorMessage(err) });
+      if (rethrow) {
+        throw err;
+      }
     }
   }
 
@@ -377,9 +381,9 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
 
     playNext: (track) => runPlaybackAction(() => playNextIpc(track)),
 
-    enqueueMany: (tracks) => runPlaybackAction(() => enqueueTracks(tracks)),
+    enqueueMany: (tracks) => runPlaybackAction(() => enqueueTracks(tracks), true),
 
-    playNextMany: (tracks) => runPlaybackAction(() => playNextTracks(tracks)),
+    playNextMany: (tracks) => runPlaybackAction(() => playNextTracks(tracks), true),
 
     removeFromQueue: (index) =>
       runPlaybackAction(() => removeFromQueueIpc(index)),
