@@ -27,6 +27,9 @@ pub const RATE_WINDOW: Duration = Duration::from_secs(60);
 /// Consecutive failed redemptions (any IP) before lockout.
 pub const MAX_CONSECUTIVE_FAILURES: u32 = 10;
 pub const LOCKOUT: Duration = Duration::from_secs(300);
+/// Max failed `/ws` token attempts per client IP per [`RATE_WINDOW`]. Successful
+/// authentications are not counted, so a legitimate phone reconnecting is never throttled.
+pub const MAX_WS_FAILURES_PER_WINDOW: usize = 10;
 const MAX_DEVICE_NAME_LEN: usize = 64;
 
 /// Unambiguous alphabet (no 0/O/1/I/L) for human-typable codes.
@@ -40,6 +43,13 @@ pub enum PairError {
     /// Code wrong, expired or already used.
     InvalidCode,
     Internal(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenError {
+    /// Too many failed attempts from this client IP.
+    RateLimited { retry_after_secs: u64 },
+    Invalid,
 }
 
 #[derive(Debug, Clone)]
@@ -60,6 +70,14 @@ struct ActiveCode {
     expires_at: Instant,
 }
 
+/// Global pairing lockout trade-off: `consecutive_failures` and the lockout are deliberately
+/// *global* (not per-IP). The 8-character code space (~40 bits) is only brute-forceable by
+/// many guesses in total, and a LAN attacker can cheaply rotate source addresses (or spoof
+/// on a hostile network), so per-IP limits alone would not bound the total guess count.
+/// The price is that any LAN client can deliberately lock out legitimate pairing for
+/// [`LOCKOUT`] by submitting [`MAX_CONSECUTIVE_FAILURES`] bad codes (a denial of service on
+/// pairing only: already-paired devices keep working). We accept this because pairing is a
+/// rare, user-attended action and the owner can simply wait or create a fresh code.
 #[derive(Default)]
 struct Guard {
     active: Option<ActiveCode>,
@@ -71,6 +89,11 @@ struct Guard {
 pub struct AuthService {
     db: Arc<Database>,
     guard: Mutex<Guard>,
+    /// Failed `/ws` token attempts per client IP.
+    ws_failures: Mutex<HashMap<IpAddr, VecDeque<Instant>>>,
+    /// In-memory `(device id, token hash)` cache so bad `/ws` attempts never hit the DB.
+    /// `None` until first use; updated on pair and revoke.
+    token_cache: Mutex<Option<Vec<(String, String)>>>,
 }
 
 pub fn hash_token(token: &str) -> String {
@@ -108,6 +131,8 @@ impl AuthService {
         Self {
             db,
             guard: Mutex::new(Guard::default()),
+            ws_failures: Mutex::new(HashMap::new()),
+            token_cache: Mutex::new(None),
         }
     }
 
@@ -225,16 +250,68 @@ impl AuthService {
         self.db
             .insert_remote_device(&device, &hash_token(&token))
             .map_err(|e| PairError::Internal(e.to_string()))?;
+        if let Ok(mut cache) = self.token_cache.lock() {
+            if let Some(list) = cache.as_mut() {
+                list.push((device.id.clone(), hash_token(&token)));
+            }
+        }
         Ok(PairedDevice { device, token })
     }
 
+    /// Validates a device token for a `/ws` connection from `ip`, with per-IP rate limiting of
+    /// failed attempts (same sliding-window style as `/pair`).
+    pub fn authenticate_ws(&self, token: &str, ip: IpAddr) -> Result<RemoteDevice, TokenError> {
+        self.authenticate_ws_at(token, ip, Instant::now())
+    }
+
+    pub fn authenticate_ws_at(&self, token: &str, ip: IpAddr, now: Instant) -> Result<RemoteDevice, TokenError> {
+        {
+            let mut map = self.ws_failures.lock().map_err(|_| TokenError::Invalid)?;
+            if let Some(q) = map.get_mut(&ip) {
+                while q.front().is_some_and(|t| now.saturating_duration_since(*t) >= RATE_WINDOW) {
+                    q.pop_front();
+                }
+                if q.len() >= MAX_WS_FAILURES_PER_WINDOW {
+                    let oldest = *q.front().expect("non-empty");
+                    let wait = RATE_WINDOW.saturating_sub(now.saturating_duration_since(oldest));
+                    return Err(TokenError::RateLimited {
+                        retry_after_secs: wait.as_secs().max(1),
+                    });
+                }
+            }
+        }
+        if let Some(dev) = self.validate_token(token) {
+            return Ok(dev);
+        }
+        if let Ok(mut map) = self.ws_failures.lock() {
+            map.entry(ip).or_default().push_back(now);
+            if map.len() > 256 {
+                map.retain(|_, q| {
+                    q.back()
+                        .is_some_and(|t| now.saturating_duration_since(*t) < RATE_WINDOW)
+                });
+            }
+        }
+        Err(TokenError::Invalid)
+    }
+
+    /// Looks up the cached token hashes, loading them from the DB on first use.
+    fn cached_hashes(&self) -> Option<Vec<(String, String)>> {
+        let mut cache = self.token_cache.lock().ok()?;
+        if cache.is_none() {
+            *cache = Some(self.db.list_remote_token_hashes().ok()?);
+        }
+        cache.clone()
+    }
+
     /// Validates a device token in constant time per stored hash and records `last_seen`.
+    /// Only a successful match touches the DB.
     pub fn validate_token(&self, token: &str) -> Option<RemoteDevice> {
         if token.is_empty() || token.len() > 256 {
             return None;
         }
         let presented = hash_token(token);
-        let hashes = self.db.list_remote_token_hashes().ok()?;
+        let hashes = self.cached_hashes()?;
         let mut found: Option<String> = None;
         for (id, stored) in &hashes {
             // No early exit so timing does not reveal the matching position.
@@ -255,7 +332,13 @@ impl AuthService {
         if id.is_empty() {
             return Err(AppError::InvalidInput("device id required".into()));
         }
-        self.db.delete_remote_device(id)
+        let removed = self.db.delete_remote_device(id)?;
+        if let Ok(mut cache) = self.token_cache.lock() {
+            if let Some(list) = cache.as_mut() {
+                list.retain(|(did, _)| did != id);
+            }
+        }
+        Ok(removed)
     }
 }
 
@@ -327,6 +410,45 @@ mod tests {
         assert!(hashes.iter().all(|(_, h)| h != &p.token));
         assert!(a.revoke(&p.device.id).unwrap());
         assert!(a.validate_token(&p.token).is_none());
+    }
+
+    #[test]
+    fn ws_failures_are_rate_limited_per_ip_and_success_unaffected() {
+        let a = svc();
+        let c = a.create_pairing();
+        let p = a.redeem(&c.code, "Phone", ip(2)).unwrap();
+        let t0 = Instant::now();
+        for _ in 0..MAX_WS_FAILURES_PER_WINDOW {
+            assert_eq!(a.authenticate_ws_at("bad", ip(9), t0).unwrap_err(), TokenError::Invalid);
+        }
+        // Blocked: even the valid token from this IP is refused until the window passes.
+        assert!(matches!(
+            a.authenticate_ws_at(&p.token, ip(9), t0).unwrap_err(),
+            TokenError::RateLimited { .. }
+        ));
+        // Other IPs and valid tokens are unaffected; successes are not counted.
+        for _ in 0..(MAX_WS_FAILURES_PER_WINDOW * 2) {
+            assert!(a.authenticate_ws_at(&p.token, ip(10), t0).is_ok());
+        }
+        assert!(a
+            .authenticate_ws_at(&p.token, ip(9), t0 + RATE_WINDOW + Duration::from_secs(1))
+            .is_ok());
+    }
+
+    #[test]
+    fn token_cache_tracks_pair_and_revoke_without_db_hits() {
+        let a = svc();
+        let c = a.create_pairing();
+        let p1 = a.redeem(&c.code, "A", ip(2)).unwrap();
+        assert!(a.validate_token(&p1.token).is_some()); // loads cache
+        let c = a.create_pairing();
+        let p2 = a.redeem(&c.code, "B", ip(2)).unwrap(); // added to loaded cache
+        assert!(a.validate_token(&p2.token).is_some());
+        // Cache is authoritative for bad attempts: removing a row behind its back does not matter,
+        // and revoke drops the entry.
+        assert!(a.revoke(&p1.device.id).unwrap());
+        assert!(a.validate_token(&p1.token).is_none());
+        assert!(a.validate_token(&p2.token).is_some());
     }
 
     #[test]

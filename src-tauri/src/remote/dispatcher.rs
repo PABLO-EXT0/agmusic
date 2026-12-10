@@ -2,6 +2,7 @@
 
 use agmusic_plugin_api::PlaybackStatus;
 
+use crate::audio::controller::STALE_QUEUE_ERR;
 use crate::audio::PlaybackController;
 use crate::error::AppError;
 
@@ -32,8 +33,13 @@ impl DispatchError {
 impl From<AppError> for DispatchError {
     fn from(err: AppError) -> Self {
         match err {
+            AppError::InvalidInput(m) if m == STALE_QUEUE_ERR => Self::stale(),
             AppError::InvalidInput(m) => Self::new(error_code::OUT_OF_RANGE, m),
-            other => Self::new(error_code::INTERNAL, other.to_string()),
+            other => {
+                // Detail stays on the desktop; the phone only gets a generic message.
+                tracing::warn!(error = %other, "remote command failed");
+                Self::new(error_code::INTERNAL, "internal error")
+            }
         }
     }
 }
@@ -111,19 +117,19 @@ pub async fn dispatch(ctrl: &PlaybackController, command: ClientCommand) -> Resu
         ClientCommand::PlayIndex { index, revision } => {
             check_revision(ctrl, revision)?;
             check_index(ctrl.get_state()?.queue.len(), index)?;
-            ctrl.play_at_index(index, None).await?;
+            ctrl.play_at_index_checked(index, None, Some(revision)).await?;
         }
         ClientCommand::Remove { index, revision } => {
             check_revision(ctrl, revision)?;
             check_index(ctrl.get_state()?.queue.len(), index)?;
-            ctrl.remove_from_queue(index)?;
+            ctrl.remove_from_queue_checked(index, Some(revision))?;
         }
         ClientCommand::Reorder { from, to, revision } => {
             check_revision(ctrl, revision)?;
             let len = ctrl.get_state()?.queue.len();
             check_index(len, from)?;
             check_index(len, to)?;
-            ctrl.reorder_queue(from, to)?;
+            ctrl.reorder_queue_checked(from, to, Some(revision))?;
         }
         ClientCommand::ClearQueue => {
             ctrl.clear_queue().await?;
@@ -212,6 +218,29 @@ mod tests {
         assert_eq!(q.len(), 2);
         assert!(q.iter().all(|t| t.id != tracks[1].id));
         assert_ne!(ctrl.queue_revision(), rev);
+    }
+
+    #[tokio::test]
+    async fn checked_mutations_reject_stale_revision_atomically() {
+        let (ctrl, _db, _t) = controller_with_queue().await;
+        let rev = ctrl.queue_revision();
+        ctrl.reorder_queue(0, 2).unwrap();
+        for r in [
+            ctrl.remove_from_queue_checked(0, Some(rev)).map(|_| ()),
+            ctrl.reorder_queue_checked(0, 1, Some(rev)).map(|_| ()),
+            ctrl.play_at_index_checked(0, None, Some(rev)).await.map(|_| ()),
+        ] {
+            assert!(matches!(r, Err(AppError::InvalidInput(m)) if m == STALE_QUEUE_ERR));
+        }
+        assert_eq!(ctrl.get_state().unwrap().queue.len(), 3);
+        assert!(ctrl.remove_from_queue_checked(0, Some(ctrl.queue_revision())).is_ok());
+    }
+
+    #[test]
+    fn internal_errors_are_generic() {
+        let e: DispatchError = AppError::Audio("secret path /home/x".into()).into();
+        assert_eq!(e.code, error_code::INTERNAL);
+        assert_eq!(e.message, "internal error");
     }
 
     #[tokio::test]

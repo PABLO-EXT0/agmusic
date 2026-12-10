@@ -24,7 +24,7 @@ use tokio::task::JoinHandle;
 use crate::audio::PlaybackController;
 use crate::core::RemoteDevice;
 
-use super::auth::{AuthService, PairError};
+use super::auth::{AuthService, PairError, TokenError};
 use super::dispatcher::dispatch;
 use super::protocol::{error_code, ClientMessage, ServerMessage, StatePayload, PROTOCOL_VERSION};
 use super::{EventSink, RemoteEvent};
@@ -272,13 +272,22 @@ fn bearer_token(headers: &HeaderMap) -> Option<String> {
 
 async fn ws_handler(
     State(ctx): State<Arc<ServerCtx>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Query(q): Query<WsQuery>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
     let token = q.token.or_else(|| bearer_token(&headers)).unwrap_or_default();
-    let Some(device) = ctx.auth.validate_token(&token) else {
-        return StatusCode::UNAUTHORIZED.into_response();
+    let device = match ctx.auth.authenticate_ws(&token, peer.ip()) {
+        Ok(d) => d,
+        Err(TokenError::Invalid) => return StatusCode::UNAUTHORIZED.into_response(),
+        Err(TokenError::RateLimited { retry_after_secs }) => {
+            let mut resp = StatusCode::TOO_MANY_REQUESTS.into_response();
+            if let Ok(v) = HeaderValue::from_str(&retry_after_secs.to_string()) {
+                resp.headers_mut().insert(header::RETRY_AFTER, v);
+            }
+            return resp;
+        }
     };
     let Ok(permit) = Arc::clone(&ctx.conn_limit).try_acquire_owned() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
