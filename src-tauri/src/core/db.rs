@@ -266,6 +266,16 @@ pub struct LocalAudioImportEntry {
 
 const TRACK_SELECT_COLS: &str = "t.plugin_id, t.track_id, t.title, t.artists_json, t.album, t.album_id, t.duration_ms, t.isrc, t.artwork_url, t.explicit";
 
+/// A phone (or other client) paired with the desktop remote control server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteDevice {
+    pub id: String,
+    pub name: String,
+    pub created_at: i64,
+    pub last_seen: Option<i64>,
+}
+
 /// Thread-safe SQLite database wrapper for settings, plugin state, library, downloads, and metadata caches.
 pub struct Database {
     conn: Mutex<Connection>,
@@ -491,7 +501,114 @@ impl Database {
             tx.commit()?;
         }
 
+        let applied_v3: Option<i64> = conn
+            .query_row(
+                "SELECT version FROM schema_migrations WHERE version = 3",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        if applied_v3.is_none() {
+            let tx = conn.transaction()?;
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS remote_devices (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    token_hash TEXT NOT NULL UNIQUE,
+                    created_at INTEGER NOT NULL,
+                    last_seen INTEGER
+                );",
+            )?;
+            tx.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+                params![3_i64, Utc::now().timestamp()],
+            )?;
+            tx.commit()?;
+        }
+
         Ok(())
+    }
+
+    // -------------------------------------------------------------------------
+    // Remote control devices (device-local; never synced)
+    // -------------------------------------------------------------------------
+
+    /// Registers a paired remote device. Only the SHA-256 hash of its token is stored.
+    pub fn insert_remote_device(&self, device: &RemoteDevice, token_hash: &str) -> AppResult<()> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO remote_devices (id, name, token_hash, created_at, last_seen)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                device.id,
+                device.name,
+                token_hash,
+                device.created_at,
+                device.last_seen
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Lists paired remote devices, newest first.
+    pub fn list_remote_devices(&self) -> AppResult<Vec<RemoteDevice>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, name, created_at, last_seen FROM remote_devices ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(RemoteDevice {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                created_at: row.get(2)?,
+                last_seen: row.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Returns `(device_id, token_hash)` for every paired device (for constant-time matching).
+    pub fn list_remote_token_hashes(&self) -> AppResult<Vec<(String, String)>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare("SELECT id, token_hash FROM remote_devices")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Returns a paired device by id.
+    pub fn get_remote_device(&self, id: &str) -> AppResult<Option<RemoteDevice>> {
+        let conn = self.lock_conn()?;
+        Ok(conn
+            .query_row(
+                "SELECT id, name, created_at, last_seen FROM remote_devices WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok(RemoteDevice {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        created_at: row.get(2)?,
+                        last_seen: row.get(3)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Updates the `last_seen` timestamp of a paired device.
+    pub fn touch_remote_device(&self, id: &str, at: i64) -> AppResult<()> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE remote_devices SET last_seen = ?2 WHERE id = ?1",
+            params![id, at],
+        )?;
+        Ok(())
+    }
+
+    /// Revokes a paired device. Returns whether a device was removed.
+    pub fn delete_remote_device(&self, id: &str) -> AppResult<bool> {
+        let conn = self.lock_conn()?;
+        Ok(conn.execute("DELETE FROM remote_devices WHERE id = ?1", params![id])? > 0)
     }
 
     // -------------------------------------------------------------------------
@@ -3031,6 +3148,28 @@ mod tests {
     }
 
     #[test]
+    fn remote_device_crud_roundtrip() {
+        let db = Database::open_in_memory().unwrap();
+        let dev = RemoteDevice {
+            id: "d1".into(),
+            name: "Pixel".into(),
+            created_at: 10,
+            last_seen: None,
+        };
+        db.insert_remote_device(&dev, "hash1").unwrap();
+        assert_eq!(db.list_remote_devices().unwrap(), vec![dev.clone()]);
+        assert_eq!(
+            db.list_remote_token_hashes().unwrap(),
+            vec![("d1".to_string(), "hash1".to_string())]
+        );
+        db.touch_remote_device("d1", 99).unwrap();
+        assert_eq!(db.get_remote_device("d1").unwrap().unwrap().last_seen, Some(99));
+        assert!(db.delete_remote_device("d1").unwrap());
+        assert!(!db.delete_remote_device("d1").unwrap());
+        assert!(db.list_remote_devices().unwrap().is_empty());
+    }
+
+    #[test]
     fn migrations_are_idempotent_and_apply_v2() {
         let db = Database::open_in_memory().expect("open in-memory db");
         db.run_migrations().expect("re-run migrations");
@@ -3039,9 +3178,10 @@ mod tests {
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(count, 2);
+        assert_eq!(count, 3);
 
         for table in [
+            "remote_devices",
             "downloaded_tracks",
             "playlist_tracks",
             "liked_tracks",
