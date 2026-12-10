@@ -1,8 +1,22 @@
+import { useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, ListMusic, Music2, Trash2, Volume2, X } from 'lucide-react';
 import { useRemoteControlStore } from '../../stores/useRemoteControlStore';
 import { formatDurationMs } from '../shared/format';
 
-/** Desktop queue: tap to play, reorder with arrows, remove, clear. All edits carry the queue revision. */
+export const SWIPE_REMOVE_THRESHOLD = 80;
+export const SWIPE_MAX = 120;
+
+/** Clamp a horizontal drag to leftward-only movement. */
+export function clampSwipe(dx: number): number {
+  return Math.max(-SWIPE_MAX, Math.min(0, dx));
+}
+
+/** True when a released swipe is far enough left to remove the row. */
+export function shouldRemoveOnSwipe(dx: number): boolean {
+  return dx <= -SWIPE_REMOVE_THRESHOLD;
+}
+
+/** Desktop queue: tap to play, reorder with arrows, remove (button or swipe left), clear. All edits carry the queue revision. */
 export function RemoteQueue() {
   const snapshot = useRemoteControlStore((s) => s.snapshot);
   const staleNotice = useRemoteControlStore((s) => s.staleNotice);
@@ -47,9 +61,10 @@ export function RemoteQueue() {
           {queue.map((track, index) => {
             const active = index === activeIndex;
             return (
-              <li
+              <SwipeRow
                 key={`${track.pluginId}:${track.id}:${index}`}
-                className={`flex items-center gap-1 rounded-[8px] ${active ? 'bg-[#1C1B18]' : ''}`}
+                className={active ? 'bg-[#1C1B18]' : ''}
+                onSwipeRemove={() => void removeAt(index)}
               >
                 <button
                   type="button"
@@ -81,7 +96,7 @@ export function RemoteQueue() {
                     aria-label={`Move ${track.title} up`}
                     disabled={index === 0}
                     onClick={() => void reorder(index, index - 1)}
-                    className="flex h-9 w-8 items-center justify-center text-[#A09A8E] disabled:opacity-30"
+                    className="flex h-11 w-11 items-center justify-center text-[#A09A8E] disabled:opacity-30"
                   >
                     <ChevronUp className="h-4 w-4" strokeWidth={1.5} />
                   </button>
@@ -90,7 +105,7 @@ export function RemoteQueue() {
                     aria-label={`Move ${track.title} down`}
                     disabled={index === queue.length - 1}
                     onClick={() => void reorder(index, index + 1)}
-                    className="flex h-9 w-8 items-center justify-center text-[#A09A8E] disabled:opacity-30"
+                    className="flex h-11 w-11 items-center justify-center text-[#A09A8E] disabled:opacity-30"
                   >
                     <ChevronDown className="h-4 w-4" strokeWidth={1.5} />
                   </button>
@@ -98,16 +113,77 @@ export function RemoteQueue() {
                     type="button"
                     aria-label={`Remove ${track.title} from queue`}
                     onClick={() => void removeAt(index)}
-                    className="flex h-9 w-8 items-center justify-center text-[#A09A8E] active:text-[#D96B6B]"
+                    className="flex h-11 w-11 items-center justify-center text-[#A09A8E] active:text-[#D96B6B]"
                   >
                     <X className="h-4 w-4" strokeWidth={1.5} />
                   </button>
                 </div>
-              </li>
+              </SwipeRow>
             );
           })}
         </ul>
       )}
     </div>
+  );
+}
+
+function SwipeRow({
+  children,
+  className,
+  onSwipeRemove,
+}: {
+  children: React.ReactNode;
+  className: string;
+  onSwipeRemove: () => void;
+}) {
+  const [offset, setOffset] = useState(0);
+  const start = useRef<{ x: number; y: number; id: number } | null>(null);
+  const horizontal = useRef(false);
+
+  const reset = () => {
+    start.current = null;
+    horizontal.current = false;
+    setOffset(0);
+  };
+
+  return (
+    <li className="relative overflow-hidden rounded-[8px] bg-[#D96B6B]/20">
+      <div className="absolute inset-y-0 right-0 flex w-24 items-center justify-center text-[#D96B6B]" aria-hidden="true">
+        <Trash2 className="h-5 w-5" strokeWidth={1.5} />
+      </div>
+      <div
+        data-testid="queue-row"
+        style={{
+          transform: `translateX(${offset}px)`,
+          touchAction: 'pan-y',
+          transition: start.current ? 'none' : 'transform 150ms',
+        }}
+        className={`relative flex items-center gap-1 rounded-[8px] bg-[#0E0D0B] ${className}`}
+        onPointerDown={(e) => {
+          if (e.pointerType === 'mouse') return;
+          start.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
+        }}
+        onPointerMove={(e) => {
+          const st = start.current;
+          if (!st || st.id !== e.pointerId) return;
+          const dx = e.clientX - st.x;
+          const dy = e.clientY - st.y;
+          if (!horizontal.current) {
+            if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy)) return;
+            horizontal.current = true;
+          }
+          setOffset(clampSwipe(dx));
+        }}
+        onPointerUp={() => {
+          const final = offset;
+          const wasSwipe = horizontal.current;
+          reset();
+          if (wasSwipe && shouldRemoveOnSwipe(final)) onSwipeRemove();
+        }}
+        onPointerCancel={reset}
+      >
+        {children}
+      </div>
+    </li>
   );
 }
