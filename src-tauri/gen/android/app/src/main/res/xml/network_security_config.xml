@@ -1,8 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  LAN remote control talks plain ws:// / http:// to the desktop on its private IP
+  (10.x, 172.16-31.x, 192.168.x, *.local). Android's network-security-config matches
+  hostnames only; it cannot express CIDR ranges, and a literal IP is matched as an exact
+  string. Enumerating the private ranges is therefore impossible, so cleartext is permitted
+  at the base level. Mitigations: all public traffic in this app is https, and
+  src/services/remoteClient.ts refuses to build http/ws URLs for non-private hosts.
+  This file is committed (CI builds gen/android as-is, it is not regenerated); if
+  `tauri android init` is ever re-run, re-apply this file.
+-->
 <network-security-config>
-  <base-config cleartextTrafficPermitted="false" />
+  <base-config cleartextTrafficPermitted="true" />
   <domain-config cleartextTrafficPermitted="true">
     <domain includeSubdomains="false">127.0.0.1</domain>
     <domain includeSubdomains="false">localhost</domain>
+    <domain includeSubdomains="true">local</domain>
   </domain-config>
 </network-security-config>
