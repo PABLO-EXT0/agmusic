@@ -255,3 +255,40 @@ async fn foreign_origin_is_refused() {
     assert_eq!(r.headers()["access-control-allow-origin"], "http://tauri.localhost");
     h.server.stop().await;
 }
+
+async fn next_close(ws: &mut Ws) -> (u16, String) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match ws.next().await {
+                Some(Ok(Message::Close(Some(f)))) => return (u16::from(f.code), f.reason.to_string()),
+                Some(Ok(_)) => {}
+                other => panic!("expected close frame, got {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("timed out waiting for close")
+}
+
+#[tokio::test]
+async fn invalid_token_closes_with_4401() {
+    let h = harness().await;
+    let mut ws = connect(&h, "not-a-real-token").await;
+    assert_eq!(next_close(&mut ws).await, (4401, "unauthorized".to_string()));
+    h.server.stop().await;
+}
+
+#[tokio::test]
+async fn revoked_device_socket_closed_with_4401_and_cannot_reconnect() {
+    let h = harness().await;
+    let token = pair(&h).await;
+    let mut ws = connect(&h, &token).await;
+    next_of_type(&mut ws, "hello").await;
+    let id = h.auth.list_devices().unwrap()[0].id.clone();
+    assert!(h.auth.revoke(&id).unwrap());
+    h.revoked_tx.send(id).unwrap();
+    assert_eq!(next_close(&mut ws).await, (4401, "revoked".to_string()));
+    let mut ws2 = connect(&h, &token).await;
+    assert_eq!(next_close(&mut ws2).await, (4401, "unauthorized".to_string()));
+    h.server.stop().await;
+}

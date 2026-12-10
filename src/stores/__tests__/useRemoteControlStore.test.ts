@@ -220,4 +220,20 @@ describe('useRemoteControlStore', () => {
     expect(estimatePositionMs({ ...base, playback: { ...base.playback, status: 'paused' } }, 12_500)).toBe(1000);
     expect(estimatePositionMs(base, 10_000_000)).toBe(100_000);
   });
+
+  it('drops the token and flags re-pairing when the client reports unauthorized', async () => {
+    await connected();
+    fake.opts.onStatus?.('unauthorized');
+    const s = useRemoteControlStore.getState();
+    expect(s.status).toBe('unauthorized');
+    expect(s.snapshot).toBeNull();
+    expect(s.error).toMatch(/Re-pair needed/);
+    expect(tauri.remoteClientDeleteToken).toHaveBeenCalledWith('h1');
+  });
+
+  it('keeps the token on an ordinary reconnecting status', async () => {
+    await connected();
+    fake.opts.onStatus?.('reconnecting');
+    expect(tauri.remoteClientDeleteToken).not.toHaveBeenCalled();
+  });
 });

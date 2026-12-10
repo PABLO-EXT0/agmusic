@@ -12,7 +12,7 @@ class FakeWS {
   static instances: FakeWS[] = [];
   readyState = 0;
   onmessage: ((e: { data: unknown }) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((e?: { code: number }) => void) | null = null;
   onerror: (() => void) | null = null;
   sent: Array<Record<string, unknown>> = [];
   constructor(public url: string) {
@@ -31,9 +31,9 @@ class FakeWS {
   recv(msg: unknown) {
     this.onmessage?.({ data: JSON.stringify(msg) });
   }
-  drop() {
+  drop(code?: number) {
     this.readyState = 3;
-    this.onclose?.();
+    this.onclose?.(code === undefined ? undefined : { code });
   }
 }
 
@@ -264,5 +264,51 @@ describe('RemoteClient', () => {
 
   it('rejects construction without any private address', () => {
     expect(() => make({ addresses: ['8.8.8.8'] })).toThrow(RemoteError);
+  });
+});
+
+describe('unauthorized close (4401)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeWS.instances = [];
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('stops reconnecting and reports unauthorized on 4401', () => {
+    const { client, statuses } = make();
+    client.connect();
+    const ws = FakeWS.instances[0];
+    ws.drop(4401);
+    expect(client.getStatus()).toBe('unauthorized');
+    expect(statuses.at(-1)).toBe('unauthorized');
+    vi.advanceTimersByTime(10 * 60_000);
+    expect(FakeWS.instances).toHaveLength(1);
+    client.reconnectNow();
+    expect(FakeWS.instances).toHaveLength(1);
+  });
+
+  it('stops after a revoke of an established connection', () => {
+    const { client } = make();
+    client.connect();
+    const ws = FakeWS.instances[0];
+    ws.open();
+    ws.recv(hello);
+    expect(client.getStatus()).toBe('connected');
+    ws.drop(4401);
+    vi.advanceTimersByTime(60_000);
+    expect(client.getStatus()).toBe('unauthorized');
+    expect(FakeWS.instances).toHaveLength(1);
+  });
+
+  it('still reconnects after an ordinary disconnect', () => {
+    const { client } = make();
+    client.connect();
+    const ws = FakeWS.instances[0];
+    ws.open();
+    ws.recv(hello);
+    ws.drop(1006);
+    expect(client.getStatus()).toBe('reconnecting');
+    vi.advanceTimersByTime(60_000);
+    expect(FakeWS.instances.length).toBeGreaterThan(1);
   });
 });

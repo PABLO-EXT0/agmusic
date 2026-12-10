@@ -69,7 +69,7 @@ export function RemotePhoneSection() {
                 <div className="min-w-0">
                   <p className="truncate text-sm text-[#F4F1EA]">{h.name}</p>
                   <p className="truncate text-xs text-[#6D685E]">
-                    {active ? status : `${h.lastAddress ?? h.addresses[0]}:${h.port}`}
+                    {active ? (status === 'unauthorized' ? 'Re-pair needed: scan a new code below' : status) : `${h.lastAddress ?? h.addresses[0]}:${h.port}`}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">

@@ -9,7 +9,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, Request, StatusCode};
 use axum::middleware::{self, Next};
@@ -280,7 +280,11 @@ async fn ws_handler(
     let token = q.token.or_else(|| bearer_token(&headers)).unwrap_or_default();
     let device = match ctx.auth.authenticate_ws(&token, peer.ip()) {
         Ok(d) => d,
-        Err(TokenError::Invalid) => return StatusCode::UNAUTHORIZED.into_response(),
+        // Browsers cannot see the HTTP status of a failed upgrade, so accept the upgrade
+        // and close immediately with an application close code the client can act on.
+        Err(TokenError::Invalid) => {
+            return ws.on_upgrade(|socket| close_with(socket, CLOSE_UNAUTHORIZED, "unauthorized"));
+        }
         Err(TokenError::RateLimited { retry_after_secs }) => {
             let mut resp = StatusCode::TOO_MANY_REQUESTS.into_response();
             if let Ok(v) = HeaderValue::from_str(&retry_after_secs.to_string()) {
@@ -295,6 +299,15 @@ async fn ws_handler(
     ws.max_message_size(MAX_MESSAGE_BYTES)
         .max_frame_size(MAX_MESSAGE_BYTES)
         .on_upgrade(move |socket| handle_socket(socket, ctx, device, permit))
+}
+
+/// WebSocket close code for an invalid/unknown/revoked token (client must re-pair).
+pub const CLOSE_UNAUTHORIZED: u16 = 4401;
+
+async fn close_with(mut socket: WebSocket, code: u16, reason: &'static str) {
+    let _ = socket
+        .send(Message::Close(Some(CloseFrame { code, reason: reason.into() })))
+        .await;
 }
 
 fn now_ms() -> i64 {
@@ -355,6 +368,7 @@ async fn handle_socket(
     let mut ping_timer = tokio::time::interval(PING_INTERVAL);
     let mut last_rx = Instant::now();
     let mut last_sent: Option<StatePayload> = None;
+    let mut was_revoked = false;
 
     let hello = ServerMessage::Hello {
         server_name: ctx.server_name.clone(),
@@ -410,13 +424,17 @@ async fn handle_socket(
             }
             revoked = revoked_rx.recv() => {
                 if let Ok(id) = revoked {
-                    if id == device.id { break; }
+                    if id == device.id { was_revoked = true; break; }
                 }
             }
             _ = shutdown.changed() => break,
         }
     }
-    let _ = socket.send(Message::Close(None)).await;
+    let frame = was_revoked.then(|| CloseFrame {
+        code: CLOSE_UNAUTHORIZED,
+        reason: "revoked".into(),
+    });
+    let _ = socket.send(Message::Close(frame)).await;
 }
 
 /// Returns false if the connection should be closed.

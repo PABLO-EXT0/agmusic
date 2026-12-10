@@ -48,7 +48,12 @@ export type RemoteConnectionStatus =
   | 'connecting'
   | 'connected'
   | 'reconnecting'
-  | 'closed';
+  | 'closed'
+  /** The server rejected the token (close code 4401): re-pairing is required, no retries. */
+  | 'unauthorized';
+
+/** WebSocket close code the server uses for an invalid or revoked token. */
+export const CLOSE_UNAUTHORIZED = 4401;
 
 /** Error from the server (`code` from protocol `error_code`) or a local failure. */
 export class RemoteError extends Error {
@@ -421,11 +426,19 @@ export class RemoteClient {
       this.lastRx = Date.now();
       this.handleMessage(ev.data);
     };
-    ws.onclose = () => {
+    ws.onclose = (ev?: CloseEvent) => {
       if (this.ws !== ws) {
         return;
       }
       this.dropSocket(ws);
+      if (ev?.code === CLOSE_UNAUTHORIZED) {
+        // Token invalid/revoked: retrying can never succeed. Stop and ask the user to re-pair.
+        this.wanted = false;
+        this.clearTimers();
+        this.rejectAll(new RemoteError('unauthorized', 'This phone is no longer authorized.'));
+        this.setStatus('unauthorized');
+        return;
+      }
       this.handleFailure();
     };
     ws.onerror = () => {

@@ -218,6 +218,17 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
         if (client !== c) {
           return;
         }
+        if (status === 'unauthorized') {
+          // Revoked on the desktop: the stored token is useless, drop it and ask to re-pair.
+          void remoteClientDeleteToken(host.id).catch(() => {});
+          set({
+            status,
+            snapshot: null,
+            dirty: false,
+            error: 'Re-pair needed: this desktop no longer accepts this phone.',
+          });
+          return;
+        }
         set({ status });
       },
       onHello: ({ serverName, address }) => {
