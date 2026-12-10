@@ -331,6 +331,8 @@ pub fn run() {
             commands::playback::toggle_shuffle,
             commands::playback::enqueue_track,
             commands::playback::play_next,
+            commands::playback::enqueue_tracks,
+            commands::playback::play_next_tracks,
             commands::playback::remove_from_queue,
             commands::playback::reorder_queue,
             commands::playback::clear_queue,

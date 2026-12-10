@@ -816,6 +816,55 @@ impl PlaybackController {
         Ok(snapshot)
     }
 
+    /// Appends all `tracks` to the end of the queue (duplicates allowed). If nothing is
+    /// currently playing, starts playing the first added track.
+    pub async fn enqueue_tracks(&self, tracks: Vec<Track>) -> AppResult<PlaybackState> {
+        if tracks.is_empty() {
+            return self.get_state();
+        }
+        let (snapshot, start_idx) = {
+            let mut guard = self
+                .state
+                .write()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            let idle = guard.status == PlaybackStatus::Idle;
+            let first_idx = guard.queue.len();
+            guard.queue.extend(tracks);
+            (guard.clone(), idle.then_some(first_idx))
+        };
+        self.persist_session_from_state(&snapshot);
+        match start_idx {
+            Some(idx) => self.play_at_index(idx, None).await,
+            None => Ok(snapshot),
+        }
+    }
+
+    /// Inserts all `tracks` right after the active track, preserving order (duplicates
+    /// allowed). If nothing is currently playing, starts playing the first inserted track.
+    pub async fn play_next_tracks(&self, tracks: Vec<Track>) -> AppResult<PlaybackState> {
+        if tracks.is_empty() {
+            return self.get_state();
+        }
+        let (snapshot, start_idx) = {
+            let mut guard = self
+                .state
+                .write()
+                .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
+            let idle = guard.status == PlaybackStatus::Idle;
+            let insert_idx = match guard.queue_index {
+                Some(idx) => (idx + 1).min(guard.queue.len()),
+                None => 0,
+            };
+            guard.queue.splice(insert_idx..insert_idx, tracks);
+            (guard.clone(), idle.then_some(insert_idx))
+        };
+        self.persist_session_from_state(&snapshot);
+        match start_idx {
+            Some(idx) => self.play_at_index(idx, None).await,
+            None => Ok(snapshot),
+        }
+    }
+
     /// Removes the track at `index` from the queue while keeping `queue_index` valid.
     pub fn remove_from_queue(&self, index: usize) -> AppResult<PlaybackState> {
         let snapshot = {
