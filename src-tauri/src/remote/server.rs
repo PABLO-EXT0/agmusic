@@ -285,6 +285,9 @@ async fn ws_handler(
         Err(TokenError::Invalid) => {
             return ws.on_upgrade(|socket| close_with(socket, CLOSE_UNAUTHORIZED, "unauthorized"));
         }
+        Err(TokenError::Internal) => {
+            return ws.on_upgrade(|socket| close_with(socket, CLOSE_SERVER_ERROR, "server error"));
+        }
         Err(TokenError::RateLimited { retry_after_secs }) => {
             let mut resp = StatusCode::TOO_MANY_REQUESTS.into_response();
             if let Ok(v) = HeaderValue::from_str(&retry_after_secs.to_string()) {
@@ -303,6 +306,9 @@ async fn ws_handler(
 
 /// WebSocket close code for an invalid/unknown/revoked token (client must re-pair).
 pub const CLOSE_UNAUTHORIZED: u16 = 4401;
+
+/// WebSocket close code for a transient server-side failure (client should keep retrying).
+pub const CLOSE_SERVER_ERROR: u16 = 1011;
 
 async fn close_with(mut socket: WebSocket, code: u16, reason: &'static str) {
     let _ = socket

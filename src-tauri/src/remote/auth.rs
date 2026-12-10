@@ -50,6 +50,9 @@ pub enum TokenError {
     /// Too many failed attempts from this client IP.
     RateLimited { retry_after_secs: u64 },
     Invalid,
+    /// Poisoned lock or database failure: says nothing about the token, so it must not be
+    /// treated as invalid (the client would wipe a good token).
+    Internal,
 }
 
 #[derive(Debug, Clone)]
@@ -266,7 +269,7 @@ impl AuthService {
 
     pub fn authenticate_ws_at(&self, token: &str, ip: IpAddr, now: Instant) -> Result<RemoteDevice, TokenError> {
         {
-            let mut map = self.ws_failures.lock().map_err(|_| TokenError::Invalid)?;
+            let mut map = self.ws_failures.lock().map_err(|_| TokenError::Internal)?;
             if let Some(q) = map.get_mut(&ip) {
                 while q.front().is_some_and(|t| now.saturating_duration_since(*t) >= RATE_WINDOW) {
                     q.pop_front();
@@ -280,8 +283,10 @@ impl AuthService {
                 }
             }
         }
-        if let Some(dev) = self.validate_token(token) {
-            return Ok(dev);
+        match self.lookup_token(token) {
+            Ok(Some(dev)) => return Ok(dev),
+            Ok(None) => {}
+            Err(()) => return Err(TokenError::Internal),
         }
         if let Ok(mut map) = self.ws_failures.lock() {
             map.entry(ip).or_default().push_back(now);
@@ -296,19 +301,25 @@ impl AuthService {
     }
 
     /// Looks up the cached token hashes, loading them from the DB on first use.
-    fn cached_hashes(&self) -> Option<Vec<(String, String)>> {
-        let mut cache = self.token_cache.lock().ok()?;
+    fn cached_hashes(&self) -> Result<Vec<(String, String)>, ()> {
+        let mut cache = self.token_cache.lock().map_err(|_| ())?;
         if cache.is_none() {
-            *cache = Some(self.db.list_remote_token_hashes().ok()?);
+            *cache = Some(self.db.list_remote_token_hashes().map_err(|_| ())?);
         }
-        cache.clone()
+        Ok(cache.clone().unwrap_or_default())
     }
 
     /// Validates a device token in constant time per stored hash and records `last_seen`.
     /// Only a successful match touches the DB.
     pub fn validate_token(&self, token: &str) -> Option<RemoteDevice> {
+        self.lookup_token(token).ok().flatten()
+    }
+
+    /// Like `validate_token` but distinguishes "no such token" (`Ok(None)`) from an internal
+    /// failure (`Err`).
+    fn lookup_token(&self, token: &str) -> Result<Option<RemoteDevice>, ()> {
         if token.is_empty() || token.len() > 256 {
-            return None;
+            return Ok(None);
         }
         let presented = hash_token(token);
         let hashes = self.cached_hashes()?;
@@ -319,9 +330,9 @@ impl AuthService {
                 found = Some(id.clone());
             }
         }
-        let id = found?;
+        let Some(id) = found else { return Ok(None) };
         let _ = self.db.touch_remote_device(&id, Utc::now().timestamp());
-        self.db.get_remote_device(&id).ok().flatten()
+        self.db.get_remote_device(&id).map_err(|_| ())
     }
 
     pub fn list_devices(&self) -> AppResult<Vec<RemoteDevice>> {
@@ -410,6 +421,24 @@ mod tests {
         assert!(hashes.iter().all(|(_, h)| h != &p.token));
         assert!(a.revoke(&p.device.id).unwrap());
         assert!(a.validate_token(&p.token).is_none());
+    }
+
+    #[test]
+    fn poisoned_lock_is_internal_error_not_invalid() {
+        let a = svc();
+        let c = a.create_pairing();
+        let p = a.redeem(&c.code, "Phone", ip(2)).unwrap();
+        let cache = &a.token_cache;
+        std::thread::scope(|sc| {
+            let _ = sc
+                .spawn(|| {
+                    let _g = cache.lock().unwrap();
+                    panic!("poison");
+                })
+                .join();
+        });
+        assert_eq!(a.authenticate_ws(&p.token, ip(3)).unwrap_err(), TokenError::Internal);
+        assert_eq!(a.authenticate_ws("bad", ip(3)).unwrap_err(), TokenError::Internal);
     }
 
     #[test]

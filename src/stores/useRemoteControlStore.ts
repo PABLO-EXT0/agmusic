@@ -21,6 +21,7 @@ import { toErrorMessage } from './utils';
 
 const HOSTS_KEY = 'vesper.remote.hosts';
 const ACTIVE_KEY = 'vesper.remote.active';
+const AUTHED_KEY = 'vesper.remote.authed';
 const MODE_KEY = 'vesper.remote.mode';
 const DEVICE_NAME = 'Vesper phone';
 
@@ -117,6 +118,22 @@ function writeStore(key: string, value: string | null): void {
     memoryStorage.delete(key);
   } else {
     memoryStorage.set(key, value);
+  }
+}
+
+function readAuthed(): string[] {
+  try {
+    const raw = JSON.parse(readStore(AUTHED_KEY) ?? '[]') as unknown;
+    return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function markAuthed(id: string): void {
+  const ids = readAuthed();
+  if (!ids.includes(id)) {
+    writeStore(AUTHED_KEY, JSON.stringify([...ids, id]));
   }
 }
 
@@ -219,14 +236,25 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
           return;
         }
         if (status === 'unauthorized') {
-          // Revoked on the desktop: the stored token is useless, drop it and ask to re-pair.
-          void remoteClientDeleteToken(host.id).catch(() => {});
-          set({
-            status,
-            snapshot: null,
-            dirty: false,
-            error: 'Re-pair needed: this desktop no longer accepts this phone.',
-          });
+          if (readAuthed().includes(host.id)) {
+            // Confirmed revoke (this host accepted us before): the token is useless, drop it
+            // and ask to re-pair.
+            void remoteClientDeleteToken(host.id).catch(() => {});
+            set({
+              status,
+              snapshot: null,
+              dirty: false,
+              error: 'Re-pair needed: this desktop no longer accepts this phone.',
+            });
+          } else {
+            // Never authenticated: could be a wrong/transient host, so keep the token.
+            set({
+              status,
+              snapshot: null,
+              dirty: false,
+              error: 'This desktop rejected the connection. Check you are connecting to the right PC.',
+            });
+          }
           return;
         }
         set({ status });
@@ -235,6 +263,7 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
         if (client !== c) {
           return;
         }
+        markAuthed(host.id);
         set({ serverName });
         if (host.lastAddress !== address) {
           host.lastAddress = address;

@@ -117,8 +117,11 @@ async fn pair_connect_command_and_broadcast_flow() {
     // Health is open; /ws without a valid token is refused.
     let health: Value = reqwest::get(format!("http://{}/health", h.addr)).await.unwrap().json().await.unwrap();
     assert_eq!(health["ok"], true);
-    assert!(tokio_tungstenite::connect_async(format!("ws://{}/ws?token=nope", h.addr)).await.is_err());
-    assert!(tokio_tungstenite::connect_async(format!("ws://{}/ws", h.addr)).await.is_err());
+    // Bad or missing tokens: the upgrade succeeds, but the first frame is Close 4401 (no hello/state).
+    let mut bad = connect(&h, "nope").await;
+    assert_eq!(next_close(&mut bad).await, (4401, "unauthorized".to_string()));
+    let (mut none, _) = tokio_tungstenite::connect_async(format!("ws://{}/ws", h.addr)).await.unwrap();
+    assert_eq!(next_close(&mut none).await, (4401, "unauthorized".to_string()));
 
     let token = pair(&h).await;
     let mut ws = connect(&h, &token).await;
@@ -191,7 +194,8 @@ async fn pair_connect_command_and_broadcast_flow() {
     })
     .await;
     assert!(closed.is_ok(), "socket should close after revoke");
-    assert!(tokio_tungstenite::connect_async(format!("ws://{}/ws?token={token}", h.addr)).await.is_err());
+    let mut again = connect(&h, &token).await;
+    assert_eq!(next_close(&mut again).await, (4401, "unauthorized".to_string()));
 
     h.server.stop().await;
 }

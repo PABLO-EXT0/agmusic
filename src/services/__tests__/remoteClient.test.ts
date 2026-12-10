@@ -300,6 +300,15 @@ describe('unauthorized close (4401)', () => {
     expect(FakeWS.instances).toHaveLength(1);
   });
 
+  it('keeps reconnecting after a 1011 server error close', () => {
+    const { client } = make();
+    client.connect();
+    FakeWS.instances[0].drop(1011);
+    expect(client.getStatus()).not.toBe('unauthorized');
+    vi.advanceTimersByTime(60_000);
+    expect(FakeWS.instances.length).toBeGreaterThan(1);
+  });
+
   it('still reconnects after an ordinary disconnect', () => {
     const { client } = make();
     client.connect();

@@ -86,6 +86,11 @@ async function connected() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  try {
+    localStorage.removeItem('vesper.remote.authed');
+  } catch {
+    // no localStorage
+  }
   setRemoteClientFactory((o) => (fake = new FakeClient(o)) as never);
   useRemoteControlStore.setState({
     hosts: [],
@@ -229,6 +234,18 @@ describe('useRemoteControlStore', () => {
     expect(s.snapshot).toBeNull();
     expect(s.error).toMatch(/Re-pair needed/);
     expect(tauri.remoteClientDeleteToken).toHaveBeenCalledWith('h1');
+  });
+
+  it('keeps the token when 4401 arrives from a host that never authenticated', async () => {
+    useRemoteControlStore.setState({
+      hosts: [{ id: 'h2', name: 'PC', port: 47821, addresses: ['192.168.1.5'] }],
+    });
+    await useRemoteControlStore.getState().connect('h2');
+    fake.opts.onStatus?.('unauthorized');
+    const s = useRemoteControlStore.getState();
+    expect(s.status).toBe('unauthorized');
+    expect(s.error).not.toMatch(/Re-pair needed/);
+    expect(tauri.remoteClientDeleteToken).not.toHaveBeenCalled();
   });
 
   it('keeps the token on an ordinary reconnecting status', async () => {
