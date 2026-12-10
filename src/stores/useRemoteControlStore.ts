@@ -21,6 +21,7 @@ import { toErrorMessage } from './utils';
 
 const HOSTS_KEY = 'vesper.remote.hosts';
 const ACTIVE_KEY = 'vesper.remote.active';
+const MODE_KEY = 'vesper.remote.mode';
 const DEVICE_NAME = 'Vesper phone';
 
 export interface RemoteHost {
@@ -65,6 +66,8 @@ interface RemoteControlState {
   disconnect: () => void;
   forgetHost: (hostId: string) => Promise<void>;
   setMode: (mode: ControlMode) => void;
+  /** Reconnects to the last active desktop if the user was last controlling it. */
+  restore: () => Promise<void>;
   /** Re-attempts a connection now (call when the app returns to the foreground). */
   nudge: () => void;
   clearError: () => void;
@@ -282,6 +285,7 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
         writeStore(ACTIVE_KEY, host.id);
         set({ hosts, activeHostId: host.id, pairing: false });
         startClient(host, result.token);
+        writeStore(MODE_KEY, 'remote');
         set({ mode: 'remote' });
         return true;
       } catch (err) {
@@ -313,6 +317,7 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
     disconnect: () => {
       client?.disconnect();
       client = null;
+      writeStore(MODE_KEY, 'phone');
       set({ status: 'idle', snapshot: null, dirty: false, serverName: null, mode: 'phone' });
     },
 
@@ -332,7 +337,22 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
       }
     },
 
-    setMode: (mode) => set({ mode }),
+    setMode: (mode) => {
+      writeStore(MODE_KEY, mode);
+      set({ mode });
+      const { activeHostId, status } = get();
+      if (mode === 'remote' && activeHostId && (status === 'idle' || status === 'closed')) {
+        void get().connect(activeHostId);
+      }
+    },
+
+    restore: async () => {
+      const { activeHostId, status } = get();
+      if (readStore(MODE_KEY) === 'remote' && activeHostId && status === 'idle') {
+        set({ mode: 'remote' });
+        await get().connect(activeHostId);
+      }
+    },
 
     nudge: () => client?.reconnectNow(),
 

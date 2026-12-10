@@ -3,6 +3,8 @@ import { useEffect } from 'react';
 import { Sidebar } from './components/desktop/Sidebar';
 import { BottomNav } from './components/mobile/BottomNav';
 import { NowPlayingSheet } from './components/mobile/NowPlayingSheet';
+import { RemoteBanner } from './components/mobile/RemoteBanner';
+import { RemoteControlPanel } from './components/mobile/RemoteControlPanel';
 import { AlbumDetailView } from './components/shared/AlbumDetailView';
 import { ArtistDetailView } from './components/shared/ArtistDetailView';
 import { HomeView } from './components/shared/HomeView';
@@ -22,6 +24,7 @@ import { isTauriRuntime } from './services/tauri';
 import { useDownloadStore } from './stores/useDownloadStore';
 import { useLibraryStore } from './stores/useLibraryStore';
 import { useNavigationStore } from './stores/useNavigationStore';
+import { useRemoteControlStore } from './stores/useRemoteControlStore';
 import { usePlayerStore } from './stores/usePlayerStore';
 import { usePluginStore } from './stores/usePluginStore';
 import { useSettingsStore } from './stores/useSettingsStore';
@@ -85,6 +88,25 @@ export function App() {
   const clearUpdateError = useUpdateStore((s) => s.clearError);
 
   const inTauri = isTauriRuntime();
+
+  // Phone remote mode (Android): mirror and control a paired desktop instead of local playback.
+  const remoteMode = useRemoteControlStore((s) => s.mode === 'remote' && s.activeHostId !== null);
+  const restoreRemote = useRemoteControlStore((s) => s.restore);
+  const showRemotePanel = isAndroid && remoteMode && activeTab !== 'settings';
+  useEffect(() => {
+    if (isAndroid) {
+      void restoreRemote();
+    }
+  }, [isAndroid, restoreRemote]);
+  // Switching to remote control silences local playback so the phone and desktop never both play.
+  useEffect(() => {
+    if (isAndroid && remoteMode) {
+      const { playback, togglePlayPause } = usePlayerStore.getState();
+      if (playback.status === 'playing') {
+        void togglePlayPause();
+      }
+    }
+  }, [isAndroid, remoteMode]);
 
   useEffect(() => {
     if (!inTauri) {
@@ -361,11 +383,13 @@ export function App() {
             </div>
           )}
 
-          {renderMainContent()}
+          {isAndroid && <RemoteBanner />}
+
+          {showRemotePanel ? <RemoteControlPanel /> : renderMainContent()}
         </main>
       </div>
 
-      <PlayerBar />
+      {!showRemotePanel && <PlayerBar />}
 
       {isMobileLayout && (
         <BottomNav
@@ -377,7 +401,7 @@ export function App() {
       )}
 
       <LyricsDrawer />
-      <NowPlayingSheet />
+      {!showRemotePanel && <NowPlayingSheet />}
       <BulkSelectionBar />
       <TrackContextMenu />
       <ToastHost />
