@@ -34,3 +34,10 @@
 
 # Preserve annotations, generics, and concise stack trace attributes
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,SourceFile,LineNumberTable
+
+# ML Kit barcode scanning (tauri-plugin-barcode-scanner) - avoid R8 obfuscation NPE
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_barcode** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_common** { *; }
+-keep class app.tauri.barcodescanner.** { *; }
+-dontwarn com.google.mlkit.**
