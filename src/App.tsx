@@ -16,6 +16,7 @@ import { TrackContextMenu } from './components/shared/TrackContextMenu';
 import { BulkSelectionBar } from './components/shared/BulkSelectionBar';
 import { VesperMark } from './components/shared/VesperMark';
 import { usePlatform } from './hooks/usePlatform';
+import { useRemoteEvents } from './hooks/useRemoteEvents';
 import { desktopAudioBridge, initDesktopAudioBridge } from './services/desktopAudio';
 import { isTauriRuntime } from './services/tauri';
 import { useDownloadStore } from './stores/useDownloadStore';
@@ -139,6 +140,8 @@ export function App() {
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [inTauri, syncConfigured, syncNow]);
+
+  useRemoteEvents(inTauri && !isAndroid);
 
   useEffect(() => {
     if (!inTauri || isAndroid) {

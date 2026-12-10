@@ -46,6 +46,7 @@ import { EqualizerModal } from './EqualizerModal';
 import { formatBytes } from './LibraryView';
 import { PlaybackLogsModal } from './PlaybackLogsModal';
 import { PluginsView } from './PluginsView';
+import { RemoteControlSection } from './RemoteControlSection';
 
 const QUALITY_OPTIONS: { value: StreamQuality; label: string }[] = [
   { value: 'low', label: 'Low' },
@@ -1642,6 +1643,9 @@ export function SettingsView() {
           </div>
         </section>
       )}
+
+      {/* Remote Control (Desktop, device-local) */}
+      {!isAndroid && <RemoteControlSection />}
 
       {/* 7. Library Backup & Restore (JSON) */}
       <section className="space-y-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">

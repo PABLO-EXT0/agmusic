@@ -24,6 +24,9 @@ import type {
   PlaybackState,
   Playlist,
   PluginInfo,
+  RemoteDevice,
+  RemotePairingInfo,
+  RemoteStatus,
   RepeatMode,
   ResolvedVideo,
   SearchResult,
@@ -769,4 +772,43 @@ export function setDiscordRpc(
     enabled,
     appId: appId ?? null,
   });
+}
+
+// --- Remote control (desktop only; commands error on Android) ---
+
+/** Starts or stops the LAN remote control server and persists the choice (device-local). */
+export function remoteSetEnabled(enabled: boolean): Promise<RemoteStatus> {
+  return tauriInvoke<RemoteStatus>('remote_set_enabled', { enabled });
+}
+
+/** Returns whether the remote control server is running, its port and LAN addresses. */
+export function remoteStatus(): Promise<RemoteStatus> {
+  return tauriInvoke<RemoteStatus>('remote_status');
+}
+
+/** Creates a single-use pairing code (server must be running). */
+export function remoteCreatePairing(): Promise<RemotePairingInfo> {
+  return tauriInvoke<RemotePairingInfo>('remote_create_pairing');
+}
+
+/** Lists paired remote devices. */
+export function remoteListDevices(): Promise<RemoteDevice[]> {
+  return tauriInvoke<RemoteDevice[]>('remote_list_devices');
+}
+
+/** Revokes a paired device and drops its live connection. Returns whether it existed. */
+export function remoteRevokeDevice(id: string): Promise<boolean> {
+  return tauriInvoke<boolean>('remote_revoke_device', { id });
+}
+
+/** Subscribes to a Tauri backend event; resolves to an unlisten function (no-op outside Tauri). */
+export async function listenTauriEvent<T>(
+  event: string,
+  handler: (payload: T) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<T>(event, (e) => handler(e.payload));
 }
