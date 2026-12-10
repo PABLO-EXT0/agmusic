@@ -143,6 +143,11 @@ pub fn run() {
             .plugin(tauri_plugin_process::init());
     }
 
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        builder = builder.plugin(tauri_plugin_barcode_scanner::init());
+    }
+
     builder
         .setup(|app| {
             let app_data_dir = app.path().app_data_dir()?;

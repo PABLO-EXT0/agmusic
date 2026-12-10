@@ -38,6 +38,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-android-audio",
+ "tauri-plugin-barcode-scanner",
  "tauri-plugin-process",
  "tauri-plugin-updater",
  "thiserror 2.0.21",
@@ -5190,6 +5191,20 @@ dependencies = [
 name = "tauri-plugin-android-audio"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "tauri-plugin-barcode-scanner"
+version = "2.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b57ad7e6ed3e8927205dade785400d9829b8208f59cfe24324fcb324f61482b2"
+dependencies = [
+ "log",
  "serde",
  "serde_json",
  "tauri",
