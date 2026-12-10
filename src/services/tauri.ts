@@ -215,6 +215,16 @@ export function enqueueTrack(track: Track): Promise<PlaybackState> {
   return tauriInvoke<PlaybackState>('enqueue_track', { track });
 }
 
+/** Appends several tracks to the playback queue. */
+export function enqueueTracks(tracks: Track[]): Promise<PlaybackState> {
+  return tauriInvoke<PlaybackState>('enqueue_tracks', { tracks });
+}
+
+/** Inserts several tracks immediately after the current track, in order. */
+export function playNextTracks(tracks: Track[]): Promise<PlaybackState> {
+  return tauriInvoke<PlaybackState>('play_next_tracks', { tracks });
+}
+
 /** Inserts a track immediately after the current track in the queue. */
 export function playNext(track: Track): Promise<PlaybackState> {
   return tauriInvoke<PlaybackState>('play_next', { track });

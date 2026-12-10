@@ -75,6 +75,24 @@ pub fn play_next(state: State<'_, AppState>, track: Track) -> AppResult<Playback
     state.playback.play_next(track)
 }
 
+/// Appends multiple tracks to the playback queue in one call.
+#[tauri::command]
+pub async fn enqueue_tracks(
+    state: State<'_, AppState>,
+    tracks: Vec<Track>,
+) -> AppResult<PlaybackState> {
+    state.playback.enqueue_tracks(tracks).await
+}
+
+/// Inserts multiple tracks immediately after the active track, preserving order.
+#[tauri::command]
+pub async fn play_next_tracks(
+    state: State<'_, AppState>,
+    tracks: Vec<Track>,
+) -> AppResult<PlaybackState> {
+    state.playback.play_next_tracks(tracks).await
+}
+
 /// Removes the track at `index` from the playback queue.
 #[tauri::command]
 pub fn remove_from_queue(state: State<'_, AppState>, index: usize) -> AppResult<PlaybackState> {

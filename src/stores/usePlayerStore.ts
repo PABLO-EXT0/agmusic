@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import {
   clearQueue as clearQueueIpc,
   enqueueTrack,
+  enqueueTracks,
+  playNextTracks,
   getPlaybackState,
   getSleepTimer,
   getTrackLyrics,
@@ -89,6 +91,8 @@ export interface PlayerStoreState {
   toggleShuffle: () => Promise<void>;
   enqueue: (track: Track) => Promise<void>;
   playNext: (track: Track) => Promise<void>;
+  enqueueMany: (tracks: Track[]) => Promise<void>;
+  playNextMany: (tracks: Track[]) => Promise<void>;
   removeFromQueue: (index: number) => Promise<void>;
   reorderQueue: (fromIndex: number, toIndex: number) => Promise<void>;
   clearQueue: () => Promise<void>;
@@ -156,6 +160,7 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
 
   async function runPlaybackAction(
     action: () => Promise<PlaybackState>,
+    rethrow = false,
   ): Promise<void> {
     const prevTrack = get().playback.currentTrack;
     set({ loading: true, error: null });
@@ -169,6 +174,9 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
       );
     } catch (err) {
       set({ loading: false, error: toErrorMessage(err) });
+      if (rethrow) {
+        throw err;
+      }
     }
   }
 
@@ -372,6 +380,10 @@ export const usePlayerStore = create<PlayerStoreState>((set, get) => {
     enqueue: (track) => runPlaybackAction(() => enqueueTrack(track)),
 
     playNext: (track) => runPlaybackAction(() => playNextIpc(track)),
+
+    enqueueMany: (tracks) => runPlaybackAction(() => enqueueTracks(tracks), true),
+
+    playNextMany: (tracks) => runPlaybackAction(() => playNextTracks(tracks), true),
 
     removeFromQueue: (index) =>
       runPlaybackAction(() => removeFromQueueIpc(index)),
