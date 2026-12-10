@@ -27,6 +27,8 @@ vi.mock('../../services/tauri', () => ({
   toggleShuffle: vi.fn(),
   enqueueTrack: vi.fn(),
   playNext: vi.fn(),
+  enqueueTracks: vi.fn(),
+  playNextTracks: vi.fn(),
   removeFromQueue: vi.fn(),
   reorderQueue: vi.fn(),
   clearQueue: vi.fn(),
@@ -409,6 +411,27 @@ describe('usePlayerStore', () => {
       queue: [SAMPLE_TRACK, SAMPLE_TRACK],
     });
     await usePlayerStore.getState().enqueue(SAMPLE_TRACK);
+    expect(usePlayerStore.getState().playback.queue).toHaveLength(2);
+  });
+
+  it('handles enqueueMany and playNextMany', async () => {
+    vi.mocked(tauriService.enqueueTracks).mockResolvedValueOnce({
+      ...PLAYING_STATE,
+      queue: [SAMPLE_TRACK, SECOND_TRACK, SECOND_TRACK],
+    });
+    await usePlayerStore.getState().enqueueMany([SECOND_TRACK, SECOND_TRACK]);
+    expect(tauriService.enqueueTracks).toHaveBeenCalledWith([
+      SECOND_TRACK,
+      SECOND_TRACK,
+    ]);
+    expect(usePlayerStore.getState().playback.queue).toHaveLength(3);
+
+    vi.mocked(tauriService.playNextTracks).mockResolvedValueOnce({
+      ...PLAYING_STATE,
+      queue: [SAMPLE_TRACK, SECOND_TRACK],
+    });
+    await usePlayerStore.getState().playNextMany([SECOND_TRACK]);
+    expect(tauriService.playNextTracks).toHaveBeenCalledWith([SECOND_TRACK]);
     expect(usePlayerStore.getState().playback.queue).toHaveLength(2);
   });
 

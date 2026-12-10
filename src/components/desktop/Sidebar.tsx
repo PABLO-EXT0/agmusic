@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   Download,
   Home,
@@ -6,10 +7,14 @@ import {
   Search,
   Settings,
 } from 'lucide-react';
+import { getUserPlaylistTracks } from '../../services/tauri';
 import { useDownloadStore } from '../../stores/useDownloadStore';
 import { useLibraryStore } from '../../stores/useLibraryStore';
 import type { AppTab } from '../../stores/useNavigationStore';
+import { usePlayerStore } from '../../stores/usePlayerStore';
 import { usePluginStore } from '../../stores/usePluginStore';
+import { useToastStore } from '../../stores/useToastStore';
+import { toErrorMessage } from '../../stores/utils';
 import { VesperMark } from '../shared/VesperMark';
 
 export type { AppTab } from '../../stores/useNavigationStore';
@@ -40,6 +45,60 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
 
   const downloads = useDownloadStore((s) => s.downloads);
   const userPlaylists = useLibraryStore((s) => s.userPlaylists);
+  const enqueueMany = usePlayerStore((s) => s.enqueueMany);
+  const playNextMany = usePlayerStore((s) => s.playNextMany);
+  const showToast = useToastStore((s) => s.showToast);
+  const [menu, setMenu] = useState<{
+    id: string;
+    title: string;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!menu) {
+      return;
+    }
+    const close = () => setMenu(null);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        close();
+      }
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('blur', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('blur', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [menu]);
+
+  const queuePlaylist = async (
+    playlistId: string,
+    title: string,
+    mode: 'enqueue' | 'next',
+  ) => {
+    setMenu(null);
+    try {
+      const tracks = await getUserPlaylistTracks(playlistId);
+      if (tracks.length === 0) {
+        showToast(`"${title}" is empty`);
+        return;
+      }
+      if (mode === 'enqueue') {
+        await enqueueMany(tracks);
+      } else {
+        await playNextMany(tracks);
+      }
+      showToast(
+        `${mode === 'enqueue' ? 'Added to queue' : 'Playing next'}: ${title}`,
+      );
+    } catch (error) {
+      showToast(toErrorMessage(error));
+    }
+  };
 
   const enabledCatalogs = plugins.filter(
     (p) => p.enabled && p.manifest.capabilities.includes('catalog'),
@@ -131,6 +190,15 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
                 key={playlist.id}
                 type="button"
                 onClick={() => onSelectTab('library')}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  setMenu({
+                    id: playlist.id,
+                    title: playlist.title,
+                    x: event.clientX,
+                    y: event.clientY,
+                  });
+                }}
                 className="flex h-8 w-full items-center justify-between gap-2 rounded-[6px] px-3 text-left text-xs text-[#A09A8E] transition-colors hover:bg-[#131210] hover:text-[#F4F1EA]"
               >
                 <span className="truncate">{playlist.title}</span>
@@ -140,6 +208,32 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
               </button>
             ))}
           </div>
+        </div>
+      )}
+
+      {menu && (
+        <div
+          role="menu"
+          style={{ left: menu.x, top: menu.y }}
+          className="fixed z-50 w-44 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-1 shadow-lg"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => void queuePlaylist(menu.id, menu.title, 'enqueue')}
+            className="flex h-8 w-full items-center rounded-[6px] px-3 text-left text-xs text-[#F4F1EA] hover:bg-[#1C1B18]"
+          >
+            Add to queue
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => void queuePlaylist(menu.id, menu.title, 'next')}
+            className="flex h-8 w-full items-center rounded-[6px] px-3 text-left text-xs text-[#F4F1EA] hover:bg-[#1C1B18]"
+          >
+            Play next
+          </button>
         </div>
       )}
 
