@@ -238,6 +238,10 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
     }
   };
 
+  const NO_PLAYLISTS = { playlists: null, playlistsLoading: false, playlistsError: null } as const;
+  /** Bumped on every load/reset so older in-flight playlist responses are ignored. */
+  let playlistsRequest = 0;
+
   const startClient = (host: RemoteHost, token: string): void => {
     client?.disconnect();
     const c = clientFactory({
@@ -258,6 +262,7 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
               status,
               snapshot: null,
               dirty: false,
+              ...NO_PLAYLISTS,
               error: 'Re-pair needed: this desktop no longer accepts this phone.',
             });
           } else {
@@ -266,6 +271,7 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
               status,
               snapshot: null,
               dirty: false,
+              ...NO_PLAYLISTS,
               error: 'This desktop rejected the connection. Check you are connecting to the right PC.',
             });
           }
@@ -302,7 +308,8 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
       },
     });
     client = c;
-    set({ status: 'connecting', snapshot: null, dirty: false, staleNotice: false, error: null });
+    playlistsRequest += 1;
+    set({ status: 'connecting', snapshot: null, dirty: false, staleNotice: false, error: null, ...NO_PLAYLISTS });
     c.connect();
   };
 
@@ -374,6 +381,7 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
     disconnect: () => {
       client?.disconnect();
       client = null;
+      playlistsRequest += 1;
       writeStore(MODE_KEY, 'phone');
       set({
         status: 'idle',
@@ -381,9 +389,7 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
         dirty: false,
         serverName: null,
         mode: 'phone',
-        playlists: null,
-        playlistsLoading: false,
-        playlistsError: null,
+        ...NO_PLAYLISTS,
       });
     },
 
@@ -519,14 +525,15 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
         set({ playlistsError: 'Not connected to the desktop.', playlistsLoading: false });
         return;
       }
+      const req = ++playlistsRequest;
       set({ playlistsLoading: true, playlistsError: null });
       try {
         const items = await c.listPlaylists();
-        if (client === c) {
+        if (client === c && req === playlistsRequest) {
           set({ playlists: items, playlistsLoading: false });
         }
       } catch (err) {
-        if (client === c) {
+        if (client === c && req === playlistsRequest) {
           set({ playlistsLoading: false, playlistsError: toErrorMessage(err) });
         }
       }

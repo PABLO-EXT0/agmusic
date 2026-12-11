@@ -271,6 +271,23 @@ describe('useRemoteControlStore', () => {
     expect(useRemoteControlStore.getState().playlistsError).toBe('The desktop did not respond.');
   });
 
+  it('ignores stale playlist responses and clears playlists on disconnect', async () => {
+    await connected();
+    const resolvers: Array<(v: unknown[]) => void> = [];
+    fake.listPlaylists = () => new Promise((r) => resolvers.push(r));
+    const first = useRemoteControlStore.getState().loadPlaylists();
+    const second = useRemoteControlStore.getState().loadPlaylists();
+    resolvers[1]([{ id: 'new', source: 'user', name: 'New', track_count: 1 }]);
+    await second;
+    resolvers[0]([{ id: 'old', source: 'user', name: 'Old', track_count: 1 }]);
+    await first;
+    expect(useRemoteControlStore.getState().playlists).toEqual([
+      { id: 'new', source: 'user', name: 'New', track_count: 1 },
+    ]);
+    useRemoteControlStore.getState().disconnect();
+    expect(useRemoteControlStore.getState().playlists).toBeNull();
+  });
+
   it('enqueuePlaylist returns ok or the error message', async () => {
     await connected();
     const ok = await useRemoteControlStore.getState().enqueuePlaylist('user', 'p1', 'queue');
