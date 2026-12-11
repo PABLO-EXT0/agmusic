@@ -1,4 +1,6 @@
 import { CheckCircle2, Power, RefreshCw } from 'lucide-react';
+import { useState } from 'react';
+import { PluginStoreTab } from '../plugins/PluginStoreTab';
 import { usePluginStore } from '../../stores/usePluginStore';
 import type { PluginCapability } from '../../types';
 
@@ -11,6 +13,7 @@ const CAPABILITY_LABELS: Record<PluginCapability, string> = {
 
 /** Plugin manager view for inspecting capabilities, toggling plugins, and selecting the default resolver. */
 export function PluginsView() {
+  const [tab, setTab] = useState<'installed' | 'store'>('installed');
   const plugins = usePluginStore((s) => s.plugins);
   const loading = usePluginStore((s) => s.loading);
   const activeCatalogPluginId = usePluginStore((s) => s.activeCatalogPluginId);
@@ -19,8 +22,37 @@ export function PluginsView() {
   const makeDefaultResolver = usePluginStore((s) => s.makeDefaultResolver);
   const setActiveCatalogPlugin = usePluginStore((s) => s.setActiveCatalogPlugin);
 
+  const tabBar = (
+    <div role="tablist" className="flex gap-1">
+      {(['installed', 'store'] as const).map((t) => (
+        <button
+          key={t}
+          type="button"
+          role="tab"
+          aria-selected={tab === t}
+          onClick={() => setTab(t)}
+          className={`min-h-9 rounded-[8px] px-3.5 text-xs font-medium transition-colors ${
+            tab === t ? 'bg-[#F4F1EA] text-[#0A0A09]' : 'border border-[rgba(244,241,234,0.1)] bg-[#1C1B18] text-[#F4F1EA] hover:bg-[#24221E]'
+          }`}
+        >
+          {t === 'installed' ? 'Installed' : 'Store'}
+        </button>
+      ))}
+    </div>
+  );
+
+  if (tab === 'store') {
+    return (
+      <div className="space-y-4 p-4 md:p-5">
+        {tabBar}
+        <PluginStoreTab />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4 p-4 md:p-5">
+      {tabBar}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-[#F4F1EA]">
