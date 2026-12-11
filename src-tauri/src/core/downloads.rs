@@ -1466,6 +1466,7 @@ mod tests {
             capabilities: vec![PluginCapability::Catalog, PluginCapability::StreamResolver],
             icon: None,
             homepage: None,
+            ..Default::default()
         }
     }
 

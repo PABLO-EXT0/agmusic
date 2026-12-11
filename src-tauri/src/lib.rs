@@ -170,6 +170,20 @@ pub fn run() {
                 Some(app.handle()),
                 Some(Arc::clone(&secrets)),
             )?;
+            plugins::bootstrap::register_installed_plugins(
+                &plugin_host,
+                &app_data_dir.join("plugins"),
+                Arc::clone(&db),
+                Some(Arc::clone(&secrets)),
+            );
+
+            let store_service = Arc::new(plugins::store::StoreService::new(
+                Arc::clone(&db),
+                app_data_dir.join("plugins"),
+                env!("CARGO_PKG_VERSION"),
+            )?);
+            store_service.spawn_scheduler();
+            app.manage(Arc::clone(&store_service));
 
             let downloads = Arc::new(
                 DownloadManager::new(
@@ -354,6 +368,15 @@ pub fn run() {
             let _ = (window, event);
         })
         .invoke_handler(tauri::generate_handler![
+            plugins::store::commands::store_list,
+            plugins::store::commands::store_install,
+            plugins::store::commands::store_uninstall,
+            plugins::store::commands::store_check_updates,
+            plugins::store::commands::store_update,
+            plugins::store::commands::store_set_auto_update,
+            plugins::store::commands::store_add_repo,
+            plugins::store::commands::store_remove_repo,
+            plugins::store::commands::store_rollback,
             commands::plugins::list_plugins,
             commands::plugins::set_plugin_enabled,
             commands::plugins::set_default_resolver,

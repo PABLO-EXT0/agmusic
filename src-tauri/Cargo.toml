@@ -29,6 +29,14 @@ chrono.workspace = true
 url = "2"
 uuid.workspace = true
 async-trait.workspace = true
+# Sandboxed JS runtime for installed plugins (desktop + Android).
+rquickjs = { version = "0.9", default-features = false }
+# Plugin store: .vplugin zips, minisign verification, semver, hashing.
+zip = { version = "9", default-features = false, features = ["deflate"] }
+minisign-verify = "0.3"
+semver = "1"
+base64 = "0.22"
+sha2 = "0.10"
 
 [target.'cfg(target_os = "android")'.dependencies]
 sha2 = "0.10"

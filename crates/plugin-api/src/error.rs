@@ -17,6 +17,9 @@ pub enum PluginError {
     #[error("unsupported operation: {0}")]
     Unsupported(String),
 
+    #[error("permission denied: {0}")]
+    PermissionDenied(String),
+
     #[error("authentication required: {0}")]
     AuthRequired(String),
 

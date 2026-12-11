@@ -3,7 +3,10 @@ pub mod bootstrap;
 pub mod desktop_ytdlp;
 pub mod extension320;
 pub mod host;
+pub mod js;
 pub mod matcher;
+pub mod scrobble;
+pub mod store;
 
 pub use host::PluginHost;
 pub use matcher::TrackMatcher;
