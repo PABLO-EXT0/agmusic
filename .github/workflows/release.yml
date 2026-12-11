@@ -58,6 +58,8 @@ jobs:
             patchelf \
             libssl-dev \
             libasound2-dev \
+            libdbus-1-dev \
+            pkg-config \
             libgtk-3-dev \
             libxdo-dev \
             libfuse2

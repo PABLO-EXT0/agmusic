@@ -2,6 +2,8 @@ pub mod audio;
 pub mod commands;
 pub mod core;
 pub mod error;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod media_controls;
 pub mod plugins;
 #[cfg(not(target_os = "android"))]
 pub mod remote;
@@ -313,6 +315,19 @@ pub fn run() {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             if let Err(err) = setup_desktop_tray(app) {
                 warn!(error = %err, "failed to initialize system tray icon");
+            }
+
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            {
+                // HWND is only needed by SMTC on Windows; other platforms ignore it.
+                #[cfg(target_os = "windows")]
+                let hwnd = app
+                    .get_webview_window("main")
+                    .and_then(|w| w.hwnd().ok())
+                    .map(|h| h.0 as usize);
+                #[cfg(not(target_os = "windows"))]
+                let hwnd: Option<usize> = None;
+                crate::media_controls::init(Arc::clone(&app.state::<AppState>().playback), hwnd);
             }
 
             Ok(())

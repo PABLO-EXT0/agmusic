@@ -55,6 +55,7 @@ rodio = { version = "0.20", default-features = false }
 symphonia = { version = "0.6", features = ["aac", "adpcm", "alac", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav"] }
 symphonia-opus = "0.1"
 discord-rich-presence = "1.1"
+souvlaki = "0.9"
 
 [dev-dependencies]
 tokio-tungstenite = "0.24"

@@ -40,6 +40,8 @@
 
 ```bash
 # 1. Linux Rust workspace check + tests
+# (Linux build deps incl. libdbus-1-dev + pkg-config for MPRIS media controls via souvlaki;
+#  AppImage/.deb need no extra runtime dep beyond a D-Bus session bus, failures are non-fatal)
 cargo check --workspace
 cargo test --workspace
 
