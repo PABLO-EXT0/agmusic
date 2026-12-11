@@ -70,6 +70,28 @@ class FakeClient {
   remove = (i: number, r: number) => this.rec('remove', i, r);
   reorder = (f: number, t: number, r: number) => this.rec('reorder', f, t, r);
   clearQueue = () => this.rec('clearQueue');
+  volumeStep = (d: number) => this.rec('volumeStep', d);
+  setLike = (l: boolean) => this.rec('setLike', l);
+  addToPlaylist = (id: string) => this.rec('addToPlaylist', id);
+  enqueue = (src: unknown, pos: string) => this.rec('enqueue', src, pos);
+  setSleepTimer = (t: unknown) => this.rec('setSleepTimer', t);
+  cancelSleepTimer = () => this.rec('cancelSleepTimer');
+  search = (q: string, o?: number, l?: number) => {
+    this.calls.push(['search', q, o, l]);
+    return this.failWith
+      ? Promise.reject(this.failWith)
+      : Promise.resolve({ kind: 'tracks', items: [track('s')], total: 1, offset: 0 });
+  };
+  browse = (w: string) => {
+    this.calls.push(['browse', w]);
+    return Promise.resolve({ kind: w, items: [], total: 0, offset: 0 });
+  };
+  getTracks = (src: unknown) => {
+    this.calls.push(['getTracks', src]);
+    return Promise.resolve({ kind: 'tracks', items: [], total: 0, offset: 0 });
+  };
+  getLyrics = () => Promise.resolve({ kind: 'lyrics', track_id: 'b', lyrics: null });
+  artUrl = (k: string) => `http://art/${k}`;
 }
 
 let fake: FakeClient;
@@ -252,5 +274,87 @@ describe('useRemoteControlStore', () => {
     await connected();
     fake.opts.onStatus?.('reconnecting');
     expect(tauri.remoteClientDeleteToken).not.toHaveBeenCalled();
+  });
+});
+
+describe('useRemoteControlStore library and extras', () => {
+  it('mirrors sleep timer and liked from state, plus hello features', async () => {
+    await connected();
+    fake.opts.onHello?.({ serverName: 'PC', protocolVersion: 1, address: '192.168.1.5', features: ['art'] });
+    fake.opts.onState?.(
+      payload({ sleep_timer: { mode: { minutes: 5 }, remainingSeconds: 250 }, liked: true }),
+    );
+    const s = useRemoteControlStore.getState();
+    expect(s.features).toEqual(['art']);
+    expect(s.snapshot?.liked).toBe(true);
+    expect(s.snapshot?.sleepTimer).toEqual({ mode: { minutes: 5 }, remainingSeconds: 250 });
+    fake.opts.onState?.(payload());
+    expect(useRemoteControlStore.getState().snapshot?.liked).toBeNull();
+  });
+
+  it('applies optimistic volume step, like and sleep timer edits and rolls back on failure', async () => {
+    await connected();
+    const st = useRemoteControlStore.getState();
+    await st.volumeStep(0.25);
+    expect(fake.calls.at(-1)).toEqual(['volumeStep', 0.25]);
+    expect(useRemoteControlStore.getState().snapshot?.playback.volume).toBeCloseTo(0.75);
+    await st.volumeStep(0.9);
+    expect(useRemoteControlStore.getState().snapshot?.playback.volume).toBe(1);
+
+    await st.setLike(true);
+    expect(useRemoteControlStore.getState().snapshot?.liked).toBe(true);
+    await st.setSleepTimer(30);
+    expect(useRemoteControlStore.getState().snapshot?.sleepTimer).toEqual({
+      mode: { minutes: 30 },
+      remainingSeconds: 1800,
+    });
+    await st.setSleepTimer('endOfTrack');
+    expect(useRemoteControlStore.getState().snapshot?.sleepTimer).toEqual({ mode: 'endOfTrack' });
+    await st.cancelSleepTimer();
+    expect(useRemoteControlStore.getState().snapshot?.sleepTimer).toEqual({ mode: 'off' });
+
+    fake.opts.onState?.(payload({ liked: false }));
+    fake.failWith = new RemoteError('invalid_argument', 'nothing is playing');
+    await useRemoteControlStore.getState().setLike(true);
+    const s = useRemoteControlStore.getState();
+    expect(s.snapshot?.liked).toBe(false);
+    expect(s.error).toBeTruthy();
+  });
+
+  it('forwards enqueue and add-to-playlist', async () => {
+    await connected();
+    const st = useRemoteControlStore.getState();
+    await st.enqueue({ kind: 'album', plugin_id: 'p', id: 'al' }, 'next');
+    expect(fake.calls.at(-1)).toEqual(['enqueue', { kind: 'album', plugin_id: 'p', id: 'al' }, 'next']);
+    await st.enqueue({ kind: 'liked' });
+    expect(fake.calls.at(-1)).toEqual(['enqueue', { kind: 'liked' }, 'end']);
+    await st.addToPlaylist('pl');
+    expect(fake.calls.at(-1)).toEqual(['addToPlaylist', 'pl']);
+  });
+
+  it('returns query results, null with an error on failure, and null when offline', async () => {
+    expect(await useRemoteControlStore.getState().search('x')).toBeNull();
+    await connected();
+    const st = useRemoteControlStore.getState();
+    const page = await st.search('hi', 2, 5);
+    expect(page?.items[0].id).toBe('s');
+    expect(fake.calls.at(-1)).toEqual(['search', 'hi', 2, 5]);
+    expect((await st.browse('playlists'))?.kind).toBe('playlists');
+    expect((await st.getTracks({ kind: 'liked' }))?.kind).toBe('tracks');
+    expect(await st.getLyrics()).toEqual({ trackId: 'b', lyrics: null });
+    expect(st.artUrl('current')).toBe('http://art/current');
+    fake.failWith = new RemoteError('timeout', 'The desktop did not respond.');
+    expect(await useRemoteControlStore.getState().search('hi')).toBeNull();
+    expect(useRemoteControlStore.getState().error).toBe('The desktop did not respond.');
+  });
+
+  it('flags desktop offline on a deliberate close and clears it when connected again', async () => {
+    await connected();
+    fake.opts.onDesktopOffline?.();
+    expect(useRemoteControlStore.getState().desktopOffline).toBe(true);
+    fake.opts.onStatus?.('reconnecting');
+    expect(useRemoteControlStore.getState().desktopOffline).toBe(true);
+    fake.opts.onStatus?.('connected');
+    expect(useRemoteControlStore.getState().desktopOffline).toBe(false);
   });
 });

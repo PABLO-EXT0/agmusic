@@ -477,6 +477,16 @@ impl PlaybackController {
         }
     }
 
+    /// Plugin host used to resolve catalog data (remote control library browsing).
+    pub fn plugin_host(&self) -> &Arc<PluginHost> {
+        &self.plugin_host
+    }
+
+    /// Local database handle (likes, playlists, track cache).
+    pub fn db(&self) -> &Arc<Database> {
+        &self.db
+    }
+
     /// Subscribes to playback state change notifications.
     pub fn subscribe(&self) -> broadcast::Receiver<PlaybackState> {
         self.state_tx.subscribe()

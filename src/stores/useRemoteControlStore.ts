@@ -13,7 +13,18 @@ import {
   remoteClientGetToken,
   remoteClientStoreToken,
 } from '../services/tauri';
-import type { PlaybackState, RepeatMode, Track } from '../types';
+import type {
+  Lyrics,
+  PlaybackState,
+  RemoteArtKind,
+  RemoteBrowseKind,
+  RemoteDataPayload,
+  RemoteLibrarySource,
+  RemoteQueuePosition,
+  RepeatMode,
+  SleepTimerState,
+  Track,
+} from '../types';
 import { toErrorMessage } from './utils';
 
 // Phone side of LAN remote control. (The desktop Settings section lives in `useRemoteStore`.)
@@ -43,6 +54,10 @@ export interface RemoteSnapshot {
   revision: number;
   /** Local `Date.now()` when received, used to interpolate position. */
   receivedAt: number;
+  /** Sleep timer on the desktop (null for older desktops that do not report it). */
+  sleepTimer?: SleepTimerState | null;
+  /** Whether the current track is liked (null when unknown or nothing is playing). */
+  liked?: boolean | null;
 }
 
 /** `phone` = play locally; `remote` = control the paired desktop. */
@@ -54,6 +69,10 @@ interface RemoteControlState {
   mode: ControlMode;
   status: RemoteConnectionStatus;
   serverName: string | null;
+  /** Optional capabilities the connected desktop announced (empty for older desktops). */
+  features: string[];
+  /** True after the desktop closed on purpose (quit / remote control disabled) until it is back. */
+  desktopOffline: boolean;
   snapshot: RemoteSnapshot | null;
   /** True while optimistic edits are shown and no server `state` has confirmed them yet. */
   dirty: boolean;
@@ -84,7 +103,26 @@ interface RemoteControlState {
   removeAt: (index: number) => Promise<void>;
   reorder: (from: number, to: number) => Promise<void>;
   clearQueue: () => Promise<void>;
+
+  volumeStep: (delta: number) => Promise<void>;
+  setLike: (liked: boolean) => Promise<void>;
+  addToPlaylist: (playlistId: string) => Promise<void>;
+  enqueue: (source: RemoteLibrarySource, position?: RemoteQueuePosition) => Promise<void>;
+  setSleepTimer: (timer: number | 'endOfTrack') => Promise<void>;
+  cancelSleepTimer: () => Promise<void>;
+  /** Library queries resolve with the page, or null after setting `error`. */
+  search: (query: string, offset?: number, limit?: number) => Promise<TracksPage | null>;
+  browse: (what: RemoteBrowseKind, offset?: number, limit?: number) => Promise<RemoteDataPayload | null>;
+  getTracks: (source: RemoteLibrarySource, offset?: number, limit?: number) => Promise<TracksPage | null>;
+  getLyrics: () => Promise<{ trackId: string; lyrics: Lyrics | null } | null>;
+  /** URL for album art on the connected desktop, or null when offline. */
+  artUrl: (
+    kind: RemoteArtKind,
+    ids?: { pluginId?: string; id?: string },
+  ) => string | null;
 }
+
+type TracksPage = Extract<RemoteDataPayload, { kind: 'tracks' }>;
 
 // --- persistence (tolerates environments without localStorage) ---
 
@@ -180,6 +218,8 @@ function snapshotFrom(p: RemoteStatePayload): RemoteSnapshot {
     positionMs: p.position_ms,
     revision: p.queue_revision,
     receivedAt: Date.now(),
+    sleepTimer: p.sleep_timer ?? null,
+    liked: p.liked ?? null,
   };
 }
 
@@ -224,6 +264,20 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
     }
   };
 
+  /** Runs a data query; on failure sets `error` and resolves null. */
+  const query_ = async <T>(fn: (c: RemoteClient) => Promise<T>): Promise<T | null> => {
+    const c = client;
+    if (!c || get().status !== 'connected') {
+      return null;
+    }
+    try {
+      return await fn(c);
+    } catch (err) {
+      set({ error: toErrorMessage(err) });
+      return null;
+    }
+  };
+
   const startClient = (host: RemoteHost, token: string): void => {
     client?.disconnect();
     const c = clientFactory({
@@ -257,14 +311,19 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
           }
           return;
         }
-        set({ status });
+        set(status === 'connected' ? { status, desktopOffline: false } : { status });
       },
-      onHello: ({ serverName, address }) => {
+      onDesktopOffline: () => {
+        if (client === c) {
+          set({ desktopOffline: true });
+        }
+      },
+      onHello: ({ serverName, address, features }) => {
         if (client !== c) {
           return;
         }
         markAuthed(host.id);
-        set({ serverName });
+        set({ serverName, features: features ?? [], desktopOffline: false });
         if (host.lastAddress !== address) {
           host.lastAddress = address;
           const hosts = get().hosts.map((h) => (h.id === host.id ? { ...h, lastAddress: address } : h));
@@ -298,6 +357,8 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
     mode: 'phone',
     status: 'idle',
     serverName: null,
+    features: [],
+    desktopOffline: false,
     snapshot: null,
     dirty: false,
     staleNotice: false,
@@ -358,7 +419,15 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
       client?.disconnect();
       client = null;
       writeStore(MODE_KEY, 'phone');
-      set({ status: 'idle', snapshot: null, dirty: false, serverName: null, mode: 'phone' });
+      set({
+        status: 'idle',
+        snapshot: null,
+        dirty: false,
+        serverName: null,
+        features: [],
+        desktopOffline: false,
+        mode: 'phone',
+      });
     },
 
     forgetHost: async (hostId) => {
@@ -492,5 +561,48 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
         (c) => c.clearQueue(),
         (s) => ({ ...s, queue: [], currentIndex: null }),
       ),
+    volumeStep: (delta) =>
+      run(
+        (c) => c.volumeStep(delta),
+        (s) => ({
+          ...s,
+          playback: {
+            ...s.playback,
+            volume: Math.min(1, Math.max(0, s.playback.volume + delta)),
+          },
+        }),
+      ),
+    setLike: (liked) =>
+      run(
+        (c) => c.setLike(liked),
+        (s) => ({ ...s, liked }),
+      ),
+    addToPlaylist: (playlistId) => run((c) => c.addToPlaylist(playlistId)),
+    // The queue changes on the desktop; its next `state` push carries the new queue and revision.
+    enqueue: (source, position = 'end') => run((c) => c.enqueue(source, position)),
+    setSleepTimer: (timer) =>
+      run(
+        (c) => c.setSleepTimer(timer),
+        (s) => ({
+          ...s,
+          sleepTimer:
+            timer === 'endOfTrack'
+              ? { mode: 'endOfTrack' }
+              : { mode: { minutes: timer }, remainingSeconds: Math.round(timer) * 60 },
+        }),
+      ),
+    cancelSleepTimer: () =>
+      run(
+        (c) => c.cancelSleepTimer(),
+        (s) => ({ ...s, sleepTimer: { mode: 'off' } }),
+      ),
+    search: (query, offset, limit) => query_((c) => c.search(query, offset, limit)),
+    browse: (what, offset, limit) => query_((c) => c.browse(what, offset, limit)),
+    getTracks: (source, offset, limit) => query_((c) => c.getTracks(source, offset, limit)),
+    getLyrics: async () => {
+      const d = await query_((c) => c.getLyrics());
+      return d ? { trackId: d.track_id, lyrics: d.lyrics } : null;
+    },
+    artUrl: (kind, ids) => client?.artUrl(kind, ids) ?? null,
   };
 });

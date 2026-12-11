@@ -24,9 +24,12 @@ use tokio::task::JoinHandle;
 use crate::audio::PlaybackController;
 use crate::core::RemoteDevice;
 
+use super::art::{self, ArtCache, ArtError, ArtKind};
 use super::auth::{AuthService, PairError, TokenError};
 use super::dispatcher::dispatch;
-use super::protocol::{error_code, ClientMessage, ServerMessage, StatePayload, PROTOCOL_VERSION};
+use super::protocol::{
+    error_code, ClientMessage, ServerMessage, StatePayload, FEATURES, PROTOCOL_VERSION,
+};
 use super::{EventSink, RemoteEvent};
 
 pub const MAX_MESSAGE_BYTES: usize = 4 * 1024;
@@ -35,6 +38,8 @@ pub const PING_INTERVAL: Duration = Duration::from_secs(15);
 /// A socket that sends nothing (not even a pong) for this long is dropped.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(45);
 pub const MAX_CONNECTIONS: usize = 8;
+/// Concurrent upstream artwork downloads across all phones.
+const MAX_ART_FETCHES: usize = 4;
 
 /// Origins allowed to call the server from a webview (the Tauri phone app). Native clients
 /// send no `Origin` header. Any other origin (i.e. a random website) is refused.
@@ -52,6 +57,18 @@ pub struct ServerCtx {
     pub events: Option<EventSink>,
     conn_limit: Arc<Semaphore>,
     shutdown: watch::Receiver<bool>,
+    art_cache: ArtCache,
+    art_limit: Semaphore,
+    options: ServerOptions,
+    /// Fired after any phone command succeeds so every connected phone refreshes at once.
+    notify_tx: broadcast::Sender<()>,
+}
+
+/// Tunables that tests override.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ServerOptions {
+    /// Allow fetching artwork from loopback/private hosts (tests only; never set in the app).
+    pub allow_private_art_hosts: bool,
 }
 
 pub struct RunningServer {
@@ -93,6 +110,18 @@ pub fn start_server(
     events: Option<EventSink>,
     listener: TcpListener,
 ) -> std::io::Result<RunningServer> {
+    start_server_with(controller, auth, server_name, revoked_tx, events, listener, ServerOptions::default())
+}
+
+pub fn start_server_with(
+    controller: Arc<PlaybackController>,
+    auth: Arc<AuthService>,
+    server_name: String,
+    revoked_tx: broadcast::Sender<String>,
+    events: Option<EventSink>,
+    listener: TcpListener,
+    options: ServerOptions,
+) -> std::io::Result<RunningServer> {
     let addr = listener.local_addr()?;
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let ctx = Arc::new(ServerCtx {
@@ -103,6 +132,10 @@ pub fn start_server(
         events,
         conn_limit: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
         shutdown: shutdown_rx.clone(),
+        art_cache: ArtCache::default(),
+        art_limit: Semaphore::new(MAX_ART_FETCHES),
+        notify_tx: broadcast::channel(16).0,
+        options,
     });
     let app = router(ctx);
     let mut graceful = shutdown_rx;
@@ -127,6 +160,7 @@ pub fn router(ctx: Arc<ServerCtx>) -> Router {
         .route("/health", get(health))
         .route("/pair", post(pair))
         .route("/ws", get(ws_handler))
+        .route("/art", get(art_handler))
         .layer(DefaultBodyLimit::max(MAX_PAIR_BODY_BYTES))
         .layer(middleware::from_fn(origin_guard))
         .with_state(ctx)
@@ -304,8 +338,70 @@ async fn ws_handler(
         .on_upgrade(move |socket| handle_socket(socket, ctx, device, permit))
 }
 
+#[derive(Deserialize)]
+struct ArtParams {
+    token: Option<String>,
+    kind: Option<ArtKind>,
+    plugin_id: Option<String>,
+    id: Option<String>,
+}
+
+/// `GET /art?kind=current|track|album|artist|playlist[&plugin_id=..&id=..]` with a device token
+/// (`Authorization: Bearer` or `?token=`). Returns the cached or freshly fetched image.
+async fn art_handler(
+    State(ctx): State<Arc<ServerCtx>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Query(q): Query<ArtParams>,
+    headers: HeaderMap,
+) -> Response {
+    let token = q.token.or_else(|| bearer_token(&headers)).unwrap_or_default();
+    match ctx.auth.authenticate_ws(&token, peer.ip()) {
+        Ok(_) => {}
+        Err(TokenError::RateLimited { retry_after_secs }) => {
+            let mut resp = StatusCode::TOO_MANY_REQUESTS.into_response();
+            if let Ok(v) = HeaderValue::from_str(&retry_after_secs.to_string()) {
+                resp.headers_mut().insert(header::RETRY_AFTER, v);
+            }
+            return resp;
+        }
+        Err(TokenError::Invalid) => return StatusCode::UNAUTHORIZED.into_response(),
+        Err(TokenError::Internal) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+    let kind = q.kind.unwrap_or(ArtKind::Current);
+    let url = match art::resolve_url(&ctx.controller, kind, q.plugin_id.as_deref(), q.id.as_deref()) {
+        Ok(u) => u,
+        Err(ArtError::BadRequest) => return StatusCode::BAD_REQUEST.into_response(),
+        Err(_) => return StatusCode::NOT_FOUND.into_response(),
+    };
+    let result = if let Some(hit) = ctx.art_cache.get(&url) {
+        Ok(hit)
+    } else {
+        let Ok(_permit) = ctx.art_limit.try_acquire() else {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        };
+        art::fetch(&ctx.art_cache, &url, ctx.options.allow_private_art_hosts).await
+    };
+    match result {
+        Ok(a) => (
+            [
+                (header::CONTENT_TYPE, a.content_type),
+                (header::CACHE_CONTROL, "private, max-age=3600"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            a.bytes.clone(),
+        )
+            .into_response(),
+        Err(ArtError::NotFound) => StatusCode::NOT_FOUND.into_response(),
+        Err(_) => StatusCode::BAD_GATEWAY.into_response(),
+    }
+}
+
 /// WebSocket close code for an invalid/unknown/revoked token (client must re-pair).
 pub const CLOSE_UNAUTHORIZED: u16 = 4401;
+
+/// WebSocket close code sent when the desktop turns remote control off or quits. Clients should
+/// show "desktop offline" and keep retrying.
+pub const CLOSE_DESKTOP_SHUTDOWN: u16 = 4503;
 
 /// WebSocket close code for a transient server-side failure (client should keep retrying).
 pub const CLOSE_SERVER_ERROR: u16 = 1011;
@@ -323,7 +419,14 @@ fn now_ms() -> i64 {
 async fn snapshot(ctx: &ServerCtx) -> Option<StatePayload> {
     let state = ctx.controller.sync_state().await.ok()?;
     let rev = ctx.controller.queue_revision();
-    Some(StatePayload::from_state(state, rev, now_ms()))
+    let liked = state
+        .current_track
+        .as_ref()
+        .and_then(|t| ctx.controller.db().is_track_liked(&t.plugin_id, &t.id).ok());
+    let mut payload = StatePayload::from_state(state, rev, now_ms());
+    payload.sleep_timer = Some(ctx.controller.get_sleep_timer());
+    payload.liked = liked;
+    Some(payload)
 }
 
 async fn send_msg(socket: &mut WebSocket, msg: &ServerMessage) -> bool {
@@ -369,16 +472,19 @@ async fn handle_socket(
     }
     let mut state_rx = ctx.controller.subscribe();
     let mut revoked_rx = ctx.revoked_tx.subscribe();
+    let mut notify_rx = ctx.notify_tx.subscribe();
     let mut shutdown = ctx.shutdown.clone();
     let mut heartbeat = tokio::time::interval(Duration::from_secs(1));
     let mut ping_timer = tokio::time::interval(PING_INTERVAL);
     let mut last_rx = Instant::now();
     let mut last_sent: Option<StatePayload> = None;
     let mut was_revoked = false;
+    let mut was_shutdown = false;
 
     let hello = ServerMessage::Hello {
         server_name: ctx.server_name.clone(),
         protocol_version: PROTOCOL_VERSION,
+        features: FEATURES.iter().map(|s| (*s).to_string()).collect(),
     };
     if !send_msg(&mut socket, &hello).await
         || !push_state(&mut socket, &ctx, &mut last_sent, true).await
@@ -433,13 +539,25 @@ async fn handle_socket(
                     if id == device.id { was_revoked = true; break; }
                 }
             }
-            _ = shutdown.changed() => break,
+            notified = notify_rx.recv() => {
+                if !matches!(notified, Err(broadcast::error::RecvError::Closed)) {
+                    while notify_rx.try_recv().is_ok() {}
+                    if !push_state(&mut socket, &ctx, &mut last_sent, false).await { break; }
+                }
+            }
+            _ = shutdown.changed() => {
+                was_shutdown = true;
+                break;
+            }
         }
     }
-    let frame = was_revoked.then(|| CloseFrame {
-        code: CLOSE_UNAUTHORIZED,
-        reason: "revoked".into(),
-    });
+    let frame = if was_revoked {
+        Some(CloseFrame { code: CLOSE_UNAUTHORIZED, reason: "revoked".into() })
+    } else if was_shutdown {
+        Some(CloseFrame { code: CLOSE_DESKTOP_SHUTDOWN, reason: "desktop_shutdown".into() })
+    } else {
+        None
+    };
     let _ = socket.send(Message::Close(frame)).await;
 }
 
@@ -467,9 +585,13 @@ async fn handle_text(
         return send_msg(socket, &ServerMessage::Pong).await;
     }
     match dispatch(&ctx.controller, msg.command).await {
-        Ok(()) => {
-            send_msg(socket, &ServerMessage::Ack { id: msg.id }).await
-                && push_state(socket, ctx, last_sent, false).await
+        Ok(reply) => {
+            let _ = ctx.notify_tx.send(());
+            let reply_msg = match reply {
+                Some(data) => ServerMessage::Data { id: msg.id, data },
+                None => ServerMessage::Ack { id: msg.id },
+            };
+            send_msg(socket, &reply_msg).await && push_state(socket, ctx, last_sent, false).await
         }
         Err(e) => {
             let stale = e.code == error_code::STALE_QUEUE;

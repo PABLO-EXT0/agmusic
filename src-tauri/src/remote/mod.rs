@@ -13,7 +13,9 @@
 //! * The setting is device-local (`remote_enabled`, `remote_port`), not cloud-synced.
 
 pub mod auth;
+pub mod art;
 pub mod dispatcher;
+pub mod library;
 pub mod protocol;
 pub mod server;
 

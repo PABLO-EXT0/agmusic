@@ -1,11 +1,24 @@
-import type { PlaybackState, RepeatMode, Track } from '../types';
+import type {
+  PlaybackState,
+  RemoteArtKind,
+  RemoteBrowseKind,
+  RemoteDataPayload,
+  RemoteLibrarySource,
+  RemoteQueuePosition,
+  RepeatMode,
+  SleepTimerState,
+  Track,
+} from '../types';
+import { REMOTE_MAX_PAGE_LIMIT, REMOTE_MAX_QUERY_CHARS, REMOTE_MAX_SLEEP_MINUTES } from '../types';
 
 /**
  * Phone-side client for the desktop LAN remote control server (protocol v1).
  *
  * Wire format: see `src-tauri/src/remote/protocol.rs`. Client commands are
  * `{ id, type, ...args }`; the server answers with `ack` / `error` (echoing `id`) and pushes
- * `state` snapshots. v1 intentionally has no enqueue / play-next / search.
+ * `state` snapshots. Library commands (search, browse, enqueue, likes, lyrics, sleep timer)
+ * are additive and keep protocol version 1; lists and lyrics come back as `data` replies.
+ * Album art is fetched over authenticated HTTP (`artUrl`).
  */
 
 export const PROTOCOL_VERSION = 1;
@@ -19,14 +32,19 @@ export interface RemoteStatePayload {
   queue_revision: number;
   /** Unix epoch milliseconds when the snapshot was taken on the desktop. */
   ts: number;
+  /** Sleep timer (camelCase keys, like `playback`). Absent from older desktops. */
+  sleep_timer?: SleepTimerState;
+  /** Whether the current track is liked; absent when nothing is playing. */
+  liked?: boolean;
 }
 
 export type RemoteServerMessage =
-  | { type: 'hello'; server_name: string; protocol_version: number }
+  | { type: 'hello'; server_name: string; protocol_version: number; features?: string[] }
   | ({ type: 'state' } & RemoteStatePayload)
   | { type: 'ack'; id: number }
   | { type: 'error'; id: number | null; code: string; message: string }
-  | { type: 'pong' };
+  | { type: 'pong' }
+  | { type: 'data'; id: number; data: RemoteDataPayload };
 
 export type RemoteCommand =
   | { type: 'play' }
@@ -41,7 +59,17 @@ export type RemoteCommand =
   | { type: 'play_index'; index: number; revision: number }
   | { type: 'remove'; index: number; revision: number }
   | { type: 'reorder'; from: number; to: number; revision: number }
-  | { type: 'clear_queue' };
+  | { type: 'clear_queue' }
+  | { type: 'volume_step'; delta: number }
+  | { type: 'get_lyrics' }
+  | { type: 'search'; query: string; offset?: number; limit?: number }
+  | { type: 'browse'; what: RemoteBrowseKind; offset?: number; limit?: number }
+  | { type: 'get_tracks'; source: RemoteLibrarySource; offset?: number; limit?: number }
+  | { type: 'enqueue'; source: RemoteLibrarySource; position: RemoteQueuePosition }
+  | { type: 'set_like'; liked: boolean }
+  | { type: 'add_to_playlist'; playlist_id: string }
+  | { type: 'set_sleep_timer'; minutes?: number; end_of_track?: boolean }
+  | { type: 'cancel_sleep_timer' };
 
 export type RemoteConnectionStatus =
   | 'idle'
@@ -54,6 +82,9 @@ export type RemoteConnectionStatus =
 
 /** WebSocket close code the server uses for an invalid or revoked token. */
 export const CLOSE_UNAUTHORIZED = 4401;
+
+/** Close code sent when the desktop turns remote control off or quits: show "desktop offline". */
+export const CLOSE_DESKTOP_SHUTDOWN = 4503;
 
 /** Error from the server (`code` from protocol `error_code`) or a local failure. */
 export class RemoteError extends Error {
@@ -229,6 +260,25 @@ export async function pairWithHost(
   );
 }
 
+function page(offset: number, limit: number): { offset: number; limit: number } {
+  return {
+    offset: Math.max(0, Math.floor(offset)),
+    limit: Math.min(REMOTE_MAX_PAGE_LIMIT, Math.max(1, Math.floor(limit))),
+  };
+}
+
+type DataOf<K extends RemoteDataPayload['kind']> = Extract<RemoteDataPayload, { kind: K }>;
+
+function expectKind<K extends RemoteDataPayload['kind']>(
+  data: RemoteDataPayload | undefined,
+  kind: K,
+): DataOf<K> {
+  if (!data || data.kind !== kind) {
+    throw new RemoteError('bad_reply', 'Unexpected reply from the desktop.');
+  }
+  return data as DataOf<K>;
+}
+
 // --- WebSocket client ---
 
 export interface RemoteClientOptions {
@@ -247,14 +297,22 @@ export interface RemoteClientOptions {
   /** Close the socket if nothing was received for this long. */
   deadAfterMs?: number;
   onStatus?: (status: RemoteConnectionStatus) => void;
-  onHello?: (info: { serverName: string; protocolVersion: number; address: string }) => void;
+  onHello?: (info: {
+    serverName: string;
+    protocolVersion: number;
+    address: string;
+    /** Optional capabilities announced by the desktop (empty for older desktops). */
+    features?: string[];
+  }) => void;
+  /** The desktop closed the connection on purpose (app quit or remote control disabled). */
+  onDesktopOffline?: () => void;
   onState?: (state: RemoteStatePayload) => void;
   /** Server `error` messages (including `stale_queue`) that carry no pending request. */
   onServerError?: (err: RemoteError, id: number | null) => void;
 }
 
 interface Pending {
-  resolve: () => void;
+  resolve: (data?: RemoteDataPayload) => void;
   reject: (e: RemoteError) => void;
   timer: ReturnType<typeof setTimeout>;
 }
@@ -362,14 +420,76 @@ export class RemoteClient {
     this.send({ type: 'reorder', from, to, revision });
   clearQueue = () => this.send({ type: 'clear_queue' });
 
+  // Library / extras (additive to v1). Arguments are validated locally too; the desktop re-validates.
+  volumeStep = (delta: number) =>
+    this.send({ type: 'volume_step', delta: Math.min(1, Math.max(-1, delta)) });
+  setLike = (liked: boolean) => this.send({ type: 'set_like', liked });
+  addToPlaylist = (playlistId: string) =>
+    this.send({ type: 'add_to_playlist', playlist_id: playlistId });
+  enqueue = (source: RemoteLibrarySource, position: RemoteQueuePosition = 'end') =>
+    this.send({ type: 'enqueue', source, position });
+  /** Starts a timer for `minutes` (1..720) or until the end of the current track. */
+  setSleepTimer = (timer: number | 'endOfTrack') => {
+    if (timer === 'endOfTrack') {
+      return this.send({ type: 'set_sleep_timer', end_of_track: true });
+    }
+    const minutes = Math.round(timer);
+    if (!Number.isFinite(minutes) || minutes < 1 || minutes > REMOTE_MAX_SLEEP_MINUTES) {
+      return Promise.reject(
+        new RemoteError('invalid_argument', `Sleep timer must be 1-${REMOTE_MAX_SLEEP_MINUTES} minutes.`),
+      );
+    }
+    return this.send({ type: 'set_sleep_timer', minutes });
+  };
+  cancelSleepTimer = () => this.send({ type: 'cancel_sleep_timer' });
+
+  getLyrics = async () => {
+    const d = await this.request({ type: 'get_lyrics' });
+    return expectKind(d, 'lyrics');
+  };
+  search = async (query: string, offset = 0, limit = 25) => {
+    const q = query.trim();
+    if (!q || [...q].length > REMOTE_MAX_QUERY_CHARS) {
+      throw new RemoteError('invalid_argument', 'Enter a search of 1-200 characters.');
+    }
+    return expectKind(await this.request({ type: 'search', query: q, ...page(offset, limit) }), 'tracks');
+  };
+  browse = async (what: RemoteBrowseKind, offset = 0, limit = 25) =>
+    expectKind(await this.request({ type: 'browse', what, ...page(offset, limit) }), what);
+  getTracks = async (source: RemoteLibrarySource, offset = 0, limit = 25) =>
+    expectKind(await this.request({ type: 'get_tracks', source, ...page(offset, limit) }), 'tracks');
+
+  /**
+   * URL of album art on the connected desktop (`GET /art`, authenticated with the device token).
+   * Returns null while not connected. `current` needs no ids; `playlist` needs only `id`.
+   */
+  artUrl(kind: RemoteArtKind, ids: { pluginId?: string; id?: string } = {}): string | null {
+    if (this.status !== 'connected' || !this.currentAddress) {
+      return null;
+    }
+    const q = new URLSearchParams({ kind, token: this.opts.token });
+    if (ids.pluginId) {
+      q.set('plugin_id', ids.pluginId);
+    }
+    if (ids.id) {
+      q.set('id', ids.id);
+    }
+    return `http://${this.currentAddress}:${this.opts.port}/art?${q.toString()}`;
+  }
+
   /** Sends a command and resolves when the server acks it; rejects with a `RemoteError`. */
-  send(command: RemoteCommand): Promise<void> {
+  async send(command: RemoteCommand): Promise<void> {
+    await this.request(command);
+  }
+
+  /** Sends a command and resolves with the `data` reply (undefined for a plain ack). */
+  request(command: RemoteCommand): Promise<RemoteDataPayload | undefined> {
     const ws = this.ws;
     if (this.status !== 'connected' || !ws || ws.readyState !== 1) {
       return Promise.reject(new RemoteError('not_connected', 'Not connected to the desktop.'));
     }
     const id = this.nextId++;
-    return new Promise<void>((resolve, reject) => {
+    return new Promise<RemoteDataPayload | undefined>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new RemoteError('timeout', 'The desktop did not respond.'));
@@ -431,6 +551,9 @@ export class RemoteClient {
         return;
       }
       this.dropSocket(ws);
+      if (ev?.code === CLOSE_DESKTOP_SHUTDOWN) {
+        this.opts.onDesktopOffline?.();
+      }
       if (ev?.code === CLOSE_UNAUTHORIZED) {
         // Token invalid/revoked: retrying can never succeed. Stop and ask the user to re-pair.
         this.wanted = false;
@@ -478,6 +601,7 @@ export class RemoteClient {
           serverName: msg.server_name,
           protocolVersion: msg.protocol_version,
           address: this.currentAddress,
+          features: Array.isArray(msg.features) ? msg.features : [],
         });
         break;
       case 'state': {
@@ -491,6 +615,15 @@ export class RemoteClient {
           clearTimeout(p.timer);
           this.pending.delete(msg.id);
           p.resolve();
+        }
+        break;
+      }
+      case 'data': {
+        const p = this.pending.get(msg.id);
+        if (p) {
+          clearTimeout(p.timer);
+          this.pending.delete(msg.id);
+          p.resolve(msg.data);
         }
         break;
       }
