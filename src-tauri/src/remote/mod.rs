@@ -14,6 +14,7 @@
 
 pub mod auth;
 pub mod dispatcher;
+pub mod playlists;
 pub mod protocol;
 pub mod server;
 

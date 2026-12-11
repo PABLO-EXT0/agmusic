@@ -26,6 +26,7 @@ use crate::core::RemoteDevice;
 
 use super::auth::{AuthService, PairError, TokenError};
 use super::dispatcher::dispatch;
+use super::playlists;
 use super::protocol::{error_code, ClientMessage, ServerMessage, StatePayload, PROTOCOL_VERSION};
 use super::{EventSink, RemoteEvent};
 
@@ -465,6 +466,17 @@ async fn handle_text(
     };
     if matches!(msg.command, super::protocol::ClientCommand::Ping) {
         return send_msg(socket, &ServerMessage::Pong).await;
+    }
+    if matches!(msg.command, super::protocol::ClientCommand::ListPlaylists) {
+        let reply = match playlists::list_playlists(&ctx.controller).await {
+            Ok(items) => ServerMessage::Playlists { id: msg.id, items },
+            Err(e) => ServerMessage::Error {
+                id: Some(msg.id),
+                code: e.code.to_string(),
+                message: e.message,
+            },
+        };
+        return send_msg(socket, &reply).await;
     }
     match dispatch(&ctx.controller, msg.command).await {
         Ok(()) => {

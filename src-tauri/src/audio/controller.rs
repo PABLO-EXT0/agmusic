@@ -868,6 +868,14 @@ impl PlaybackController {
         Ok(snapshot)
     }
 
+    pub fn plugin_host(&self) -> &Arc<PluginHost> {
+        &self.plugin_host
+    }
+
+    pub fn database(&self) -> &Arc<Database> {
+        &self.db
+    }
+
     /// Appends all `tracks` to the end of the queue (duplicates allowed). If nothing is
     /// currently playing, starts playing the first added track.
     pub async fn enqueue_tracks(&self, tracks: Vec<Track>) -> AppResult<PlaybackState> {

@@ -3,8 +3,8 @@
 //! Client messages: `{ "id": 1, "type": "seek", "position_ms": 1000 }`.
 //! Server messages: `{ "type": "state", ... }`, `{ "type": "ack", "id": 1 }`, etc.
 //!
-//! Adding tracks from the phone (enqueue / play-next of client-supplied tracks) is
-//! intentionally not part of v1; the phone can only act on what is already queued.
+//! The phone cannot supply tracks. It can only act on what is already queued, or ask the
+//! desktop to enqueue one of its own playlists (`list_playlists` / `enqueue_playlist`, ids only).
 
 use agmusic_plugin_api::{PlaybackState, RepeatMode, Track};
 use serde::{Deserialize, Serialize};
@@ -37,7 +37,41 @@ pub enum ClientCommand {
     Remove { index: usize, revision: u64 },
     Reorder { from: usize, to: usize, revision: u64 },
     ClearQueue,
+    /// Request the desktop's playlists; answered with a `playlists` message.
+    ListPlaylists,
+    /// Append (`queue`) or insert after the current track (`next`) all tracks of a playlist.
+    EnqueuePlaylist {
+        source: PlaylistSource,
+        playlist_id: String,
+        mode: EnqueueMode,
+    },
     Ping,
+}
+
+/// Where a playlist lives. For `offline` and `plugin`, ids are `"<plugin_id>:<playlist_id>"`;
+/// for `user` the id is the local playlist id. (Request field is `playlist_id` because `id` is the request id.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaylistSource {
+    User,
+    Offline,
+    Plugin,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnqueueMode {
+    Queue,
+    Next,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaylistSummary {
+    pub id: String,
+    pub source: PlaylistSource,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track_count: Option<u32>,
 }
 
 /// Snapshot pushed to clients. `playback.queue` and `playback.current_stream` are stripped
@@ -79,6 +113,10 @@ pub enum ServerMessage {
     Ack {
         id: u64,
     },
+    Playlists {
+        id: u64,
+        items: Vec<PlaylistSummary>,
+    },
     Error {
         id: Option<u64>,
         code: String,
@@ -91,6 +129,7 @@ pub mod error_code {
     pub const BAD_REQUEST: &str = "bad_request";
     pub const INVALID_ARGUMENT: &str = "invalid_argument";
     pub const OUT_OF_RANGE: &str = "out_of_range";
+    pub const NOT_FOUND: &str = "not_found";
     pub const STALE_QUEUE: &str = "stale_queue";
     pub const INTERNAL: &str = "internal";
 }
@@ -110,6 +149,24 @@ mod tests {
         assert_eq!(m.command, ClientCommand::Reorder { from: 0, to: 3, revision: 9 });
         let m: ClientMessage = serde_json::from_str(r#"{"id":3,"type":"set_repeat","mode":"all"}"#).unwrap();
         assert_eq!(m.command, ClientCommand::SetRepeat { mode: RepeatMode::All });
+    }
+
+    #[test]
+    fn playlist_messages_roundtrip() {
+        let m: ClientMessage = serde_json::from_str(r#"{"id":1,"type":"list_playlists"}"#).unwrap();
+        assert_eq!(m.command, ClientCommand::ListPlaylists);
+        let m: ClientMessage = serde_json::from_str(
+            r#"{"id":2,"type":"enqueue_playlist","source":"offline","playlist_id":"p:1","mode":"next"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            m.command,
+            ClientCommand::EnqueuePlaylist {
+                source: PlaylistSource::Offline,
+                playlist_id: "p:1".into(),
+                mode: EnqueueMode::Next
+            }
+        );
     }
 
     #[test]

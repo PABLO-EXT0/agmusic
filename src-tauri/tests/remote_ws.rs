@@ -296,3 +296,70 @@ async fn revoked_device_socket_closed_with_4401_and_cannot_reconnect() {
     assert_eq!(next_close(&mut ws2).await, (4401, "unauthorized".to_string()));
     h.server.stop().await;
 }
+
+#[tokio::test]
+async fn list_and_enqueue_playlists() {
+    let h = harness().await;
+    let queued = h.ctrl.get_state().unwrap().queue;
+    let pl = h.ctrl.database().create_user_playlist("Road trip", None).unwrap();
+    h.ctrl.database().add_track_to_user_playlist(&pl.id, &queued[0]).unwrap();
+    h.ctrl.database().add_track_to_user_playlist(&pl.id, &queued[1]).unwrap();
+    let empty = h.ctrl.database().create_user_playlist("Empty", None).unwrap();
+
+    let token = pair(&h).await;
+    let mut ws = connect(&h, &token).await;
+    next_of_type(&mut ws, "state").await;
+
+    ws.send(Message::Text(json!({"id": 10, "type": "list_playlists"}).to_string())).await.unwrap();
+    let list = next_of_type(&mut ws, "playlists").await;
+    assert_eq!(list["id"], 10);
+    let item = list["items"].as_array().unwrap().iter().find(|i| i["id"] == pl.id.as_str()).unwrap();
+    assert_eq!(item["source"], "user");
+    assert_eq!(item["name"], "Road trip");
+    assert_eq!(item["track_count"], 2);
+
+    // Enqueue at end (duplicates allowed): queue grows 3 -> 5.
+    ws.send(Message::Text(
+        json!({"id": 11, "type": "enqueue_playlist", "source": "user", "playlist_id": pl.id, "mode": "queue"}).to_string(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(next_of_type(&mut ws, "ack").await["id"], 11);
+    let q = h.ctrl.get_state().unwrap();
+    assert_eq!(q.queue.len(), 5);
+    assert_eq!(q.queue[3].id, queued[0].id);
+    assert_eq!(q.queue[4].id, queued[1].id);
+
+    // Play next: inserted right after the active track.
+    ws.send(Message::Text(
+        json!({"id": 12, "type": "enqueue_playlist", "source": "user", "playlist_id": pl.id, "mode": "next"}).to_string(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(next_of_type(&mut ws, "ack").await["id"], 12);
+    let q = h.ctrl.get_state().unwrap();
+    assert_eq!(q.queue.len(), 7);
+    let cur = q.queue_index.unwrap();
+    assert_eq!(q.queue[cur + 1].id, queued[0].id);
+    assert_eq!(q.queue[cur + 2].id, queued[1].id);
+
+    // Errors: missing, empty, bad composite id.
+    for (id, source, pid, code) in [
+        (13, "user", "nope".to_string(), "not_found"),
+        (14, "user", empty.id.clone(), "invalid_argument"),
+        (15, "offline", "nocolon".to_string(), "invalid_argument"),
+        (16, "offline", "p:missing".to_string(), "not_found"),
+        (17, "plugin", "p:missing".to_string(), "not_found"),
+    ] {
+        ws.send(Message::Text(
+            json!({"id": id, "type": "enqueue_playlist", "source": source, "playlist_id": pid, "mode": "queue"}).to_string(),
+        ))
+        .await
+        .unwrap();
+        let err = next_of_type(&mut ws, "error").await;
+        assert_eq!(err["id"], id);
+        assert_eq!(err["code"], code);
+    }
+    assert_eq!(h.ctrl.get_state().unwrap().queue.len(), 7);
+    h.server.stop().await;
+}

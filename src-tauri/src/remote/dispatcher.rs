@@ -6,7 +6,7 @@ use crate::audio::controller::STALE_QUEUE_ERR;
 use crate::audio::PlaybackController;
 use crate::error::AppError;
 
-use super::protocol::{error_code, ClientCommand};
+use super::protocol::{error_code, ClientCommand, EnqueueMode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DispatchError {
@@ -15,7 +15,7 @@ pub struct DispatchError {
 }
 
 impl DispatchError {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(super) fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -66,7 +66,18 @@ fn check_index(len: usize, index: usize) -> Result<(), DispatchError> {
 /// Executes `command`. `Ping` is handled by the connection loop and is a no-op here.
 pub async fn dispatch(ctrl: &PlaybackController, command: ClientCommand) -> Result<(), DispatchError> {
     match command {
-        ClientCommand::Ping => {}
+        // Handled by the connection loop (needs a reply payload); no-ops here.
+        ClientCommand::Ping | ClientCommand::ListPlaylists => {}
+        ClientCommand::EnqueuePlaylist { source, playlist_id, mode } => {
+            let tracks = super::playlists::playlist_tracks(ctrl, source, &playlist_id).await?;
+            if tracks.is_empty() {
+                return Err(DispatchError::new(error_code::INVALID_ARGUMENT, "playlist is empty"));
+            }
+            match mode {
+                EnqueueMode::Queue => ctrl.enqueue_tracks(tracks).await?,
+                EnqueueMode::Next => ctrl.play_next_tracks(tracks).await?,
+            };
+        }
         ClientCommand::Play => {
             let st = ctrl.get_state()?;
             if st.status != PlaybackStatus::Playing && st.status != PlaybackStatus::Loading {
