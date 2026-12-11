@@ -358,3 +358,27 @@ describe('useRemoteControlStore library and extras', () => {
     expect(useRemoteControlStore.getState().desktopOffline).toBe(false);
   });
 });
+
+describe('useRemoteControlStore offline and retry', () => {
+  it('flags desktop offline on 4503 and clears it when connected again', async () => {
+    await connected();
+    fake.opts.onDesktopOffline?.();
+    fake.opts.onStatus?.('reconnecting');
+    expect(useRemoteControlStore.getState().desktopOffline).toBe(true);
+    fake.opts.onStatus?.('connected');
+    expect(useRemoteControlStore.getState().desktopOffline).toBe(false);
+  });
+
+  it('retry reconnects immediately while retrying, else reconnects to the last paired desktop', async () => {
+    await connected();
+    const spy = vi.spyOn(fake, 'reconnectNow');
+    fake.opts.onStatus?.('reconnecting');
+    await useRemoteControlStore.getState().retry();
+    expect(spy).toHaveBeenCalled();
+
+    const before = fake;
+    useRemoteControlStore.setState({ status: 'closed' });
+    await useRemoteControlStore.getState().retry();
+    expect(fake).not.toBe(before);
+  });
+});

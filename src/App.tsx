@@ -19,6 +19,7 @@ import { BulkSelectionBar } from './components/shared/BulkSelectionBar';
 import { VesperMark } from './components/shared/VesperMark';
 import { usePlatform } from './hooks/usePlatform';
 import { useRemoteEvents } from './hooks/useRemoteEvents';
+import { useRemoteNativeBridge } from './hooks/useRemoteNativeBridge';
 import { desktopAudioBridge, initDesktopAudioBridge } from './services/desktopAudio';
 import { isTauriRuntime } from './services/tauri';
 import { useDownloadStore } from './stores/useDownloadStore';
@@ -98,6 +99,7 @@ export function App() {
       void restoreRemote();
     }
   }, [isAndroid, restoreRemote]);
+  useRemoteNativeBridge(isAndroid && remoteMode);
   // Switching to remote control silences local playback so the phone and desktop never both play.
   useEffect(() => {
     if (isAndroid && remoteMode) {

@@ -90,6 +90,8 @@ interface RemoteControlState {
   restore: () => Promise<void>;
   /** Re-attempts a connection now (call when the app returns to the foreground). */
   nudge: () => void;
+  /** User-initiated retry: reconnect now, or start a fresh connection to the last paired desktop. */
+  retry: () => Promise<void>;
   clearError: () => void;
 
   toggle: () => Promise<void>;
@@ -464,6 +466,18 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
     },
 
     nudge: () => client?.reconnectNow(),
+
+    retry: async () => {
+      const { activeHostId, status } = get();
+      if (client && (status === 'reconnecting' || status === 'connecting')) {
+        client.reconnectNow();
+        return;
+      }
+      if (activeHostId) {
+        set({ error: null });
+        await get().connect(activeHostId);
+      }
+    },
 
     clearError: () => set({ error: null, staleNotice: false }),
 

@@ -1,6 +1,6 @@
 import {
   Loader2,
-  Music2,
+  Mic2,
   Pause,
   Play,
   Repeat,
@@ -12,6 +12,9 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { RemoteArt } from './RemoteArt';
+import { RemoteLyrics } from './RemoteLyrics';
+import { RemoteTrackActions } from './RemoteTrackActions';
 import { estimatePositionMs, useRemoteControlStore } from '../../stores/useRemoteControlStore';
 import type { RepeatMode } from '../../types';
 import { triggerHaptic } from '../../utils/haptics';
@@ -29,6 +32,8 @@ export function RemoteNowPlaying() {
   const setVolume = useRemoteControlStore((s) => s.setVolume);
   const setRepeat = useRemoteControlStore((s) => s.setRepeat);
   const toggleShuffle = useRemoteControlStore((s) => s.toggleShuffle);
+  const getLyrics = useRemoteControlStore((s) => s.getLyrics);
+  const [showLyrics, setShowLyrics] = useState(false);
 
   // Interpolate the position locally between server snapshots.
   const [now, setNow] = useState(() => Date.now());
@@ -67,13 +72,12 @@ export function RemoteNowPlaying() {
 
   return (
     <div className="mx-auto flex w-full max-w-md flex-col gap-5 p-5">
-      <div className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210]">
-        {track?.artworkUrl ? (
-          <img src={track.artworkUrl} alt={track.title} className="h-full w-full object-cover" />
-        ) : (
-          <Music2 className="h-12 w-12 text-[#6D685E]" strokeWidth={1.5} />
-        )}
-      </div>
+      <RemoteArt
+        kind="current"
+        alt={track?.title ?? ''}
+        className="aspect-square w-full rounded-[8px] bg-[#131210]"
+        iconClassName="h-12 w-12"
+      />
 
       <div className="min-w-0 space-y-1">
         <h3 className="truncate text-lg font-semibold text-[#F4F1EA]">
@@ -162,6 +166,8 @@ export function RemoteNowPlaying() {
         </button>
       </div>
 
+      <RemoteTrackActions />
+
       <div className="flex items-center gap-3">
         <button
           type="button"
@@ -188,6 +194,21 @@ export function RemoteNowPlaying() {
           className="vesper-range h-[3px] w-full rounded-full"
         />
       </div>
+
+      <button
+        type="button"
+        aria-pressed={showLyrics}
+        onClick={() => setShowLyrics((v) => !v)}
+        className={`flex min-h-11 items-center justify-center gap-2 rounded-[8px] text-sm active:bg-[#1C1B18] ${
+          showLyrics ? 'text-[#D4AF6A]' : 'text-[#A09A8E]'
+        }`}
+      >
+        <Mic2 className="h-4 w-4" strokeWidth={1.5} />
+        Lyrics
+      </button>
+      {showLyrics && (
+        <RemoteLyrics trackId={track?.id} positionMs={positionMs} load={getLyrics} />
+      )}
     </div>
   );
 }
