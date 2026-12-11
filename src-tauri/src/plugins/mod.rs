@@ -6,6 +6,7 @@ pub mod host;
 pub mod js;
 pub mod matcher;
 pub mod scrobble;
+pub mod store;
 
 pub use host::PluginHost;
 pub use matcher::TrackMatcher;
