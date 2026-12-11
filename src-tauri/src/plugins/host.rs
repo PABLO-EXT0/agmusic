@@ -16,6 +16,7 @@ use crate::plugins::extension320;
 use crate::plugins::matcher::TrackMatcher;
 
 const SETTING_DEFAULT_RESOLVER: &str = "default_resolver_id";
+const SCROBBLER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
 const CROSS_PLUGIN_MIN_SCORE: f32 = 0.65;
 const STREAM_CACHE_MARGIN_SECS: i64 = 120;
 const STREAM_CACHE_MAX_TTL_SECS: i64 = 1_800;
@@ -117,6 +118,64 @@ impl PluginHost {
         }
 
         Ok(())
+    }
+
+    pub fn has_plugin(&self, plugin_id: &str) -> bool {
+        self.plugins.read().map(|g| g.contains_key(plugin_id)).unwrap_or(false)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn enabled_scrobblers_for_test(&self) -> Vec<Arc<dyn Plugin>> {
+        self.enabled_scrobblers()
+    }
+
+    fn enabled_scrobblers(&self) -> Vec<Arc<dyn Plugin>> {
+        let Ok(guard) = self.plugins.read() else {
+            return Vec::new();
+        };
+        let mut list: Vec<_> = guard
+            .values()
+            .filter(|e| {
+                e.enabled
+                    && e.plugin.manifest().has_capability(PluginCapability::Scrobbler)
+                    && e.plugin.as_scrobbler().is_some()
+            })
+            .map(|e| Arc::clone(&e.plugin))
+            .collect();
+        list.sort_by(|a, b| a.manifest().id.cmp(&b.manifest().id));
+        list
+    }
+
+    /// Notifies every enabled scrobbler plugin that `track` started. Failures and timeouts are
+    /// logged per plugin and never propagate; returns the number of plugins that succeeded.
+    pub async fn dispatch_now_playing(&self, track: &Track) -> usize {
+        let mut ok = 0;
+        for plugin in self.enabled_scrobblers() {
+            let id = plugin.manifest().id.clone();
+            let Some(s) = plugin.as_scrobbler() else { continue };
+            match tokio::time::timeout(SCROBBLER_TIMEOUT, s.now_playing(track)).await {
+                Ok(Ok(())) => ok += 1,
+                Ok(Err(err)) => warn!(plugin = %id, %err, "now_playing failed"),
+                Err(_) => warn!(plugin = %id, "now_playing timed out"),
+            }
+        }
+        ok
+    }
+
+    /// Reports a finished play to every enabled scrobbler plugin (see
+    /// [`crate::plugins::scrobble::should_scrobble`] for the caller-side threshold).
+    pub async fn dispatch_scrobble(&self, track: &Track, played_at_unix: i64) -> usize {
+        let mut ok = 0;
+        for plugin in self.enabled_scrobblers() {
+            let id = plugin.manifest().id.clone();
+            let Some(s) = plugin.as_scrobbler() else { continue };
+            match tokio::time::timeout(SCROBBLER_TIMEOUT, s.scrobble(track, played_at_unix)).await {
+                Ok(Ok(())) => ok += 1,
+                Ok(Err(err)) => warn!(plugin = %id, %err, "scrobble failed"),
+                Err(_) => warn!(plugin = %id, "scrobble timed out"),
+            }
+        }
+        ok
     }
 
     /// Returns runtime metadata for all registered plugins sorted by plugin ID.
@@ -939,6 +998,7 @@ mod tests {
             capabilities: caps,
             icon: None,
             homepage: None,
+            ..Default::default()
         }
     }
 

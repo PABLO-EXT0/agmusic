@@ -4,7 +4,10 @@ pub mod models;
 pub mod traits;
 
 pub use error::{PluginError, PluginResult};
-pub use manifest::{PluginCapability, PluginInfo, PluginManifest};
+pub use manifest::{
+    PluginCapability, PluginInfo, PluginManifest, PluginPermissions, PluginSetting, SettingKind,
+    PLUGIN_API_VERSION,
+};
 pub use models::{
     Album, AlbumDetail, Artist, ArtistDetail, AudioStream, FeedSection, LyricLine, Lyrics,
     PlaybackState, PlaybackStatus, Playlist, RepeatMode, SearchResult, SearchType,
@@ -60,6 +63,36 @@ mod tests {
             PluginManifest::from_json_str(empty_caps),
             Err(PluginError::InvalidManifest(_))
         ));
+    }
+
+    #[test]
+    fn v1_manifest_gets_defaults_and_v2_fields_parse() {
+        let v1 = r#"{"id":"a","name":"A","version":"1.0.0","description":"d","author":"x","capabilities":["lyrics"]}"#;
+        let m = PluginManifest::from_json_str(v1).unwrap();
+        assert_eq!(m.api_version, 1);
+        assert!(m.permissions.is_empty() && m.entry.is_none());
+        let out = serde_json::to_value(&m).unwrap();
+        assert!(out.get("permissions").is_none());
+
+        let v2 = r#"{"id":"b","name":"B","version":"1.0.0","description":"d","author":"x",
+            "capabilities":["scrobbler"],"apiVersion":2,"entry":"main.js","minAppVersion":"0.2.0",
+            "permissions":{"network":["api.example.com","*.lb.org"],"secrets":true},
+            "settings":[{"key":"token","label":"Token","kind":"secret"}]}"#;
+        let m = PluginManifest::from_json_str(v2).unwrap();
+        assert!(m.permissions.secrets && !m.permissions.library_write);
+        assert!(m.permissions.allows_host("API.example.com"));
+        assert!(m.permissions.allows_host("x.lb.org"));
+        assert!(!m.permissions.allows_host("lb.org"));
+        assert!(!m.permissions.allows_host("evil.com"));
+        assert!(m.is_compatible_with("0.2.1") && !m.is_compatible_with("0.1.9"));
+    }
+
+    #[test]
+    fn manifest_rejects_bad_entry_and_future_api() {
+        let base = |extra: &str| format!(r#"{{"id":"b","name":"B","version":"1.0.0","description":"d","author":"x","capabilities":["scrobbler"],{extra}}}"#);
+        for extra in [r#""entry":"../x.js""#, r#""entry":"/etc/x.js""#, r#""apiVersion":99"#, r#""minAppVersion":"abc""#] {
+            assert!(PluginManifest::from_json_str(&base(extra)).is_err(), "{extra}");
+        }
     }
 
     #[test]

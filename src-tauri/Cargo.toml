@@ -29,6 +29,8 @@ chrono.workspace = true
 url = "2"
 uuid.workspace = true
 async-trait.workspace = true
+# Sandboxed JS runtime for installed plugins (desktop + Android).
+rquickjs = { version = "0.9", default-features = false }
 
 [target.'cfg(target_os = "android")'.dependencies]
 sha2 = "0.10"

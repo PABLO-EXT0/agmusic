@@ -4,7 +4,7 @@ use agmusic_plugin_lrclib::LrclibPlugin;
 use agmusic_plugin_ytmusic::YtMusicPlugin;
 use tauri::AppHandle;
 
-use crate::core::SecretStore;
+use crate::core::{Database, SecretStore};
 use crate::error::AppResult;
 use crate::plugins::PluginHost;
 
@@ -123,4 +123,26 @@ pub fn register_builtin_plugins(
     }
 
     Ok(ytmusic)
+}
+
+/// Loads sandboxed JS plugins installed under `<app data>/plugins/<id>/` (API v2) and registers
+/// them with `host`. Built-ins must be registered first so they cannot be shadowed.
+pub fn register_installed_plugins(
+    host: &PluginHost,
+    plugins_dir: &std::path::Path,
+    db: Arc<Database>,
+    secrets: Option<Arc<dyn SecretStore>>,
+) -> Vec<crate::plugins::js::LoadReport> {
+    let backend = match crate::plugins::js::AppHostBackend::new(
+        db,
+        secrets,
+        tauri::async_runtime::handle().inner().clone(),
+    ) {
+        Ok(b) => Arc::new(b) as Arc<dyn crate::plugins::js::HostBackend>,
+        Err(err) => {
+            tracing::warn!(%err, "installed plugins disabled: host backend failed");
+            return Vec::new();
+        }
+    };
+    crate::plugins::js::load_installed_plugins(host, plugins_dir, env!("CARGO_PKG_VERSION"), backend)
 }

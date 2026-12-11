@@ -1,0 +1,18 @@
+{
+  "id": "example-scrobbler",
+  "name": "Example Scrobbler",
+  "version": "0.1.0",
+  "description": "Sample API v2 plugin: posts now-playing and scrobble events to an HTTP endpoint.",
+  "author": "Vesper Contributors",
+  "capabilities": ["scrobbler"],
+  "apiVersion": 2,
+  "entry": "main.js",
+  "minAppVersion": "0.1.0",
+  "permissions": {
+    "network": ["api.example-scrobble.invalid"],
+    "secrets": true
+  },
+  "settings": [
+    { "key": "token", "label": "API token", "kind": "secret" }
+  ]
+}

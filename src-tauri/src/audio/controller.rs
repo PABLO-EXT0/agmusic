@@ -2330,6 +2330,7 @@ mod tests {
             capabilities: vec![PluginCapability::Catalog, PluginCapability::StreamResolver],
             icon: None,
             homepage: None,
+            ..Default::default()
         }
     }
 
@@ -2561,6 +2562,7 @@ mod tests {
             capabilities: vec![PluginCapability::StreamResolver],
             icon: None,
             homepage: None,
+            ..Default::default()
         };
         let resolver = Arc::new(FlakyResolver {
             manifest,

@@ -170,6 +170,12 @@ pub fn run() {
                 Some(app.handle()),
                 Some(Arc::clone(&secrets)),
             )?;
+            plugins::bootstrap::register_installed_plugins(
+                &plugin_host,
+                &app_data_dir.join("plugins"),
+                Arc::clone(&db),
+                Some(Arc::clone(&secrets)),
+            );
 
             let downloads = Arc::new(
                 DownloadManager::new(
