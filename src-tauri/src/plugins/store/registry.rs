@@ -58,3 +58,16 @@ pub async fn fetch_index(client: &Client, url: &str) -> AppResult<Vec<IndexEntry
 pub async fn download_package(client: &Client, url: &str) -> AppResult<Vec<u8>> {
     get(client, url, MAX_PACKAGE_BYTES).await
 }
+
+/// Redirect policy for registry clients: follow a few redirects, but only to https.
+pub fn https_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.url().scheme() != "https" {
+            attempt.error("redirect to a non-https url")
+        } else if attempt.previous().len() >= 5 {
+            attempt.error("too many redirects")
+        } else {
+            attempt.follow()
+        }
+    })
+}

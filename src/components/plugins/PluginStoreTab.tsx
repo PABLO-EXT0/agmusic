@@ -93,7 +93,7 @@ export function PluginStoreTab() {
     if (!approval) return;
     const { kind, entry } = approval;
     setApproval(null);
-    if (kind === 'install') await s.install(entry.id, entry.repoUrl);
+    if (kind === 'install') await s.install(entry.id, entry.repoUrl, entry.permissions);
     else await s.update(entry.id, true);
   };
 

@@ -41,7 +41,7 @@ export interface PluginMarketState {
   error: string | null;
   fetchStore: () => Promise<void>;
   setQuery: (q: string) => void;
-  install: (id: string, repoUrl?: string) => Promise<boolean>;
+  install: (id: string, repoUrl: string | undefined, approvedPermissions: PluginPermissions) => Promise<boolean>;
   uninstall: (id: string) => Promise<boolean>;
   checkUpdates: () => Promise<void>;
   update: (id: string, approvePermissions?: boolean) => Promise<boolean>;
@@ -99,8 +99,12 @@ export const usePluginMarketStore = create<PluginMarketState>((set, get) => {
 
     setQuery: (query) => set({ query }),
 
-    install: (id, repoUrl) =>
-      mutate(id, () => invoke<StoreInstallResult>('store_install', { id, repoUrl }), flagRestart),
+    install: (id, repoUrl, approvedPermissions) =>
+      mutate(
+        id,
+        () => invoke<StoreInstallResult>('store_install', { id, repoUrl, approvedPermissions }),
+        flagRestart,
+      ),
 
     uninstall: (id) => mutate(id, () => invoke<void>('store_uninstall', { id })),
 

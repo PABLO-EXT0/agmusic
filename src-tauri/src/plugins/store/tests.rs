@@ -141,3 +141,28 @@ fn stage_swap_and_rollback() {
         .all(|e| !e.file_name().to_string_lossy().starts_with(".staging-other")));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn zip_entry_names_with_colon_rejected() {
+    assert!(safe_entry_path("C:evil.js").is_err());
+    assert!(safe_entry_path("dir/a:b").is_err());
+    assert!(safe_entry_path("dir/ok.js").is_ok());
+}
+
+#[test]
+fn install_requires_matching_permissions_and_same_repo() {
+    use super::service::check_install_allowed;
+    let declared = PluginPermissions { secrets: true, ..Default::default() };
+    let e = entry("1.0.0", declared.clone());
+    assert!(check_install_allowed(None, "https://a/", &e, &declared).is_ok());
+    assert!(check_install_allowed(None, "https://a/", &e, &PluginPermissions::default()).is_err());
+    let rec = InstalledRecord {
+        version: "1.0.0".into(),
+        repo_url: "https://a/".into(),
+        verified: false,
+        permissions: declared.clone(),
+        previous_version: None,
+    };
+    assert!(check_install_allowed(Some(&rec), "https://a/", &e, &declared).is_ok());
+    assert!(check_install_allowed(Some(&rec), "https://b/", &e, &declared).is_err());
+}

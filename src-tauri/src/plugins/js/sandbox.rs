@@ -27,6 +27,49 @@ pub struct FetchRequest {
     pub headers: Vec<(String, String)>,
     #[serde(default)]
     pub body: Option<String>,
+    /// Deadline of the enclosing plugin call; set by the sandbox, never by the plugin.
+    #[serde(skip)]
+    pub deadline: Option<Instant>,
+}
+
+/// True for addresses a plugin must never reach: loopback, private, link-local, unspecified,
+/// multicast, CGNAT, unique-local, and IPv4-mapped forms of those.
+pub fn is_blocked_ip(ip: &std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_documentation()
+                || o[0] == 0
+                || (o[0] == 100 && (o[1] & 0xc0) == 64)
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_blocked_ip(&IpAddr::V4(v4));
+            }
+            let seg0 = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (seg0 & 0xfe00) == 0xfc00
+                || (seg0 & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// True when `host` is an IP literal or a localhost name; such hosts are never allowed.
+pub fn is_forbidden_host(host: &str) -> bool {
+    let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let h = h.trim_start_matches('[').trim_end_matches(']');
+    h == "localhost"
+        || h.ends_with(".localhost")
+        || h.parse::<std::net::IpAddr>().is_ok()
 }
 
 fn default_method() -> String {
@@ -90,6 +133,7 @@ fn deny<'js, T>(ctx: &Ctx<'js>, what: &str) -> rquickjs::Result<T> {
 
 fn install_host(
     ctx: &Ctx<'_>,
+    deadline: Instant,
     plugin_id: &str,
     perms: &PluginPermissions,
     backend: &Arc<dyn HostBackend>,
@@ -106,7 +150,7 @@ fn install_host(
     obj.set(
         "fetch",
         Function::new(ctx.clone(), move |ctx: Ctx<'_>, raw: String| -> rquickjs::Result<String> {
-            let req: FetchRequest = serde_json::from_str(&raw)
+            let mut req: FetchRequest = serde_json::from_str(&raw)
                 .map_err(|e| Exception::throw_message(&ctx, &format!("bad fetch request: {e}")))?;
             let url = url::Url::parse(&req.url)
                 .map_err(|_| Exception::throw_message(&ctx, "invalid url"))?;
@@ -114,9 +158,18 @@ fn install_host(
                 return Err(Exception::throw_message(&ctx, "only http(s) urls are allowed"));
             }
             let host = url.host_str().unwrap_or_default();
+            if is_forbidden_host(host) {
+                return Err(Exception::throw_message(
+                    &ctx,
+                    "requests to IP addresses and localhost are not allowed",
+                ));
+            }
             if !p.allows_host(host) {
                 return deny(&ctx, &format!("network access to `{host}`"));
             }
+            // The Host header must always match the URL the allowlist was checked against.
+            req.headers.retain(|(k, _)| !k.trim().eq_ignore_ascii_case("host"));
+            req.deadline = Some(deadline);
             let resp = b.fetch(req).map_err(|e| Exception::throw_message(&ctx, &e))?;
             serde_json::to_string(&resp).map_err(|e| Exception::throw_message(&ctx, &e.to_string()))
         })?,
@@ -215,7 +268,7 @@ pub fn run_plugin_call(
     let context = Context::full(&rt).map_err(internal)?;
 
     let result = context.with(|ctx| -> Result<Option<String>, PluginError> {
-        install_host(&ctx, plugin_id, perms, backend).map_err(|e| map_err(&ctx, e))?;
+        install_host(&ctx, deadline, plugin_id, perms, backend).map_err(|e| map_err(&ctx, e))?;
         ctx.eval::<(), _>(source).map_err(|e| map_err(&ctx, e))?;
 
         let func: Function = ctx
@@ -253,4 +306,25 @@ pub fn run_plugin_call(
         return Err(PluginError::Internal("plugin call timed out".into()));
     }
     result
+}
+
+#[cfg(test)]
+mod ssrf_tests {
+    use super::*;
+    use std::net::IpAddr;
+
+    #[test]
+    fn blocks_private_addresses_and_literal_hosts() {
+        for ip in ["127.0.0.1", "10.0.0.1", "192.168.1.1", "172.16.0.1", "169.254.169.254",
+                   "0.0.0.0", "100.64.0.1", "::1", "fe80::1", "fc00::1", "::ffff:127.0.0.1"] {
+            assert!(is_blocked_ip(&ip.parse::<IpAddr>().unwrap()), "{ip}");
+        }
+        for ip in ["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111"] {
+            assert!(!is_blocked_ip(&ip.parse::<IpAddr>().unwrap()), "{ip}");
+        }
+        for h in ["localhost", "foo.localhost", "127.0.0.1", "[::1]", "8.8.8.8"] {
+            assert!(is_forbidden_host(h), "{h}");
+        }
+        assert!(!is_forbidden_host("api.example.com"));
+    }
 }

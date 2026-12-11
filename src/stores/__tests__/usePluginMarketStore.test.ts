@@ -47,9 +47,9 @@ describe('usePluginMarketStore', () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) =>
       cmd === 'store_install' ? { id: 'a', version: '1.0.0', verified: true, restartRequired: true } : listing,
     );
-    const ok = await usePluginMarketStore.getState().install('a', 'r');
+    const ok = await usePluginMarketStore.getState().install('a', 'r', entry().permissions);
     expect(ok).toBe(true);
-    expect(invoke).toHaveBeenCalledWith('store_install', { id: 'a', repoUrl: 'r' });
+    expect(invoke).toHaveBeenCalledWith('store_install', { id: 'a', repoUrl: 'r', approvedPermissions: entry().permissions });
     expect(usePluginMarketStore.getState().restartRequired).toBe(true);
     expect(invoke).toHaveBeenCalledWith('store_list');
   });

@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use agmusic_plugin_api::PluginPermissions;
 use reqwest::Client;
 use tracing::{info, warn};
 
@@ -18,6 +19,30 @@ use super::{
 };
 use crate::core::Database;
 use crate::error::{AppError, AppResult};
+
+/// Install-time policy: the caller must have approved exactly the permissions the registry
+/// entry declares, and an id installed from one repo cannot be replaced from another.
+pub(crate) fn check_install_allowed(
+    existing: Option<&InstalledRecord>,
+    repo: &str,
+    entry: &IndexEntry,
+    approved: &PluginPermissions,
+) -> AppResult<()> {
+    if let Some(rec) = existing {
+        if rec.repo_url != repo {
+            return Err(AppError::InvalidInput(format!(
+                "`{}` is already installed from a different repository",
+                entry.id
+            )));
+        }
+    }
+    if *approved != entry.permissions {
+        return Err(AppError::InvalidInput(
+            "approved permissions do not match the plugin's declared permissions".into(),
+        ));
+    }
+    Ok(())
+}
 
 pub struct StoreService {
     db: Arc<Database>,
@@ -36,6 +61,7 @@ impl StoreService {
     pub fn new(db: Arc<Database>, plugins_dir: PathBuf, app_version: &str) -> AppResult<Self> {
         let client = Client::builder()
             .timeout(Duration::from_secs(60))
+            .redirect(registry::https_redirect_policy())
             .user_agent(concat!("vesper-plugin-store/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| AppError::Download(e.to_string()))?;
@@ -232,9 +258,15 @@ impl StoreService {
         Ok(InstallResult { id: entry.id.clone(), version: manifest.version, verified, restart_required: true })
     }
 
-    pub async fn install(&self, id: &str, repo_url: Option<&str>) -> AppResult<InstallResult> {
+    pub async fn install(
+        &self,
+        id: &str,
+        repo_url: Option<&str>,
+        approved: &PluginPermissions,
+    ) -> AppResult<InstallResult> {
         let _g = self.lock.lock().await;
         let (entry, repo) = self.find_entry(id, repo_url).await?;
+        check_install_allowed(self.installed()?.get(id), &repo, &entry, approved)?;
         self.install_entry(&entry, &repo).await
     }
 
@@ -287,6 +319,11 @@ impl StoreService {
             };
             if apply && decision == Decision::AutoApply {
                 let _g = self.lock.lock().await;
+                // Re-read under the lock: the record may have changed since the snapshot.
+                let current = self.installed()?;
+                if current.get(id).map(|r| (&r.version, &r.repo_url)) != Some((&rec.version, &rec.repo_url)) {
+                    continue;
+                }
                 match self.install_entry(entry, &rec.repo_url).await {
                     Ok(_) => {}
                     Err(e) => {

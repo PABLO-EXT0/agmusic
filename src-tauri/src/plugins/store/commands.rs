@@ -13,10 +13,15 @@ pub async fn store_list(svc: Svc<'_>) -> AppResult<StoreListing> {
     svc.list().await
 }
 
-/// `store_install({id, repoUrl?})` -> `{id, version, verified, restartRequired}`
+/// `store_install({id, repoUrl?, approvedPermissions})` -> `{id, version, verified, restartRequired}`
 #[tauri::command]
-pub async fn store_install(svc: Svc<'_>, id: String, repo_url: Option<String>) -> AppResult<InstallResult> {
-    svc.install(&id, repo_url.as_deref()).await
+pub async fn store_install(
+    svc: Svc<'_>,
+    id: String,
+    repo_url: Option<String>,
+    approved_permissions: agmusic_plugin_api::PluginPermissions,
+) -> AppResult<InstallResult> {
+    svc.install(&id, repo_url.as_deref(), &approved_permissions).await
 }
 
 /// `store_uninstall({id})` -> `null`

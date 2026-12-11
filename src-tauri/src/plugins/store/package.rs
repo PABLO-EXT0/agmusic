@@ -77,7 +77,7 @@ pub fn check_trust_with(
 /// Maps an archive entry name to a relative path, rejecting anything that could escape the
 /// extraction root (absolute paths, `..`, drive prefixes, backslashes, NUL).
 pub fn safe_entry_path(name: &str) -> AppResult<PathBuf> {
-    if name.is_empty() || name.contains('\0') || name.contains('\\') {
+    if name.is_empty() || name.contains('\0') || name.contains('\\') || name.contains(':') {
         return Err(bad(format!("unsafe archive entry name `{name}`")));
     }
     let mut out = PathBuf::new();
