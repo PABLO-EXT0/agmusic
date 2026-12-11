@@ -1,6 +1,6 @@
 # Remote Control (LAN)
 
-Remote Control lets a paired phone on the same Wi-Fi network control the Vesper desktop player. From the phone you can play and pause, skip, seek, set the volume, change shuffle and repeat, and edit the queue.
+Remote Control lets a paired phone on the same Wi-Fi network control the Vesper desktop player. From the phone you can play and pause, skip, seek, set the volume, change shuffle and repeat, edit the queue, and browse the desktop's playlists in the Playlists tab to add one to the queue or play it next.
 
 Remote Control is **off by default**. The desktop server only listens while the feature is enabled.
 
@@ -69,7 +69,7 @@ Planned for a later version: optional TLS with a self-signed certificate pinned 
 ## Limitations
 
 - **QR scanning is Android/iOS only** (`tauri-plugin-barcode-scanner`, camera permission required). Desktop and web builds, or a denied permission, use manual entry (host, port and code).
-- **The phone cannot search or add songs to the desktop queue.** The phone can only control playback and edit the queue that already exists on the desktop.
+- **The phone cannot search for songs, but it can browse the desktop's playlists (yours, offline and YouTube) in the new Playlists tab and add one to the queue or play it next.**
 - **Same Wi-Fi only.** Remote Control does not work over the internet or across different networks.
 - **Desktop address changes need re-pairing.** Automatic discovery is not available, so if the desktop receives a new IP address, pair again with the new address.
 - **Android background behavior.** Remote control is a foreground feature. The phone may lose its connection when the app is in the background and reconnects when it returns to the foreground.
