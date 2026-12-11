@@ -11,7 +11,7 @@ use agmusic_lib::core::Database;
 use agmusic_lib::plugins::PluginHost;
 use agmusic_lib::remote::auth::AuthService;
 use agmusic_lib::remote::server::{start_server_with, RunningServer, ServerOptions};
-use agmusic_plugin_api::{Plugin, SearchType, Track};
+use agmusic_plugin_api::{Playlist, Plugin, SearchType, Track};
 use agmusic_plugin_mock::MockPlugin;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -447,6 +447,48 @@ async fn search_browse_enqueue_lyrics_and_volume_over_ws() {
     state_where(&mut ws, |s| (s["playback"]["volume"].as_f64().unwrap() - 0.6).abs() < 1e-3).await;
     send(&mut ws, json!({"id": 13, "type": "volume_step", "delta": 9.0})).await;
     assert_eq!(reply_for(&mut ws, 13).await["code"], "invalid_argument");
+    h.server.stop().await;
+}
+
+#[tokio::test]
+async fn offline_playlists_browse_and_enqueue_over_ws() {
+    let h = harness().await;
+    let token = pair(&h).await;
+    let mut ws = connect(&h, &token).await;
+    next_of_type(&mut ws, "state").await;
+    let tracks: Vec<Track> = h.ctrl.get_state().unwrap().queue.into_iter().take(2).collect();
+    assert_eq!(tracks.len(), 2);
+    let pl = Playlist {
+        id: "off-1".into(),
+        plugin_id: "ytmusic".into(),
+        title: "Saved Mix".into(),
+        description: None,
+        owner: None,
+        artwork_url: None,
+        track_count: 2,
+    };
+    h.ctrl.db().save_offline_playlist(&pl, &tracks).unwrap();
+    let before = h.ctrl.get_state().unwrap().queue.len();
+
+    send(&mut ws, json!({"id": 1, "type": "browse", "what": "offline_playlists"})).await;
+    let r = reply_for(&mut ws, 1).await;
+    assert_eq!(r["data"]["kind"], "offline_playlists");
+    assert_eq!(r["data"]["total"], 1);
+    assert_eq!(r["data"]["items"][0]["title"], "Saved Mix");
+    // Offline playlists never leak into the plain playlists list.
+    send(&mut ws, json!({"id": 2, "type": "browse", "what": "playlists"})).await;
+    assert_eq!(reply_for(&mut ws, 2).await["data"]["total"], 0);
+
+    let src = json!({"kind": "offline_playlist", "plugin_id": "ytmusic", "id": "off-1"});
+    send(&mut ws, json!({"id": 3, "type": "get_tracks", "source": src})).await;
+    assert_eq!(reply_for(&mut ws, 3).await["data"]["total"], 2);
+    send(&mut ws, json!({"id": 4, "type": "enqueue", "position": "next", "source": src})).await;
+    assert_eq!(reply_for(&mut ws, 4).await["type"], "ack");
+    state_where(&mut ws, |s| s["queue"].as_array().unwrap().len() == before + 2).await;
+
+    let missing = json!({"kind": "offline_playlist", "plugin_id": "ytmusic", "id": "nope"});
+    send(&mut ws, json!({"id": 5, "type": "enqueue", "position": "end", "source": missing})).await;
+    assert_eq!(reply_for(&mut ws, 5).await["code"], "not_found");
     h.server.stop().await;
 }
 

@@ -12,6 +12,7 @@ type Section = 'search' | RemoteBrowseKind;
 const SECTIONS: Array<{ id: Section; label: string }> = [
   { id: 'search', label: 'Search' },
   { id: 'playlists', label: 'Playlists' },
+  { id: 'offline_playlists', label: 'Saved' },
   { id: 'albums', label: 'Albums' },
   { id: 'artists', label: 'Artists' },
 ];
@@ -204,6 +205,16 @@ function toBrowseItems(what: RemoteBrowseKind, data: unknown[]): BrowseItem[] {
       artKind: 'playlist',
       id: p.id,
       source: { kind: 'playlist', id: p.id },
+    }));
+  }
+  if (what === 'offline_playlists') {
+    return (data as Array<{ id: string; pluginId: string; title: string; trackCount: number }>).map((p) => ({
+      key: `${p.pluginId}:${p.id}`,
+      title: p.title,
+      subtitle: `${p.trackCount} tracks, saved offline`,
+      artKind: 'playlist',
+      id: p.id,
+      source: { kind: 'offline_playlist', plugin_id: p.pluginId, id: p.id },
     }));
   }
   if (what === 'albums') {

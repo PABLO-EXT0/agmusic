@@ -399,6 +399,11 @@ describe('library and extras API', () => {
     ws.recv({ type: 'data', id: last(ws).id, data: { kind: 'albums', items: [], total: 0, offset: 5 } });
     await expect(b).resolves.toMatchObject({ kind: 'albums' });
 
+    const o = client.browse('offline_playlists');
+    expect(last(ws)).toMatchObject({ type: 'browse', what: 'offline_playlists', offset: 0, limit: 25 });
+    ws.recv({ type: 'data', id: last(ws).id, data: { kind: 'offline_playlists', items: [], total: 0, offset: 0 } });
+    await expect(o).resolves.toMatchObject({ kind: 'offline_playlists' });
+
     const t = client.getTracks({ kind: 'liked' });
     expect(last(ws)).toMatchObject({ type: 'get_tracks', source: { kind: 'liked' }, offset: 0, limit: 25 });
     ws.recv({ type: 'data', id: last(ws).id, data: { kind: 'tracks', items: [], total: 0, offset: 0 } });

@@ -12,7 +12,7 @@
 //! implicit success (no separate `ack`). Album art is served over authenticated HTTP
 //! (`GET /art`, see `server.rs`).
 
-use agmusic_plugin_api::{Album, Artist, Lyrics, PlaybackState, RepeatMode, Track};
+use agmusic_plugin_api::{Album, Artist, Lyrics, PlaybackState, Playlist, RepeatMode, Track};
 use serde::{Deserialize, Serialize};
 
 use crate::audio::SleepTimerState;
@@ -59,6 +59,8 @@ pub enum QueuePosition {
 #[serde(rename_all = "snake_case")]
 pub enum BrowseKind {
     Playlists,
+    /// Saved (offline) playlists.
+    OfflinePlaylists,
     Albums,
     Artists,
 }
@@ -75,6 +77,8 @@ pub enum LibrarySource {
         #[serde(default)]
         plugin_id: Option<String>,
     },
+    /// A saved (offline) playlist.
+    OfflinePlaylist { plugin_id: String, id: String },
     Album { plugin_id: String, id: String },
     /// Top tracks of an artist.
     Artist { plugin_id: String, id: String },
@@ -173,6 +177,7 @@ pub enum DataPayload {
     Lyrics { track_id: String, lyrics: Option<Lyrics> },
     Tracks { items: Vec<Track>, total: usize, offset: usize },
     Playlists { items: Vec<UserPlaylist>, total: usize, offset: usize },
+    OfflinePlaylists { items: Vec<Playlist>, total: usize, offset: usize },
     Albums { items: Vec<Album>, total: usize, offset: usize },
     Artists { items: Vec<Artist>, total: usize, offset: usize },
 }

@@ -49,6 +49,7 @@ fn check_page(offset: usize, limit: usize) -> Res<()> {
 fn check_source(source: &LibrarySource) -> Res<()> {
     match source {
         LibrarySource::Track { plugin_id, id }
+        | LibrarySource::OfflinePlaylist { plugin_id, id }
         | LibrarySource::Album { plugin_id, id }
         | LibrarySource::Artist { plugin_id, id } => {
             check_id("plugin_id", plugin_id)?;
@@ -113,6 +114,10 @@ pub fn browse(ctrl: &PlaybackController, what: BrowseKind, offset: usize, limit:
             let all = db.list_user_playlists()?;
             DataPayload::Playlists { total: all.len(), items: page(&all, offset, limit), offset }
         }
+        BrowseKind::OfflinePlaylists => {
+            let all: Vec<_> = db.list_offline_playlists()?.into_iter().map(|p| p.playlist).collect();
+            DataPayload::OfflinePlaylists { total: all.len(), items: page(&all, offset, limit), offset }
+        }
         BrowseKind::Albums => {
             let all = db.list_saved_albums()?;
             DataPayload::Albums { total: all.len(), items: page(&all, offset, limit), offset }
@@ -144,6 +149,12 @@ async fn resolve_source(ctrl: &PlaybackController, source: &LibrarySource) -> Re
         LibrarySource::Playlist { id, plugin_id: Some(pid) } => {
             timed(host.get_playlist_tracks(pid, id)).await?
         }
+        LibrarySource::OfflinePlaylist { plugin_id, id } => db
+            .list_offline_playlists()?
+            .into_iter()
+            .find(|p| &p.playlist.plugin_id == plugin_id && &p.playlist.id == id)
+            .map(|p| p.tracks)
+            .ok_or_else(|| not_found("playlist not found"))?,
         LibrarySource::Album { plugin_id, id } => timed(host.get_album(plugin_id, id)).await?.tracks,
         LibrarySource::Artist { plugin_id, id } => timed(host.get_artist(plugin_id, id)).await?.top_tracks,
         LibrarySource::Liked => db.list_liked_tracks()?,

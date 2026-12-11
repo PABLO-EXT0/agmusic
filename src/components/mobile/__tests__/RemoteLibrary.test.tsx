@@ -30,7 +30,7 @@ describe('RemoteLibrary', () => {
   it('renders a search box and the browse sections', () => {
     const html = renderToStaticMarkup(<RemoteLibrary />);
     expect(html).toContain('Search the desktop library');
-    for (const label of ['Playlists', 'Albums', 'Artists']) {
+    for (const label of ['Playlists', 'Saved', 'Albums', 'Artists']) {
       expect(html).toContain(label);
     }
   });
