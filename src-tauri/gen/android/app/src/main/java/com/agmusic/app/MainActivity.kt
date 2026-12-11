@@ -46,6 +46,16 @@ class MainActivity : TauriActivity() {
     return super.dispatchKeyEvent(event)
   }
 
+  override fun onPause() {
+    captureVolumeKeys = false
+    super.onPause()
+  }
+
+  override fun onStop() {
+    captureVolumeKeys = false
+    super.onStop()
+  }
+
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     sharedWebView = WeakReference(webView)

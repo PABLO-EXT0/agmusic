@@ -521,28 +521,31 @@ async fn art_endpoint_requires_token_and_serves_cached_image() {
 
     // No / wrong token.
     assert_eq!(client.get(&base).send().await.unwrap().status().as_u16(), 401);
-    assert_eq!(client.get(format!("{base}?token=bad")).send().await.unwrap().status().as_u16(), 401);
+    assert_eq!(client.get(&base).bearer_auth("bad").send().await.unwrap().status().as_u16(), 401);
+    // Query tokens are no longer accepted.
+    assert_eq!(client.get(format!("{base}?token={token}")).send().await.unwrap().status().as_u16(), 401);
 
     let r = client.get(format!("{base}?kind=current")).bearer_auth(&token).send().await.unwrap();
     assert_eq!(r.status().as_u16(), 200);
     assert_eq!(r.headers()["content-type"], "image/png");
     assert_eq!(r.headers()["x-content-type-options"], "nosniff");
     assert_eq!(r.bytes().await.unwrap().as_ref(), PNG);
-    // By id (query token), served from the queue.
+    // By id, served from the queue.
     let r = client
-        .get(format!("{base}?token={token}&kind=track&plugin_id={}&id={}", t.plugin_id, t.id))
+        .get(format!("{base}?kind=track&plugin_id={}&id={}", t.plugin_id, t.id))
+        .bearer_auth(&token)
         .send()
         .await
         .unwrap();
     assert_eq!(r.status().as_u16(), 200);
     // Arbitrary URLs cannot be requested; unknown ids and missing params fail cleanly.
-    let r = client.get(format!("{base}?token={token}&kind=track&plugin_id=x&id=y")).send().await.unwrap();
+    let r = client.get(format!("{base}?kind=track&plugin_id=x&id=y")).bearer_auth(&token).send().await.unwrap();
     assert_eq!(r.status().as_u16(), 404);
-    let r = client.get(format!("{base}?token={token}&kind=album")).send().await.unwrap();
+    let r = client.get(format!("{base}?kind=album")).bearer_auth(&token).send().await.unwrap();
     assert_eq!(r.status().as_u16(), 400);
-    let r = client.get(format!("{base}?token={token}&kind=bogus")).send().await.unwrap();
+    let r = client.get(format!("{base}?kind=bogus")).bearer_auth(&token).send().await.unwrap();
     assert_eq!(r.status().as_u16(), 400);
-    let r = client.get(format!("{base}?token={token}&url=http://127.0.0.1:1/x")).send().await.unwrap();
+    let r = client.get(format!("{base}?url=http://127.0.0.1:1/x")).bearer_auth(&token).send().await.unwrap();
     assert_eq!(r.status().as_u16(), 200, "unknown params are ignored; still the current track's art");
 
     // Revoked device is refused.

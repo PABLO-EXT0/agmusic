@@ -340,21 +340,20 @@ async fn ws_handler(
 
 #[derive(Deserialize)]
 struct ArtParams {
-    token: Option<String>,
     kind: Option<ArtKind>,
     plugin_id: Option<String>,
     id: Option<String>,
 }
 
 /// `GET /art?kind=current|track|album|artist|playlist[&plugin_id=..&id=..]` with a device token
-/// (`Authorization: Bearer` or `?token=`). Returns the cached or freshly fetched image.
+/// (`Authorization: Bearer` only; tokens never go in URLs). Returns the cached or freshly fetched image.
 async fn art_handler(
     State(ctx): State<Arc<ServerCtx>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Query(q): Query<ArtParams>,
     headers: HeaderMap,
 ) -> Response {
-    let token = q.token.or_else(|| bearer_token(&headers)).unwrap_or_default();
+    let token = bearer_token(&headers).unwrap_or_default();
     match ctx.auth.authenticate_ws(&token, peer.ip()) {
         Ok(_) => {}
         Err(TokenError::RateLimited { retry_after_secs }) => {
@@ -584,9 +583,12 @@ async fn handle_text(
     if matches!(msg.command, super::protocol::ClientCommand::Ping) {
         return send_msg(socket, &ServerMessage::Pong).await;
     }
+    let read_only = msg.command.is_read_only();
     match dispatch(&ctx.controller, msg.command).await {
         Ok(reply) => {
-            let _ = ctx.notify_tx.send(());
+            if !read_only {
+                let _ = ctx.notify_tx.send(());
+            }
             let reply_msg = match reply {
                 Some(data) => ServerMessage::Data { id: msg.id, data },
                 None => ServerMessage::Ack { id: msg.id },

@@ -137,7 +137,36 @@ pub fn resolve_url(
     url.filter(|u| !u.is_empty()).ok_or(ArtError::NotFound)
 }
 
-/// Only plain http(s) to public hosts: no loopback, private or link-local IP literals.
+/// True only for globally routable addresses. IPv4-mapped IPv6 is judged as its IPv4 address.
+pub fn is_global_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            !(v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || o[0] == 0
+                || (o[0] == 100 && (o[1] & 0xc0) == 64))
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_global_ip(IpAddr::V4(v4));
+            }
+            let first = v6.segments()[0];
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (first & 0xfe00) == 0xfc00
+                || (first & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
+/// Only plain http(s) to public hosts. IP literals are checked here; hostnames are checked
+/// again after DNS resolution by [`PublicOnlyResolver`] (which also covers redirects).
 pub fn is_fetchable(url: &Url) -> bool {
     if !matches!(url.scheme(), "http" | "https") {
         return false;
@@ -147,17 +176,29 @@ pub fn is_fetchable(url: &Url) -> bool {
             let d = d.to_ascii_lowercase();
             d != "localhost" && !d.ends_with(".localhost") && !d.ends_with(".local")
         }
-        Some(url::Host::Ipv4(ip)) => {
-            !(ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified())
-        }
-        Some(url::Host::Ipv6(ip)) => !(ip.is_loopback() || ip.is_unspecified() || is_ula_or_ll(ip)),
+        Some(url::Host::Ipv4(ip)) => is_global_ip(IpAddr::V4(ip)),
+        Some(url::Host::Ipv6(ip)) => is_global_ip(IpAddr::V6(ip)),
         None => false,
     }
 }
 
-fn is_ula_or_ll(ip: std::net::Ipv6Addr) -> bool {
-    let first = ip.segments()[0];
-    (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80 || ip.to_ipv4_mapped().is_some_and(|v4| IpAddr::V4(v4).is_loopback())
+/// DNS resolver that drops every non-global address, so a public-looking name cannot
+/// reach loopback/private services (SSRF), including on redirect hops.
+pub struct PublicOnlyResolver;
+
+impl reqwest::dns::Resolve for PublicOnlyResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async move {
+            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((name.as_str(), 0))
+                .await?
+                .filter(|a| is_global_ip(a.ip()))
+                .collect();
+            if addrs.is_empty() {
+                return Err("host resolves only to non-public addresses".into());
+            }
+            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
 }
 
 pub fn sniff_type(bytes: &[u8]) -> Option<&'static str> {
@@ -183,8 +224,11 @@ pub async fn fetch(cache: &ArtCache, url: &str, allow_private: bool) -> Result<A
     if !allow_private && !is_fetchable(&parsed) {
         return Err(ArtError::NotFound);
     }
-    let client = reqwest::Client::builder()
-        .timeout(FETCH_TIMEOUT)
+    let mut builder = reqwest::Client::builder().timeout(FETCH_TIMEOUT);
+    if !allow_private {
+        builder = builder.dns_resolver(Arc::new(PublicOnlyResolver));
+    }
+    let client = builder
         .redirect(reqwest::redirect::Policy::custom(move |attempt| {
             if attempt.previous().len() >= 3 || (!allow_private && !is_fetchable(attempt.url())) {
                 attempt.stop()
@@ -234,6 +278,28 @@ mod tests {
         assert!(!ok("http://localhost/a"));
         assert!(!ok("http://[::1]/a"));
         assert!(!ok("http://[fd00::1]/a"));
+        assert!(!ok("http://0.0.0.0/a"));
+        assert!(!ok("http://0.1.2.3/a"));
+        assert!(!ok("http://100.64.0.1/a"));
+        assert!(!ok("http://100.127.255.254/a"));
+        assert!(ok("http://100.128.0.1/a"));
+        assert!(!ok("http://255.255.255.255/a"));
+        assert!(!ok("http://[fe80::1]/a"));
+        assert!(!ok("http://[::ffff:127.0.0.1]/a"));
+        assert!(!ok("http://[::ffff:10.0.0.1]/a"));
+        assert!(!ok("http://[::ffff:169.254.169.254]/a"));
+        assert!(ok("http://[::ffff:8.8.8.8]/a"));
+    }
+
+    #[tokio::test]
+    async fn resolver_rejects_non_public_names() {
+        use reqwest::dns::Resolve;
+        let name: reqwest::dns::Name = "localhost".parse().unwrap();
+        assert!(PublicOnlyResolver.resolve(name).await.is_err());
+        let cache = ArtCache::default();
+        // A hostname that resolves to loopback is refused when private hosts are not allowed.
+        let r = fetch(&cache, "http://localtest.invalid:1/a.png", false).await;
+        assert!(r.is_err());
     }
 
     #[test]

@@ -11,7 +11,7 @@ const state = {
   },
   staleNotice: false,
   status: 'connected',
-  artUrl: (_kind: string, ids?: { id?: string }) => `http://pc/art?id=${ids?.id}`,
+  fetchArt: () => Promise.resolve('blob:art'),
   playIndex: vi.fn(),
   reorder: vi.fn(),
   removeAt: vi.fn(),
@@ -34,12 +34,6 @@ describe('RemoteQueue', () => {
     // first up / last down disabled
     expect(html).toMatch(/aria-label="Move One up"[^>]*disabled/);
     expect(html).toMatch(/aria-label="Move Two down"[^>]*disabled/);
-  });
-
-  it('renders art per row from the desktop', () => {
-    const html = renderToStaticMarkup(<RemoteQueue />);
-    expect(html).toContain('/art?id=a');
-    expect(html).toContain('/art?id=b');
   });
 
   it('swipe helpers clamp and threshold', () => {

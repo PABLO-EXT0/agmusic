@@ -424,20 +424,32 @@ describe('library and extras API', () => {
     await expect(e).rejects.toMatchObject({ code: 'invalid_argument' });
   });
 
-  it('builds authenticated art URLs only while connected', () => {
+  it('fetches art with a bearer header, caches blob URLs and revokes them on disconnect', async () => {
     const { client } = make();
-    expect(client.artUrl('current')).toBeNull();
+    expect(await client.fetchArt('current')).toBeNull();
     client.connect();
     FakeWS.instances[0].open();
     FakeWS.instances[0].recv(hello);
-    const url = new URL(client.artUrl('track', { pluginId: 'p 1', id: 'a/b' })!);
+    const fetchMock = vi.fn(async () => ({ ok: true, blob: async () => new Blob(['x']) }));
+    vi.stubGlobal('fetch', fetchMock);
+    const create = vi.fn(() => 'blob:one');
+    const revoke = vi.fn();
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke }));
+    expect(await client.fetchArt('track', { pluginId: 'p 1', id: 'a/b' })).toBe('blob:one');
+    expect(await client.fetchArt('track', { pluginId: 'p 1', id: 'a/b' })).toBe('blob:one');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [reqUrl, init] = fetchMock.mock.calls[0] as unknown as [string, { headers: Record<string, string> }];
+    const url = new URL(reqUrl);
     expect(url.origin).toBe('http://192.168.1.5:47821');
     expect(url.pathname).toBe('/art');
-    expect(url.searchParams.get('token')).toBe('tok/en');
-    expect(url.searchParams.get('kind')).toBe('track');
+    expect(url.searchParams.has('token')).toBe(false);
     expect(url.searchParams.get('plugin_id')).toBe('p 1');
-    expect(url.searchParams.get('id')).toBe('a/b');
-    expect(new URL(client.artUrl('current')!).searchParams.has('id')).toBe(false);
+    expect(init.headers.Authorization).toBe('Bearer tok/en');
+    client.disconnect();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(revoke).toHaveBeenCalledWith('blob:one');
+    vi.unstubAllGlobals();
   });
 
   it('reports a desktop-offline close (4503) and keeps reconnecting', () => {

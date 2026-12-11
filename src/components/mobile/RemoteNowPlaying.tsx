@@ -74,6 +74,7 @@ export function RemoteNowPlaying() {
     <div className="mx-auto flex w-full max-w-md flex-col gap-5 p-5">
       <RemoteArt
         kind="current"
+        id={track?.id}
         alt={track?.title ?? ''}
         className="aspect-square w-full rounded-[8px] bg-[#131210]"
         iconClassName="h-12 w-12"

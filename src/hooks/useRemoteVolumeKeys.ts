@@ -30,7 +30,15 @@ export function useRemoteVolumeKeys(active: boolean): void {
       return true;
     };
     setRemoteVolumeKeyCapture(true);
+    // MainActivity releases capture on pause/stop; re-assert it when the app is foregrounded again.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        setRemoteVolumeKeyCapture(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
+      document.removeEventListener('visibilitychange', onVisible);
       setRemoteVolumeKeyCapture(false);
       delete window.__agmusicVolumeKey;
     };

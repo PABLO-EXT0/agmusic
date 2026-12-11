@@ -117,11 +117,11 @@ interface RemoteControlState {
   browse: (what: RemoteBrowseKind, offset?: number, limit?: number) => Promise<RemoteDataPayload | null>;
   getTracks: (source: RemoteLibrarySource, offset?: number, limit?: number) => Promise<TracksPage | null>;
   getLyrics: () => Promise<{ trackId: string; lyrics: Lyrics | null } | null>;
-  /** URL for album art on the connected desktop, or null when offline. */
-  artUrl: (
+  /** Blob URL for album art from the connected desktop (cached), or null when offline/unavailable. */
+  fetchArt: (
     kind: RemoteArtKind,
     ids?: { pluginId?: string; id?: string },
-  ) => string | null;
+  ) => Promise<string | null>;
 }
 
 type TracksPage = Extract<RemoteDataPayload, { kind: 'tracks' }>;
@@ -617,6 +617,6 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
       const d = await query_((c) => c.getLyrics());
       return d ? { trackId: d.track_id, lyrics: d.lyrics } : null;
     },
-    artUrl: (kind, ids) => client?.artUrl(kind, ids) ?? null,
+    fetchArt: (kind, ids) => client?.fetchArt(kind, ids) ?? Promise.resolve(null),
   };
 });

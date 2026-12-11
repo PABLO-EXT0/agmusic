@@ -91,7 +91,7 @@ class FakeClient {
     return Promise.resolve({ kind: 'tracks', items: [], total: 0, offset: 0 });
   };
   getLyrics = () => Promise.resolve({ kind: 'lyrics', track_id: 'b', lyrics: null });
-  artUrl = (k: string) => `http://art/${k}`;
+  fetchArt = (k: string) => Promise.resolve(`blob:art/${k}`);
 }
 
 let fake: FakeClient;
@@ -342,7 +342,7 @@ describe('useRemoteControlStore library and extras', () => {
     expect((await st.browse('playlists'))?.kind).toBe('playlists');
     expect((await st.getTracks({ kind: 'liked' }))?.kind).toBe('tracks');
     expect(await st.getLyrics()).toEqual({ trackId: 'b', lyrics: null });
-    expect(st.artUrl('current')).toBe('http://art/current');
+    expect(await st.fetchArt('current')).toBe('blob:art/current');
     fake.failWith = new RemoteError('timeout', 'The desktop did not respond.');
     expect(await useRemoteControlStore.getState().search('hi')).toBeNull();
     expect(useRemoteControlStore.getState().error).toBe('The desktop did not respond.');

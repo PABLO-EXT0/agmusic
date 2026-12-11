@@ -1,5 +1,5 @@
 import { Music2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRemoteControlStore } from '../../stores/useRemoteControlStore';
 import type { RemoteArtKind } from '../../types';
 
@@ -12,13 +12,26 @@ interface RemoteArtProps {
   alt?: string;
 }
 
-/** Album art fetched from the desktop (`GET /art`), with a placeholder when unavailable. */
+/** Album art fetched from the desktop (`GET /art` with a bearer header, shown via blob URL), with a placeholder when unavailable. */
 export function RemoteArt({ kind, pluginId, id, className = '', iconClassName = 'h-4 w-4', alt = '' }: RemoteArtProps) {
-  const artUrl = useRemoteControlStore((s) => s.artUrl);
-  // Re-render when the connection state changes so a fresh URL is computed after reconnects.
-  useRemoteControlStore((s) => s.status);
+  const fetchArt = useRemoteControlStore((s) => s.fetchArt);
+  // Re-fetch when the connection state changes so art is retried after reconnects.
+  const status = useRemoteControlStore((s) => s.status);
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setUrl(null);
+    void fetchArt(kind, { pluginId, id }).then((u) => {
+      // Blob URLs are cached and revoked by the client on disconnect.
+      if (!cancelled) {
+        setUrl(u);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchArt, kind, pluginId, id, status]);
   const [failed, setFailed] = useState<string | null>(null);
-  const url = artUrl(kind, { pluginId, id });
   const showImg = url !== null && failed !== url;
   return (
     <span

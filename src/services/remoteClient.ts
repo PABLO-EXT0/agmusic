@@ -18,7 +18,7 @@ import { REMOTE_MAX_PAGE_LIMIT, REMOTE_MAX_QUERY_CHARS, REMOTE_MAX_SLEEP_MINUTES
  * `{ id, type, ...args }`; the server answers with `ack` / `error` (echoing `id`) and pushes
  * `state` snapshots. Library commands (search, browse, enqueue, likes, lyrics, sleep timer)
  * are additive and keep protocol version 1; lists and lyrics come back as `data` replies.
- * Album art is fetched over authenticated HTTP (`artUrl`).
+ * Album art is fetched over authenticated HTTP (`fetchArt`).
  */
 
 export const PROTOCOL_VERSION = 1;
@@ -343,6 +343,7 @@ export class RemoteClient {
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private lastRx = 0;
   private currentAddress = '';
+  private artCache = new Map<string, Promise<string | null>>();
   /** Index into `addresses` of the last address that completed a handshake. */
   private startOffset = 0;
 
@@ -383,6 +384,7 @@ export class RemoteClient {
     this.wanted = false;
     this.clearTimers();
     this.teardownSocket();
+    this.revokeArt();
     this.rejectAll(new RemoteError('closed', 'Disconnected.'));
     this.setStatus('closed');
   }
@@ -460,21 +462,55 @@ export class RemoteClient {
     expectKind(await this.request({ type: 'get_tracks', source, ...page(offset, limit) }), 'tracks');
 
   /**
-   * URL of album art on the connected desktop (`GET /art`, authenticated with the device token).
-   * Returns null while not connected. `current` needs no ids; `playlist` needs only `id`.
+   * Fetches album art from the connected desktop (`GET /art`, `Authorization: Bearer` header; the
+   * token never appears in a URL) and returns a blob object URL, cached per request URL.
+   * Resolves null while not connected or on failure. Cached object URLs are revoked on `disconnect`.
+   * `current` needs no ids (pass the track id to key the cache per track); `playlist` needs only `id`.
    */
-  artUrl(kind: RemoteArtKind, ids: { pluginId?: string; id?: string } = {}): string | null {
+  fetchArt(kind: RemoteArtKind, ids: { pluginId?: string; id?: string } = {}): Promise<string | null> {
     if (this.status !== 'connected' || !this.currentAddress) {
-      return null;
+      return Promise.resolve(null);
     }
-    const q = new URLSearchParams({ kind, token: this.opts.token });
+    const q = new URLSearchParams({ kind });
     if (ids.pluginId) {
       q.set('plugin_id', ids.pluginId);
     }
     if (ids.id) {
       q.set('id', ids.id);
     }
-    return `http://${this.currentAddress}:${this.opts.port}/art?${q.toString()}`;
+    const key = q.toString();
+    const hit = this.artCache.get(key);
+    if (hit) {
+      return hit;
+    }
+    const url = `http://${this.currentAddress}:${this.opts.port}/art?${key}`;
+    const p = (async () => {
+      try {
+        const res = await fetch(url, { headers: { Authorization: `Bearer ${this.opts.token}` } });
+        if (!res.ok) {
+          this.artCache.delete(key);
+          return null;
+        }
+        return URL.createObjectURL(await res.blob());
+      } catch {
+        this.artCache.delete(key);
+        return null;
+      }
+    })();
+    this.artCache.set(key, p);
+    return p;
+  }
+
+  private revokeArt(): void {
+    const cached = [...this.artCache.values()];
+    this.artCache.clear();
+    for (const p of cached) {
+      void p.then((u) => {
+        if (u) {
+          URL.revokeObjectURL(u);
+        }
+      });
+    }
   }
 
   /** Sends a command and resolves when the server acks it; rejects with a `RemoteError`. */

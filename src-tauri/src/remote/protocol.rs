@@ -152,6 +152,20 @@ pub enum ClientCommand {
     CancelSleepTimer,
 }
 
+impl ClientCommand {
+    /// True for commands that never change playback or library state.
+    pub fn is_read_only(&self) -> bool {
+        matches!(
+            self,
+            ClientCommand::Ping
+                | ClientCommand::GetLyrics
+                | ClientCommand::Search { .. }
+                | ClientCommand::Browse { .. }
+                | ClientCommand::GetTracks { .. }
+        )
+    }
+}
+
 /// Payload of a `data` reply. Paged lists carry `total` (before paging) and the `offset` used.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

@@ -8,7 +8,7 @@ const state = {
     liked: true,
     sleepTimer: { mode: { minutes: 30 }, remainingSeconds: 600 },
   },
-  artUrl: () => null,
+  fetchArt: () => Promise.resolve(null),
   enqueue: vi.fn(),
   search: vi.fn(),
   browse: vi.fn(),
