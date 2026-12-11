@@ -434,6 +434,7 @@ pub struct PlaybackController {
     state_tx: broadcast::Sender<PlaybackState>,
     /// `(queue fingerprint, revision)`; the revision increments whenever the queue changes.
     queue_revision: std::sync::Mutex<(u64, u64)>,
+    scrobble_tracker: std::sync::Mutex<crate::plugins::scrobble::ScrobbleTracker>,
 }
 
 impl PlaybackController {
@@ -474,6 +475,7 @@ impl PlaybackController {
             last_sponsorblock_skip: RwLock::new(None),
             state_tx: broadcast::channel(64).0,
             queue_revision: std::sync::Mutex::new((0, 0)),
+            scrobble_tracker: std::sync::Mutex::new(Default::default()),
         }
     }
 
@@ -2118,7 +2120,38 @@ impl PlaybackController {
         false
     }
 
+    /// Feeds the scrobble tracker and dispatches resulting now-playing/scrobble calls on a
+    /// background task; never blocks the caller and only logs failures.
+    fn track_scrobbles(&self, state: &PlaybackState) {
+        let actions = match self.scrobble_tracker.lock() {
+            Ok(mut tracker) => tracker.update_from_state(state, Utc::now().timestamp()),
+            Err(_) => return,
+        };
+        if actions.is_empty() {
+            return;
+        }
+        let host = Arc::clone(&self.plugin_host);
+        let fut = async move {
+            for action in actions {
+                match action {
+                    crate::plugins::scrobble::ScrobbleAction::NowPlaying(track) => {
+                        host.dispatch_now_playing(&track).await;
+                    }
+                    crate::plugins::scrobble::ScrobbleAction::Scrobble { track, played_at_unix } => {
+                        host.dispatch_scrobble(&track, played_at_unix).await;
+                    }
+                }
+            }
+        };
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(fut);
+        } else {
+            tauri::async_runtime::spawn(fut);
+        }
+    }
+
     fn persist_session_from_state(&self, state: &PlaybackState) {
+        self.track_scrobbles(state);
         if self.state_tx.receiver_count() > 0 {
             let _ = self.state_tx.send(state.clone());
         }
