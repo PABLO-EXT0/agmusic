@@ -40,6 +40,8 @@ sha2 = "0.10"
 
 [target.'cfg(target_os = "android")'.dependencies]
 sha2 = "0.10"
+# rquickjs-sys ships no prebuilt bindings for Android targets; generate them with bindgen.
+rquickjs = { version = "0.9", default-features = false, features = ["bindgen"] }
 
 # LAN remote control server (desktop only; never compiled for Android).
 [target.'cfg(not(target_os = "android"))'.dependencies]

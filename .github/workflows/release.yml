@@ -253,6 +253,8 @@ jobs:
         run: |
           export NDK_HOME="${ANDROID_HOME}/ndk/27.2.12479018"
           test -d "$NDK_HOME" || (echo "Missing NDK directory: $NDK_HOME" && exit 1)
+          # rquickjs-sys generates its bindings with bindgen on Android; point clang at the NDK sysroot.
+          export BINDGEN_EXTRA_CLANG_ARGS="--sysroot=${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
           npx tauri android build --apk --target aarch64
           mkdir -p dist-artifacts
           APK_OUT="dist-artifacts/Vesper-${RELEASE_VERSION}-android-arm64.apk"
