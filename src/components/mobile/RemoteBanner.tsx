@@ -10,7 +10,8 @@ export function RemoteBanner() {
   const status = useRemoteControlStore((s) => s.status);
   const serverName = useRemoteControlStore((s) => s.serverName);
   const setMode = useRemoteControlStore((s) => s.setMode);
-  const nudge = useRemoteControlStore((s) => s.nudge);
+  const retry = useRemoteControlStore((s) => s.retry);
+  const desktopOffline = useRemoteControlStore((s) => s.desktopOffline);
   const setActiveTab = useNavigationStore((s) => s.setActiveTab);
 
   const host = hosts.find((h) => h.id === activeHostId);
@@ -65,14 +66,16 @@ export function RemoteBanner() {
             ? `Connected to ${pc}`
             : trying
               ? `Reconnecting to ${pc}...`
-              : `Disconnected from ${pc}`}
+              : desktopOffline
+                ? `${pc} is offline`
+                : `Disconnected from ${pc}`}
         </span>
       </span>
       <span className="flex shrink-0 items-center gap-1.5">
         {!connected && !trying && (
           <button
             type="button"
-            onClick={nudge}
+            onClick={() => void retry()}
             className="rounded-[6px] border border-[rgba(244,241,234,0.08)] px-2 py-1 text-[11px] text-[#A09A8E] active:bg-[#1C1B18]"
           >
             Retry

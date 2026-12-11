@@ -321,3 +321,153 @@ describe('unauthorized close (4401)', () => {
     expect(FakeWS.instances.length).toBeGreaterThan(1);
   });
 });
+
+describe('library and extras API', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeWS.instances = [];
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function ready(extra: Partial<ConstructorParameters<typeof RemoteClient>[0]> = {}) {
+    const { client } = make(extra);
+    client.connect();
+    const ws = FakeWS.instances[0];
+    ws.open();
+    ws.recv({ ...hello, features: ['art', 'search'] });
+    return { client, ws };
+  }
+  const last = (ws: FakeWS) => ws.sent[ws.sent.length - 1];
+
+  it('exposes hello features and defaults to none for older desktops', () => {
+    const onHello = vi.fn();
+    const { client } = make({ onHello });
+    client.connect();
+    FakeWS.instances[0].open();
+    FakeWS.instances[0].recv(hello);
+    expect(onHello).toHaveBeenCalledWith(expect.objectContaining({ features: [] }));
+  });
+
+  it('sends volume_step clamped to -1..1, and like / playlist / enqueue ids only', async () => {
+    const { client, ws } = ready();
+    void client.volumeStep(5);
+    expect(last(ws)).toMatchObject({ type: 'volume_step', delta: 1 });
+    void client.volumeStep(-0.05);
+    expect(last(ws)).toMatchObject({ type: 'volume_step', delta: -0.05 });
+    void client.setLike(true);
+    expect(last(ws)).toMatchObject({ type: 'set_like', liked: true });
+    void client.addToPlaylist('pl1');
+    expect(last(ws)).toMatchObject({ type: 'add_to_playlist', playlist_id: 'pl1' });
+    void client.enqueue({ kind: 'playlist', id: 'pl1' }, 'next');
+    expect(last(ws)).toMatchObject({
+      type: 'enqueue',
+      position: 'next',
+      source: { kind: 'playlist', id: 'pl1' },
+    });
+    const p = client.enqueue({ kind: 'track', plugin_id: 'p', id: 't' });
+    expect(last(ws)).toMatchObject({ type: 'enqueue', position: 'end' });
+    ws.recv({ type: 'ack', id: last(ws).id });
+    await expect(p).resolves.toBeUndefined();
+  });
+
+  it('validates and sends the sleep timer', async () => {
+    const { client, ws } = ready();
+    void client.setSleepTimer(15.4);
+    expect(last(ws)).toMatchObject({ type: 'set_sleep_timer', minutes: 15 });
+    void client.setSleepTimer('endOfTrack');
+    expect(last(ws)).toMatchObject({ type: 'set_sleep_timer', end_of_track: true });
+    void client.cancelSleepTimer();
+    expect(last(ws)).toMatchObject({ type: 'cancel_sleep_timer' });
+    const before = ws.sent.length;
+    await expect(client.setSleepTimer(0)).rejects.toMatchObject({ code: 'invalid_argument' });
+    await expect(client.setSleepTimer(721)).rejects.toMatchObject({ code: 'invalid_argument' });
+    await expect(client.setSleepTimer(Number.NaN)).rejects.toMatchObject({ code: 'invalid_argument' });
+    expect(ws.sent.length).toBe(before);
+  });
+
+  it('resolves search / browse / get_tracks / get_lyrics from data replies and clamps paging', async () => {
+    const { client, ws } = ready();
+    const s = client.search('  hello ', -3, 500);
+    expect(last(ws)).toMatchObject({ type: 'search', query: 'hello', offset: 0, limit: 50 });
+    ws.recv({ type: 'data', id: last(ws).id, data: { kind: 'tracks', items: [], total: 0, offset: 0 } });
+    await expect(s).resolves.toMatchObject({ kind: 'tracks', total: 0 });
+
+    const b = client.browse('albums', 5, 10);
+    expect(last(ws)).toMatchObject({ type: 'browse', what: 'albums', offset: 5, limit: 10 });
+    ws.recv({ type: 'data', id: last(ws).id, data: { kind: 'albums', items: [], total: 0, offset: 5 } });
+    await expect(b).resolves.toMatchObject({ kind: 'albums' });
+
+    const o = client.browse('offline_playlists');
+    expect(last(ws)).toMatchObject({ type: 'browse', what: 'offline_playlists', offset: 0, limit: 25 });
+    ws.recv({ type: 'data', id: last(ws).id, data: { kind: 'offline_playlists', items: [], total: 0, offset: 0 } });
+    await expect(o).resolves.toMatchObject({ kind: 'offline_playlists' });
+
+    const t = client.getTracks({ kind: 'liked' });
+    expect(last(ws)).toMatchObject({ type: 'get_tracks', source: { kind: 'liked' }, offset: 0, limit: 25 });
+    ws.recv({ type: 'data', id: last(ws).id, data: { kind: 'tracks', items: [], total: 0, offset: 0 } });
+    await t;
+
+    const l = client.getLyrics();
+    expect(last(ws)).toMatchObject({ type: 'get_lyrics' });
+    ws.recv({ type: 'data', id: last(ws).id, data: { kind: 'lyrics', track_id: 'x', lyrics: null } });
+    await expect(l).resolves.toEqual({ kind: 'lyrics', track_id: 'x', lyrics: null });
+  });
+
+  it('rejects empty or oversized searches locally, and mismatched replies', async () => {
+    const { client, ws } = ready();
+    const before = ws.sent.length;
+    await expect(client.search('   ')).rejects.toMatchObject({ code: 'invalid_argument' });
+    await expect(client.search('x'.repeat(201))).rejects.toMatchObject({ code: 'invalid_argument' });
+    expect(ws.sent.length).toBe(before);
+    const b = client.browse('artists');
+    ws.recv({ type: 'data', id: last(ws).id, data: { kind: 'albums', items: [], total: 0, offset: 0 } });
+    await expect(b).rejects.toMatchObject({ code: 'bad_reply' });
+    const e = client.search('q');
+    ws.recv({ type: 'error', id: last(ws).id, code: 'invalid_argument', message: 'bad' });
+    await expect(e).rejects.toMatchObject({ code: 'invalid_argument' });
+  });
+
+  it('fetches art with a bearer header, caches blob URLs and revokes them on disconnect', async () => {
+    const { client } = make();
+    expect(await client.fetchArt('current')).toBeNull();
+    client.connect();
+    FakeWS.instances[0].open();
+    FakeWS.instances[0].recv(hello);
+    const fetchMock = vi.fn(async () => ({ ok: true, blob: async () => new Blob(['x']) }));
+    vi.stubGlobal('fetch', fetchMock);
+    const create = vi.fn(() => 'blob:one');
+    const revoke = vi.fn();
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke }));
+    expect(await client.fetchArt('track', { pluginId: 'p 1', id: 'a/b' })).toBe('blob:one');
+    expect(await client.fetchArt('track', { pluginId: 'p 1', id: 'a/b' })).toBe('blob:one');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [reqUrl, init] = fetchMock.mock.calls[0] as unknown as [string, { headers: Record<string, string> }];
+    const url = new URL(reqUrl);
+    expect(url.origin).toBe('http://192.168.1.5:47821');
+    expect(url.pathname).toBe('/art');
+    expect(url.searchParams.has('token')).toBe(false);
+    expect(url.searchParams.get('plugin_id')).toBe('p 1');
+    expect(init.headers.Authorization).toBe('Bearer tok/en');
+    client.disconnect();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(revoke).toHaveBeenCalledWith('blob:one');
+    vi.unstubAllGlobals();
+  });
+
+  it('reports a desktop-offline close (4503) and keeps reconnecting', () => {
+    const onDesktopOffline = vi.fn();
+    const { client, statuses } = make({ onDesktopOffline });
+    client.connect();
+    const ws = FakeWS.instances[0];
+    ws.open();
+    ws.recv(hello);
+    ws.drop(4503);
+    expect(onDesktopOffline).toHaveBeenCalledTimes(1);
+    expect(statuses[statuses.length - 1]).toBe('reconnecting');
+    vi.advanceTimersByTime(1100);
+    expect(FakeWS.instances.length).toBe(2);
+  });
+});

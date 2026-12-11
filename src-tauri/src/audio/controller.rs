@@ -477,6 +477,16 @@ impl PlaybackController {
         }
     }
 
+    /// Plugin host used to resolve catalog data (remote control library browsing).
+    pub fn plugin_host(&self) -> &Arc<PluginHost> {
+        &self.plugin_host
+    }
+
+    /// Local database handle (likes, playlists, track cache).
+    pub fn db(&self) -> &Arc<Database> {
+        &self.db
+    }
+
     /// Subscribes to playback state change notifications.
     pub fn subscribe(&self) -> broadcast::Receiver<PlaybackState> {
         self.state_tx.subscribe()
@@ -1582,17 +1592,15 @@ impl PlaybackController {
                 };
 
                 if repeat_mode == RepeatMode::One {
-                    let _ = self.backend.seek(0).await;
-                    let _ = self.backend.resume().await;
-                    let snapshot = {
-                        let Ok(mut guard) = self.state.write() else {
-                            return;
-                        };
-                        guard.position_ms = 0;
-                        guard.status = PlaybackStatus::Playing;
-                        guard.clone()
-                    };
-                    self.update_discord_from_state(&snapshot);
+                    // At natural end the backend sink is empty, so seek+resume cannot restart
+                    // playback; reload the current track instead.
+                    let idx = self
+                        .state
+                        .read()
+                        .ok()
+                        .and_then(|g| g.queue_index)
+                        .unwrap_or(0);
+                    let _ = self.play_at_index(idx, None).await;
                     return;
                 }
 
@@ -2411,12 +2419,14 @@ mod tests {
 
     struct SnapshotReportingBackend {
         snapshot: RwLock<BackendPlaybackSnapshot>,
+        loads: std::sync::atomic::AtomicUsize,
     }
 
     impl SnapshotReportingBackend {
         fn new(snapshot: BackendPlaybackSnapshot) -> Self {
             Self {
                 snapshot: RwLock::new(snapshot),
+                loads: std::sync::atomic::AtomicUsize::new(0),
             }
         }
 
@@ -2428,6 +2438,7 @@ mod tests {
     #[async_trait]
     impl AudioBackend for SnapshotReportingBackend {
         async fn load_and_play(&self, _track: &Track, _stream: &AudioStream) -> AppResult<()> {
+            self.loads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(())
         }
         async fn pause(&self) -> AppResult<()> {
@@ -2726,6 +2737,43 @@ mod tests {
         assert_eq!(after_autoplay.status, PlaybackStatus::Playing);
         assert_eq!(after_autoplay.current_track.as_ref().unwrap().id, "rel-1");
         assert_eq!(after_autoplay.queue.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn repeat_one_reloads_track_when_it_ends() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let host = Arc::new(PluginHost::new(Arc::clone(&db)));
+        host.register(Arc::new(DummyResolver {
+            manifest: dummy_manifest(),
+            related: vec![],
+        }))
+        .unwrap();
+        let t1 = sample_track("1", 100_000);
+        let backend = Arc::new(SnapshotReportingBackend::new(BackendPlaybackSnapshot {
+            position_ms: 10_000,
+            duration_ms: 100_000,
+            is_playing: true,
+            ended: false,
+            pending_action: None,
+        }));
+        let ctrl = PlaybackController::new(host, backend.clone(), db);
+        ctrl.play_track(t1.clone(), Some(vec![t1]), None).await.unwrap();
+        ctrl.set_repeat_mode(RepeatMode::One).unwrap();
+        let before = backend.loads.load(std::sync::atomic::Ordering::SeqCst);
+
+        backend.set_snapshot(BackendPlaybackSnapshot {
+            position_ms: 100_000,
+            duration_ms: 100_000,
+            is_playing: false,
+            ended: true,
+            pending_action: None,
+        });
+        ctrl.tick_monitor().await;
+
+        assert_eq!(backend.loads.load(std::sync::atomic::Ordering::SeqCst), before + 1);
+        let st = ctrl.get_state().unwrap();
+        assert_eq!(st.status, PlaybackStatus::Playing);
+        assert_eq!(st.current_track.as_ref().unwrap().id, "1");
     }
 
     #[tokio::test]
