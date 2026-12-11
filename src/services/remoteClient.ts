@@ -5,7 +5,7 @@ import type { PlaybackState, RepeatMode, Track } from '../types';
  *
  * Wire format: see `src-tauri/src/remote/protocol.rs`. Client commands are
  * `{ id, type, ...args }`; the server answers with `ack` / `error` (echoing `id`) and pushes
- * `state` snapshots. v1 intentionally has no enqueue / play-next / search.
+ * `state` snapshots. The phone cannot supply tracks; it can list the desktop's playlists and ask it to enqueue one.
  */
 
 export const PROTOCOL_VERSION = 1;
@@ -26,7 +26,19 @@ export type RemoteServerMessage =
   | ({ type: 'state' } & RemoteStatePayload)
   | { type: 'ack'; id: number }
   | { type: 'error'; id: number | null; code: string; message: string }
+  | { type: 'playlists'; id: number; items: RemotePlaylistSummary[] }
   | { type: 'pong' };
+
+export type RemotePlaylistSource = 'user' | 'offline' | 'plugin';
+export type EnqueueMode = 'queue' | 'next';
+
+export interface RemotePlaylistSummary {
+  id: string;
+  source: RemotePlaylistSource;
+  name: string;
+  /** Absent when the desktop does not know the count. */
+  track_count?: number;
+}
 
 export type RemoteCommand =
   | { type: 'play' }
@@ -41,7 +53,9 @@ export type RemoteCommand =
   | { type: 'play_index'; index: number; revision: number }
   | { type: 'remove'; index: number; revision: number }
   | { type: 'reorder'; from: number; to: number; revision: number }
-  | { type: 'clear_queue' };
+  | { type: 'clear_queue' }
+  | { type: 'list_playlists' }
+  | { type: 'enqueue_playlist'; source: RemotePlaylistSource; playlist_id: string; mode: EnqueueMode };
 
 export type RemoteConnectionStatus =
   | 'idle'
@@ -254,7 +268,7 @@ export interface RemoteClientOptions {
 }
 
 interface Pending {
-  resolve: () => void;
+  resolve: (value?: RemotePlaylistSummary[]) => void;
   reject: (e: RemoteError) => void;
   timer: ReturnType<typeof setTimeout>;
 }
@@ -361,20 +375,31 @@ export class RemoteClient {
   reorder = (from: number, to: number, revision: number) =>
     this.send({ type: 'reorder', from, to, revision });
   clearQueue = () => this.send({ type: 'clear_queue' });
+  enqueuePlaylist = (source: RemotePlaylistSource, playlistId: string, mode: EnqueueMode) =>
+    this.send({ type: 'enqueue_playlist', source, playlist_id: playlistId, mode });
+
+  /** Requests the desktop's playlists; resolves with the `playlists` reply. */
+  listPlaylists(): Promise<RemotePlaylistSummary[]> {
+    return this.request<RemotePlaylistSummary[]>({ type: 'list_playlists' });
+  }
 
   /** Sends a command and resolves when the server acks it; rejects with a `RemoteError`. */
   send(command: RemoteCommand): Promise<void> {
+    return this.request<void>(command);
+  }
+
+  private request<T>(command: RemoteCommand): Promise<T> {
     const ws = this.ws;
     if (this.status !== 'connected' || !ws || ws.readyState !== 1) {
       return Promise.reject(new RemoteError('not_connected', 'Not connected to the desktop.'));
     }
     const id = this.nextId++;
-    return new Promise<void>((resolve, reject) => {
+    return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new RemoteError('timeout', 'The desktop did not respond.'));
       }, this.opts.requestTimeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { resolve: resolve as Pending['resolve'], reject, timer });
       try {
         ws.send(JSON.stringify({ id, ...command }));
       } catch {
@@ -503,6 +528,15 @@ export class RemoteClient {
           p.reject(err);
         }
         this.opts.onServerError?.(err, msg.id);
+        break;
+      }
+      case 'playlists': {
+        const p = this.pending.get(msg.id);
+        if (p) {
+          clearTimeout(p.timer);
+          this.pending.delete(msg.id);
+          p.resolve(Array.isArray(msg.items) ? msg.items : []);
+        }
         break;
       }
       case 'pong':

@@ -2,16 +2,17 @@ import { WifiOff } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useRemoteControlStore } from '../../stores/useRemoteControlStore';
 import { RemoteNowPlaying } from './RemoteNowPlaying';
+import { RemotePlaylists } from './RemotePlaylists';
 import { RemoteQueue } from './RemoteQueue';
 
-/** Full-screen remote mode: Now Playing and Queue of the paired desktop, with disconnected states. */
+/** Full-screen remote mode: Now Playing, Queue and Playlists of the paired desktop, with disconnected states. */
 export function RemoteControlPanel() {
   const status = useRemoteControlStore((s) => s.status);
   const hostName = useRemoteControlStore((s) => s.serverName);
   const error = useRemoteControlStore((s) => s.error);
   const clearError = useRemoteControlStore((s) => s.clearError);
   const nudge = useRemoteControlStore((s) => s.nudge);
-  const [tab, setTab] = useState<'now' | 'queue'>('now');
+  const [tab, setTab] = useState<'now' | 'queue' | 'playlists'>('now');
 
   // Remote is a foreground feature: retry immediately when the app comes back.
   useEffect(() => {
@@ -32,8 +33,8 @@ export function RemoteControlPanel() {
 
   return (
     <div className="flex min-h-0 flex-col">
-      <div role="tablist" className="grid grid-cols-2 border-b border-[rgba(244,241,234,0.08)] bg-[#0E0D0B]">
-        {(['now', 'queue'] as const).map((t) => (
+      <div role="tablist" className="grid grid-cols-3 border-b border-[rgba(244,241,234,0.08)] bg-[#0E0D0B]">
+        {(['now', 'queue', 'playlists'] as const).map((t) => (
           <button
             key={t}
             type="button"
@@ -44,7 +45,7 @@ export function RemoteControlPanel() {
               tab === t ? 'border-b-2 border-[#D4AF6A] text-[#D4AF6A]' : 'text-[#6D685E]'
             }`}
           >
-            {t === 'now' ? 'Now Playing' : 'Queue'}
+            {t === 'now' ? 'Now Playing' : t === 'queue' ? 'Queue' : 'Playlists'}
           </button>
         ))}
       </div>
@@ -68,7 +69,13 @@ export function RemoteControlPanel() {
       )}
 
       <div className={live ? '' : 'pointer-events-none opacity-50'}>
-        {tab === 'now' ? <RemoteNowPlaying /> : <RemoteQueue />}
+        {tab === 'now' ? (
+          <RemoteNowPlaying />
+        ) : tab === 'queue' ? (
+          <RemoteQueue />
+        ) : (
+          <RemotePlaylists connected={live} />
+        )}
       </div>
     </div>
   );

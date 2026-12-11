@@ -4,6 +4,9 @@ import {
   RemoteError,
   type RemoteClientOptions,
   type RemoteConnectionStatus,
+  type RemotePlaylistSummary,
+  type RemotePlaylistSource,
+  type EnqueueMode,
   type RemoteStatePayload,
   type PairingTarget,
   pairWithHost,
@@ -60,6 +63,10 @@ interface RemoteControlState {
   staleNotice: boolean;
   error: string | null;
   pairing: boolean;
+  /** Desktop playlists (null until first loaded) and the state of the last load. */
+  playlists: RemotePlaylistSummary[] | null;
+  playlistsLoading: boolean;
+  playlistsError: string | null;
 
   loadHosts: () => void;
   pair: (target: PairingTarget) => Promise<boolean>;
@@ -84,6 +91,13 @@ interface RemoteControlState {
   removeAt: (index: number) => Promise<void>;
   reorder: (from: number, to: number) => Promise<void>;
   clearQueue: () => Promise<void>;
+  loadPlaylists: () => Promise<void>;
+  /** Result is returned (not stored in `error`) so the playlists tab can show it inline. */
+  enqueuePlaylist: (
+    source: RemotePlaylistSource,
+    playlistId: string,
+    mode: EnqueueMode,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
 // --- persistence (tolerates environments without localStorage) ---
@@ -303,6 +317,9 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
     staleNotice: false,
     error: null,
     pairing: false,
+    playlists: null,
+    playlistsLoading: false,
+    playlistsError: null,
 
     loadHosts: () => {
       set({ hosts: readHosts(), activeHostId: readStore(ACTIVE_KEY) });
@@ -358,7 +375,16 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
       client?.disconnect();
       client = null;
       writeStore(MODE_KEY, 'phone');
-      set({ status: 'idle', snapshot: null, dirty: false, serverName: null, mode: 'phone' });
+      set({
+        status: 'idle',
+        snapshot: null,
+        dirty: false,
+        serverName: null,
+        mode: 'phone',
+        playlists: null,
+        playlistsLoading: false,
+        playlistsError: null,
+      });
     },
 
     forgetHost: async (hostId) => {
@@ -487,6 +513,38 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
           return { ...s, queue, currentIndex };
         },
       ),
+    loadPlaylists: async () => {
+      const c = client;
+      if (!c) {
+        set({ playlistsError: 'Not connected to the desktop.', playlistsLoading: false });
+        return;
+      }
+      set({ playlistsLoading: true, playlistsError: null });
+      try {
+        const items = await c.listPlaylists();
+        if (client === c) {
+          set({ playlists: items, playlistsLoading: false });
+        }
+      } catch (err) {
+        if (client === c) {
+          set({ playlistsLoading: false, playlistsError: toErrorMessage(err) });
+        }
+      }
+    },
+
+    enqueuePlaylist: async (source, playlistId, mode) => {
+      const c = client;
+      if (!c) {
+        return { ok: false, error: 'Not connected to the desktop.' };
+      }
+      try {
+        await c.enqueuePlaylist(source, playlistId, mode);
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: toErrorMessage(err) };
+      }
+    },
+
     clearQueue: () =>
       run(
         (c) => c.clearQueue(),

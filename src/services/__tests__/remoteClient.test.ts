@@ -321,3 +321,53 @@ describe('unauthorized close (4401)', () => {
     expect(FakeWS.instances.length).toBeGreaterThan(1);
   });
 });
+
+describe('RemoteClient playlists', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeWS.instances = [];
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function connected() {
+    const { client } = make();
+    client.connect();
+    const ws = FakeWS.instances[0];
+    ws.open();
+    ws.recv(hello);
+    return { client, ws };
+  }
+
+  it('listPlaylists sends list_playlists and resolves with the items', async () => {
+    const { client, ws } = connected();
+    const p = client.listPlaylists();
+    expect(ws.sent[0]).toMatchObject({ type: 'list_playlists' });
+    const items = [{ id: 'p1', source: 'user', name: 'Mix', track_count: 2 }];
+    ws.recv({ type: 'playlists', id: ws.sent[0].id, items });
+    await expect(p).resolves.toEqual(items);
+  });
+
+  it('enqueuePlaylist sends the wire shape and rejects with not_found', async () => {
+    const { client, ws } = connected();
+    const p = client.enqueuePlaylist('user', 'p1', 'next');
+    expect(ws.sent[0]).toMatchObject({
+      type: 'enqueue_playlist',
+      source: 'user',
+      playlist_id: 'p1',
+      mode: 'next',
+    });
+    ws.recv({ type: 'ack', id: ws.sent[0].id });
+    await expect(p).resolves.toBeUndefined();
+
+    const q = client.enqueuePlaylist('plugin', 'x:y', 'queue');
+    ws.recv({ type: 'error', id: ws.sent[1].id, code: 'not_found', message: 'gone' });
+    await expect(q).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('rejects when not connected', async () => {
+    const { client } = make();
+    await expect(client.listPlaylists()).rejects.toMatchObject({ code: 'not_connected' });
+  });
+});

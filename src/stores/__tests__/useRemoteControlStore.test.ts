@@ -70,6 +70,12 @@ class FakeClient {
   remove = (i: number, r: number) => this.rec('remove', i, r);
   reorder = (f: number, t: number, r: number) => this.rec('reorder', f, t, r);
   clearQueue = () => this.rec('clearQueue');
+  playlists: unknown[] = [{ id: 'p1', source: 'user', name: 'Mix', track_count: 2 }];
+  listPlaylists = async () => {
+    await this.rec('listPlaylists');
+    return this.playlists;
+  };
+  enqueuePlaylist = (s: string, id: string, m: string) => this.rec('enqueuePlaylist', s, id, m);
 }
 
 let fake: FakeClient;
@@ -252,5 +258,26 @@ describe('useRemoteControlStore', () => {
     await connected();
     fake.opts.onStatus?.('reconnecting');
     expect(tauri.remoteClientDeleteToken).not.toHaveBeenCalled();
+  });
+
+  it('loads playlists and reports load errors', async () => {
+    await connected();
+    await useRemoteControlStore.getState().loadPlaylists();
+    expect(useRemoteControlStore.getState().playlists).toEqual(fake.playlists);
+    expect(useRemoteControlStore.getState().playlistsLoading).toBe(false);
+
+    fake.failWith = new RemoteError('timeout', 'The desktop did not respond.');
+    await useRemoteControlStore.getState().loadPlaylists();
+    expect(useRemoteControlStore.getState().playlistsError).toBe('The desktop did not respond.');
+  });
+
+  it('enqueuePlaylist returns ok or the error message', async () => {
+    await connected();
+    const ok = await useRemoteControlStore.getState().enqueuePlaylist('user', 'p1', 'queue');
+    expect(ok).toEqual({ ok: true });
+    expect(fake.calls.at(-1)).toEqual(['enqueuePlaylist', 'user', 'p1', 'queue']);
+    fake.failWith = new RemoteError('not_found', 'Playlist not found.');
+    const bad = await useRemoteControlStore.getState().enqueuePlaylist('user', 'zz', 'next');
+    expect(bad).toEqual({ ok: false, error: 'Playlist not found.' });
   });
 });
