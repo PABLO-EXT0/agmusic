@@ -66,10 +66,19 @@ If Windows asks whether to allow Vesper to communicate on private networks when 
 
 Planned for a later version: optional TLS with a self-signed certificate pinned from the QR code.
 
+## Protocol extensions (backend)
+
+All additions keep protocol version 1; `hello` carries a `features` list. Commands send ids only; the desktop resolves them and never sends stream URLs.
+
+- `volume_step {delta}` (-1..1, result clamped), `get_lyrics`, `search {query, offset, limit}`, `browse {what: playlists|albums|artists, offset, limit}`, `get_tracks {source, offset, limit}`, `enqueue {source, position: end|next}`, `set_like {liked}`, `add_to_playlist {playlist_id}`, `set_sleep_timer {minutes | end_of_track}`, `cancel_sleep_timer`.
+- `source` is `{kind: track|playlist|album|artist|liked, ...ids}`. Lists and lyrics are returned as `{type: "data", id, data: {kind, ...}}`; pages are limited to 50 items and enqueue to 500 tracks.
+- `state` also carries `sleep_timer` and `liked`. All connected phones receive every state change.
+- Album art: `GET /art?kind=current|track|album|artist|playlist[&plugin_id=&id=]` with `Authorization: Bearer <token>` or `?token=`. Images are raster only, capped at 2 MiB and cached.
+- When the desktop quits or disables Remote Control, sockets close with code 4503 `desktop_shutdown` (show "desktop offline" and keep retrying).
+
 ## Limitations
 
 - **QR scanning is Android/iOS only** (`tauri-plugin-barcode-scanner`, camera permission required). Desktop and web builds, or a denied permission, use manual entry (host, port and code).
-- **The phone cannot search or add songs to the desktop queue.** The phone can only control playback and edit the queue that already exists on the desktop.
 - **Same Wi-Fi only.** Remote Control does not work over the internet or across different networks.
 - **Desktop address changes need re-pairing.** Automatic discovery is not available, so if the desktop receives a new IP address, pair again with the new address.
 - **Android background behavior.** Remote control is a foreground feature. The phone may lose its connection when the app is in the background and reconnects when it returns to the foreground.

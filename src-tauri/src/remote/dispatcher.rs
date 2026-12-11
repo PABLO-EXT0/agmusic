@@ -2,11 +2,14 @@
 
 use agmusic_plugin_api::PlaybackStatus;
 
+use crate::audio::SleepTimerMode;
+
 use crate::audio::controller::STALE_QUEUE_ERR;
 use crate::audio::PlaybackController;
 use crate::error::AppError;
 
-use super::protocol::{error_code, ClientCommand};
+use super::library;
+use super::protocol::{error_code, ClientCommand, DataPayload, MAX_SLEEP_MINUTES};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DispatchError {
@@ -64,8 +67,64 @@ fn check_index(len: usize, index: usize) -> Result<(), DispatchError> {
 }
 
 /// Executes `command`. `Ping` is handled by the connection loop and is a no-op here.
-pub async fn dispatch(ctrl: &PlaybackController, command: ClientCommand) -> Result<(), DispatchError> {
+/// Commands that return data (lyrics, search, browse) yield `Some(payload)` instead of a plain ack.
+pub async fn dispatch(
+    ctrl: &PlaybackController,
+    command: ClientCommand,
+) -> Result<Option<DataPayload>, DispatchError> {
     match command {
+        ClientCommand::GetLyrics => return library::lyrics(ctrl).await.map(Some),
+        ClientCommand::Search { query, offset, limit } => {
+            return library::search(ctrl, &query, offset, limit).await.map(Some)
+        }
+        ClientCommand::Browse { what, offset, limit } => {
+            return library::browse(ctrl, what, offset, limit).map(Some)
+        }
+        ClientCommand::GetTracks { source, offset, limit } => {
+            return library::get_tracks(ctrl, &source, offset, limit).await.map(Some)
+        }
+        other => dispatch_simple(ctrl, other).await?,
+    }
+    Ok(None)
+}
+
+async fn dispatch_simple(ctrl: &PlaybackController, command: ClientCommand) -> Result<(), DispatchError> {
+    match command {
+        ClientCommand::GetLyrics
+        | ClientCommand::Search { .. }
+        | ClientCommand::Browse { .. }
+        | ClientCommand::GetTracks { .. } => {}
+        ClientCommand::VolumeStep { delta } => {
+            if !delta.is_finite() || !(-1.0..=1.0).contains(&delta) {
+                return Err(DispatchError::new(
+                    error_code::INVALID_ARGUMENT,
+                    "delta must be between -1.0 and 1.0",
+                ));
+            }
+            let volume = (ctrl.get_state()?.volume + delta).clamp(0.0, 1.0);
+            ctrl.set_volume(volume).await?;
+        }
+        ClientCommand::Enqueue { source, position } => {
+            library::enqueue(ctrl, &source, position).await?;
+        }
+        ClientCommand::SetLike { liked } => library::set_like(ctrl, liked)?,
+        ClientCommand::AddToPlaylist { playlist_id } => library::add_to_playlist(ctrl, &playlist_id)?,
+        ClientCommand::SetSleepTimer { minutes, end_of_track } => {
+            let mode = match (minutes, end_of_track) {
+                (Some(m), false) if (1..=MAX_SLEEP_MINUTES).contains(&m) => SleepTimerMode::Minutes(m),
+                (None, true) => SleepTimerMode::EndOfTrack,
+                _ => {
+                    return Err(DispatchError::new(
+                        error_code::INVALID_ARGUMENT,
+                        format!("set either minutes (1-{MAX_SLEEP_MINUTES}) or end_of_track"),
+                    ))
+                }
+            };
+            ctrl.set_sleep_timer(mode)?;
+        }
+        ClientCommand::CancelSleepTimer => {
+            ctrl.set_sleep_timer(SleepTimerMode::Off)?;
+        }
         ClientCommand::Ping => {}
         ClientCommand::Play => {
             let st = ctrl.get_state()?;
@@ -262,5 +321,261 @@ mod tests {
         dispatch(&ctrl, ClientCommand::Seek { position_ms: u64::MAX }).await.unwrap();
         let st = ctrl.get_state().unwrap();
         assert!(st.position_ms <= st.duration_ms);
+    }
+
+    // ---- library / extended commands ----
+
+    use crate::remote::protocol::{BrowseKind, DataPayload, LibrarySource, QueuePosition};
+
+    async fn start_playing(ctrl: &PlaybackController) {
+        let rev = ctrl.queue_revision();
+        dispatch(ctrl, ClientCommand::PlayIndex { index: 0, revision: rev }).await.unwrap();
+    }
+
+    fn code_of<T: std::fmt::Debug>(r: Result<T, DispatchError>) -> &'static str {
+        r.unwrap_err().code
+    }
+
+    #[tokio::test]
+    async fn volume_step_clamps_and_validates() {
+        let (ctrl, _db, _t) = controller_with_queue().await;
+        dispatch(&ctrl, ClientCommand::SetVolume { volume: 0.5 }).await.unwrap();
+        dispatch(&ctrl, ClientCommand::VolumeStep { delta: 0.25 }).await.unwrap();
+        assert!((ctrl.get_state().unwrap().volume - 0.75).abs() < 1e-6);
+        dispatch(&ctrl, ClientCommand::VolumeStep { delta: 1.0 }).await.unwrap();
+        assert!((ctrl.get_state().unwrap().volume - 1.0).abs() < 1e-6);
+        dispatch(&ctrl, ClientCommand::VolumeStep { delta: -1.0 }).await.unwrap();
+        assert!(ctrl.get_state().unwrap().volume.abs() < 1e-6);
+        for bad in [1.5_f32, -1.5, f32::NAN, f32::INFINITY] {
+            assert_eq!(code_of(dispatch(&ctrl, ClientCommand::VolumeStep { delta: bad }).await), error_code::INVALID_ARGUMENT);
+        }
+    }
+
+    #[tokio::test]
+    async fn sleep_timer_set_and_cancel_with_validation() {
+        let (ctrl, _db, _t) = controller_with_queue().await;
+        dispatch(&ctrl, ClientCommand::SetSleepTimer { minutes: Some(10), end_of_track: false }).await.unwrap();
+        let st = ctrl.get_sleep_timer();
+        assert_eq!(st.mode, SleepTimerMode::Minutes(10));
+        assert!(st.remaining_seconds.unwrap() > 590);
+        dispatch(&ctrl, ClientCommand::SetSleepTimer { minutes: None, end_of_track: true }).await.unwrap();
+        assert_eq!(ctrl.get_sleep_timer().mode, SleepTimerMode::EndOfTrack);
+        dispatch(&ctrl, ClientCommand::CancelSleepTimer).await.unwrap();
+        assert_eq!(ctrl.get_sleep_timer().mode, SleepTimerMode::Off);
+        for (m, e) in [(Some(0), false), (Some(721), false), (None, false), (Some(5), true)] {
+            let r = dispatch(&ctrl, ClientCommand::SetSleepTimer { minutes: m, end_of_track: e }).await;
+            assert_eq!(code_of(r), error_code::INVALID_ARGUMENT);
+        }
+        assert_eq!(ctrl.get_sleep_timer().mode, SleepTimerMode::Off);
+    }
+
+    #[tokio::test]
+    async fn search_validates_and_pages() {
+        let (ctrl, _db, _t) = controller_with_queue().await;
+        for q in ["", "   ", &"x".repeat(201)] {
+            let r = dispatch(&ctrl, ClientCommand::Search { query: q.into(), offset: 0, limit: 10 }).await;
+            assert_eq!(code_of(r), error_code::INVALID_ARGUMENT);
+        }
+        for (o, l) in [(0, 0), (0, 51), (10_001, 5)] {
+            let r = dispatch(&ctrl, ClientCommand::Search { query: "a".into(), offset: o, limit: l }).await;
+            assert_eq!(code_of(r), error_code::INVALID_ARGUMENT);
+        }
+        // The mock catalog matches on artist/title substrings; search for a known title word.
+        let all = ctrl.plugin_host().search("e", agmusic_plugin_api::SearchType::Track, None).await.unwrap().tracks;
+        assert!(all.len() >= 3);
+        let Some(DataPayload::Tracks { items, total, offset }) =
+            dispatch(&ctrl, ClientCommand::Search { query: "e".into(), offset: 1, limit: 2 }).await.unwrap()
+        else {
+            panic!("expected tracks")
+        };
+        assert_eq!(total, all.len());
+        assert_eq!(offset, 1);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id, all[1].id);
+    }
+
+    #[tokio::test]
+    async fn enqueue_track_end_and_next_by_id() {
+        let (ctrl, _db, tracks) = controller_with_queue().await;
+        start_playing(&ctrl).await;
+        let found = ctrl.plugin_host().search("e", agmusic_plugin_api::SearchType::Track, None).await.unwrap().tracks;
+        let extra = found.iter().find(|t| !tracks.iter().any(|q| q.id == t.id)).unwrap().clone();
+        let src = LibrarySource::Track { plugin_id: extra.plugin_id.clone(), id: extra.id.clone() };
+        dispatch(&ctrl, ClientCommand::Enqueue { source: src.clone(), position: QueuePosition::End }).await.unwrap();
+        let q = ctrl.get_state().unwrap().queue;
+        assert_eq!(q.len(), 4);
+        assert_eq!(q[3].id, extra.id);
+        dispatch(&ctrl, ClientCommand::Enqueue { source: src, position: QueuePosition::Next }).await.unwrap();
+        let q = ctrl.get_state().unwrap().queue;
+        assert_eq!(q.len(), 5);
+        assert_eq!(q[1].id, extra.id, "play-next goes right after the current track");
+    }
+
+    #[tokio::test]
+    async fn enqueue_rejects_unknown_and_invalid_ids() {
+        let (ctrl, _db, _t) = controller_with_queue().await;
+        let bad = [
+            LibrarySource::Track { plugin_id: "nope".into(), id: "nope".into() },
+            LibrarySource::Playlist { id: "missing".into(), plugin_id: None },
+            LibrarySource::Playlist { id: "missing".into(), plugin_id: Some("nope".into()) },
+        ];
+        for source in bad {
+            let r = dispatch(&ctrl, ClientCommand::Enqueue { source, position: QueuePosition::End }).await;
+            assert_eq!(code_of(r), error_code::NOT_FOUND);
+        }
+        for source in [
+            LibrarySource::Track { plugin_id: String::new(), id: "x".into() },
+            LibrarySource::Album { plugin_id: "p".into(), id: "x".repeat(300) },
+            LibrarySource::Playlist { id: "a\nb".into(), plugin_id: None },
+        ] {
+            let r = dispatch(&ctrl, ClientCommand::Enqueue { source, position: QueuePosition::End }).await;
+            assert_eq!(code_of(r), error_code::INVALID_ARGUMENT);
+        }
+        let r = dispatch(&ctrl, ClientCommand::Enqueue { source: LibrarySource::Liked, position: QueuePosition::End }).await;
+        assert_eq!(code_of(r), error_code::NOT_FOUND, "empty liked list adds nothing");
+        assert_eq!(ctrl.get_state().unwrap().queue.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn enqueue_local_playlist_and_catalog_album_and_playlist() {
+        let (ctrl, db, tracks) = controller_with_queue().await;
+        start_playing(&ctrl).await;
+        let pl = db.create_user_playlist("Mix", None).unwrap();
+        db.add_track_to_user_playlist(&pl.id, &tracks[0]).unwrap();
+        db.add_track_to_user_playlist(&pl.id, &tracks[1]).unwrap();
+        let src = LibrarySource::Playlist { id: pl.id.clone(), plugin_id: None };
+        dispatch(&ctrl, ClientCommand::Enqueue { source: src.clone(), position: QueuePosition::Next }).await.unwrap();
+        let q = ctrl.get_state().unwrap().queue;
+        assert_eq!(q.len(), 5);
+        assert_eq!((q[1].id.as_str(), q[2].id.as_str()), (tracks[0].id.as_str(), tracks[1].id.as_str()));
+
+        let pid = tracks[0].plugin_id.clone();
+        let Some(DataPayload::Tracks { total, .. }) = dispatch(
+            &ctrl,
+            ClientCommand::GetTracks {
+                source: LibrarySource::Playlist { id: "mock-playlist-1".into(), plugin_id: Some(pid.clone()) },
+                offset: 0,
+                limit: 2,
+            },
+        )
+        .await
+        .unwrap() else {
+            panic!("tracks")
+        };
+        assert_eq!(total, 5);
+        dispatch(
+            &ctrl,
+            ClientCommand::Enqueue {
+                source: LibrarySource::Playlist { id: "mock-playlist-1".into(), plugin_id: Some(pid.clone()) },
+                position: QueuePosition::End,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(ctrl.get_state().unwrap().queue.len(), 10);
+        // The mock catalog has no album pages; unsupported sources map to not_found.
+        let r = dispatch(
+            &ctrl,
+            ClientCommand::Enqueue {
+                source: LibrarySource::Album { plugin_id: pid, id: "mock-album-1".into() },
+                position: QueuePosition::End,
+            },
+        )
+        .await;
+        assert_eq!(code_of(r), error_code::NOT_FOUND);
+        assert_eq!(ctrl.get_state().unwrap().queue.len(), 10);
+    }
+
+    #[tokio::test]
+    async fn browse_lists_with_paging() {
+        let (ctrl, db, tracks) = controller_with_queue().await;
+        for n in ["A", "B", "C"] {
+            db.create_user_playlist(n, None).unwrap();
+        }
+        let Some(DataPayload::Playlists { items, total, offset }) = dispatch(
+            &ctrl,
+            ClientCommand::Browse { what: BrowseKind::Playlists, offset: 1, limit: 1 },
+        )
+        .await
+        .unwrap() else {
+            panic!("playlists")
+        };
+        assert_eq!((items.len(), total, offset), (1, 3, 1));
+        let album = agmusic_plugin_api::Album {
+            id: "al".into(),
+            plugin_id: tracks[0].plugin_id.clone(),
+            title: "Al".into(),
+            artists: vec![],
+            artwork_url: None,
+            release_year: None,
+            track_count: None,
+        };
+        db.toggle_save_album(&album).unwrap();
+        let Some(DataPayload::Albums { items, total, .. }) =
+            dispatch(&ctrl, ClientCommand::Browse { what: BrowseKind::Albums, offset: 0, limit: 10 }).await.unwrap()
+        else {
+            panic!("albums")
+        };
+        assert_eq!((items.len(), total), (1, 1));
+        let Some(DataPayload::Artists { total, .. }) =
+            dispatch(&ctrl, ClientCommand::Browse { what: BrowseKind::Artists, offset: 0, limit: 10 }).await.unwrap()
+        else {
+            panic!("artists")
+        };
+        assert_eq!(total, 0);
+        let r = dispatch(&ctrl, ClientCommand::Browse { what: BrowseKind::Albums, offset: 0, limit: 0 }).await;
+        assert_eq!(code_of(r), error_code::INVALID_ARGUMENT);
+    }
+
+    #[tokio::test]
+    async fn like_unlike_current_track_is_idempotent() {
+        let (ctrl, db, tracks) = controller_with_queue().await;
+        let r = dispatch(&ctrl, ClientCommand::SetLike { liked: true }).await;
+        assert_eq!(code_of(r), error_code::INVALID_ARGUMENT, "nothing playing");
+        start_playing(&ctrl).await;
+        let cur = ctrl.get_state().unwrap().current_track.unwrap();
+        assert_eq!(cur.id, tracks[0].id);
+        for _ in 0..2 {
+            dispatch(&ctrl, ClientCommand::SetLike { liked: true }).await.unwrap();
+            assert!(db.is_track_liked(&cur.plugin_id, &cur.id).unwrap());
+        }
+        for _ in 0..2 {
+            dispatch(&ctrl, ClientCommand::SetLike { liked: false }).await.unwrap();
+            assert!(!db.is_track_liked(&cur.plugin_id, &cur.id).unwrap());
+        }
+    }
+
+    #[tokio::test]
+    async fn add_current_track_to_playlist() {
+        let (ctrl, db, _t) = controller_with_queue().await;
+        let pl = db.create_user_playlist("Fav", None).unwrap();
+        let r = dispatch(&ctrl, ClientCommand::AddToPlaylist { playlist_id: pl.id.clone() }).await;
+        assert_eq!(code_of(r), error_code::INVALID_ARGUMENT, "nothing playing");
+        start_playing(&ctrl).await;
+        let r = dispatch(&ctrl, ClientCommand::AddToPlaylist { playlist_id: "missing".into() }).await;
+        assert_eq!(code_of(r), error_code::NOT_FOUND);
+        let r = dispatch(&ctrl, ClientCommand::AddToPlaylist { playlist_id: String::new() }).await;
+        assert_eq!(code_of(r), error_code::INVALID_ARGUMENT);
+        dispatch(&ctrl, ClientCommand::AddToPlaylist { playlist_id: pl.id.clone() }).await.unwrap();
+        dispatch(&ctrl, ClientCommand::AddToPlaylist { playlist_id: pl.id.clone() }).await.unwrap();
+        assert_eq!(db.get_user_playlist_tracks(&pl.id).unwrap().len(), 1, "no duplicates");
+    }
+
+    #[tokio::test]
+    async fn lyrics_for_current_track() {
+        let (ctrl, _db, tracks) = controller_with_queue().await;
+        let r = dispatch(&ctrl, ClientCommand::GetLyrics).await;
+        assert_eq!(code_of(r), error_code::INVALID_ARGUMENT, "nothing playing");
+        start_playing(&ctrl).await;
+        let Some(DataPayload::Lyrics { track_id, lyrics }) =
+            dispatch(&ctrl, ClientCommand::GetLyrics).await.unwrap()
+        else {
+            panic!("lyrics")
+        };
+        assert_eq!(track_id, tracks[0].id);
+        // The mock plugin provides synced lyrics when the lyrics capability is enabled.
+        if let Some(l) = lyrics {
+            assert!(!l.lines.is_empty() || l.plain_text.is_some());
+        }
     }
 }

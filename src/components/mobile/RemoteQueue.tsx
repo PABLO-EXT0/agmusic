@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, ListMusic, Music2, Trash2, Volume2, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, ListMusic, Trash2, Volume2, X } from 'lucide-react';
 import { useRemoteControlStore } from '../../stores/useRemoteControlStore';
+import { RemoteArt } from './RemoteArt';
 import { formatDurationMs } from '../shared/format';
 
 export const SWIPE_REMOVE_THRESHOLD = 80;
@@ -74,13 +75,12 @@ export function RemoteQueue() {
                   <span className="w-5 shrink-0 text-center text-xs tabular-nums text-[#6D685E]">
                     {active ? <Volume2 className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} /> : index + 1}
                   </span>
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]">
-                    {track.artworkUrl ? (
-                      <img src={track.artworkUrl} alt="" className="h-full w-full object-cover" />
-                    ) : (
-                      <Music2 className="h-4 w-4 text-[#6D685E]" strokeWidth={1.5} />
-                    )}
-                  </span>
+                  <RemoteArt
+                    kind="track"
+                    pluginId={track.pluginId}
+                    id={track.id}
+                    className="h-10 w-10 shrink-0 rounded-[6px]"
+                  />
                   <span className="min-w-0 flex-1">
                     <span className={`block truncate text-sm font-medium ${active ? 'text-[#D4AF6A]' : 'text-[#F4F1EA]'}`}>
                       {track.title}

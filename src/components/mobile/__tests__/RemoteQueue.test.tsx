@@ -10,6 +10,8 @@ const state = {
     ],
   },
   staleNotice: false,
+  status: 'connected',
+  fetchArt: () => Promise.resolve('blob:art'),
   playIndex: vi.fn(),
   reorder: vi.fn(),
   removeAt: vi.fn(),
