@@ -118,7 +118,7 @@ export function ListeningStatsView() {
           <div
             role="group"
             aria-label="Stats period"
-            className="inline-flex flex-wrap rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-1"
+            className="inline-flex flex-wrap rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-1"
           >
             {PERIOD_OPTIONS.map((option) => {
               const active = period === option.id;
@@ -146,7 +146,7 @@ export function ListeningStatsView() {
               aria-label="Refresh listening stats"
               disabled={statsQuery.isFetching}
               onClick={() => void statsQuery.refetch()}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA] disabled:opacity-45"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[rgba(244,241,234,0.08)] bg-[#131210] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA] disabled:opacity-45"
             >
               <RefreshCw
                 className={`h-4 w-4 ${statsQuery.isFetching ? 'animate-spin' : ''}`}
@@ -158,7 +158,7 @@ export function ListeningStatsView() {
       </div>
 
       {!inTauri ? (
-        <div className="rounded-[12px] border border-dashed border-[rgba(244,241,234,0.1)] bg-[#131210] px-4 py-12 text-center">
+        <div className="rounded-[var(--r-card)] border border-dashed border-[rgba(244,241,234,0.1)] bg-[#131210] px-4 py-12 text-center">
           <BarChart3 className="mx-auto mb-2 h-6 w-6 text-[#6D685E]" strokeWidth={1.5} />
           <p className="text-sm font-medium text-[#F4F1EA]">
             Listening stats require native SQLite storage
@@ -173,18 +173,18 @@ export function ListeningStatsView() {
             {Array.from({ length: 4 }).map((_, idx) => (
               <div
                 key={idx}
-                className="h-24 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210]"
+                className="h-24 rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210]"
               />
             ))}
           </div>
-          <div className="h-44 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210]" />
+          <div className="h-44 rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210]" />
         </div>
       ) : statsQuery.isError ? (
-        <div className="rounded-[10px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] p-4 text-xs text-[#D96B6B]">
+        <div className="rounded-[var(--r-row)] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] p-4 text-xs text-[#D96B6B]">
           {toErrorMessage(statsQuery.error)}
         </div>
       ) : !stats || stats.totalPlays === 0 ? (
-        <div className="rounded-[12px] border border-dashed border-[rgba(244,241,234,0.1)] bg-[#131210] px-4 py-12 text-center">
+        <div className="rounded-[var(--r-card)] border border-dashed border-[rgba(244,241,234,0.1)] bg-[#131210] px-4 py-12 text-center">
           <BarChart3 className="mx-auto mb-2 h-6 w-6 text-[#6D685E]" strokeWidth={1.5} />
           <p className="text-sm font-medium text-[#F4F1EA]">
             No plays recorded in this period
@@ -221,7 +221,7 @@ export function ListeningStatsView() {
           </div>
 
           {/* 24-Hour Listening Cadence Bar Chart */}
-          <div className="rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 sm:p-5">
+          <div className="rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 sm:p-5">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div>
                 <h3 className="text-sm font-semibold text-[#F4F1EA]">
@@ -288,7 +288,7 @@ export function ListeningStatsView() {
           {/* Ranked Lists */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             {/* Top Tracks */}
-            <div className="rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4">
+            <div className="rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4">
               <div className="mb-3 flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-[#F4F1EA]">
                   Top tracks
@@ -314,7 +314,7 @@ export function ListeningStatsView() {
                         <button
                           type="button"
                           onClick={() => void play(item.track, trackQueue)}
-                          className="group w-full rounded-[8px] border border-transparent p-2 text-left transition-colors hover:border-[rgba(244,241,234,0.08)] hover:bg-[#1C1B18]"
+                          className="group w-full rounded-[var(--r-row)] border border-transparent p-2 text-left transition-colors hover:border-[rgba(244,241,234,0.08)] hover:bg-[#1C1B18]"
                         >
                           <div className="flex items-center gap-2.5">
                             <span
@@ -324,7 +324,7 @@ export function ListeningStatsView() {
                             >
                               {idx + 1}
                             </span>
-                            <div className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]">
+                            <div className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]">
                               {item.track.artworkUrl ? (
                                 <Art
                                   src={item.track.artworkUrl}
@@ -368,7 +368,7 @@ export function ListeningStatsView() {
             </div>
 
             {/* Top Artists */}
-            <div className="rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4">
+            <div className="rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4">
               <div className="mb-3 flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-[#F4F1EA]">
                   Top artists
@@ -391,7 +391,7 @@ export function ListeningStatsView() {
                     return (
                       <li
                         key={`${artist.name}-${idx}`}
-                        className="rounded-[8px] p-2"
+                        className="rounded-[var(--r-row)] p-2"
                       >
                         <div className="flex items-center gap-2.5">
                           <span
@@ -441,7 +441,7 @@ export function ListeningStatsView() {
             </div>
 
             {/* Top Albums */}
-            <div className="rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4">
+            <div className="rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4">
               <div className="mb-3 flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-[#F4F1EA]">
                   Top albums
@@ -478,7 +478,7 @@ export function ListeningStatsView() {
                               });
                             }
                           }}
-                          className="w-full rounded-[8px] border border-transparent p-2 text-left transition-colors enabled:hover:border-[rgba(244,241,234,0.08)] enabled:hover:bg-[#1C1B18]"
+                          className="w-full rounded-[var(--r-row)] border border-transparent p-2 text-left transition-colors enabled:hover:border-[rgba(244,241,234,0.08)] enabled:hover:bg-[#1C1B18]"
                         >
                           <div className="flex items-center gap-2.5">
                             <span
@@ -488,7 +488,7 @@ export function ListeningStatsView() {
                             >
                               {idx + 1}
                             </span>
-                            <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]">
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]">
                               {album.artworkUrl ? (
                                 <Art
                                   src={album.artworkUrl}
@@ -546,7 +546,7 @@ function StatSummaryCard({
   accent?: boolean;
 }) {
   return (
-    <div className="rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4">
+    <div className="rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4">
       <p className="text-xs text-[#A09A8E]">{label}</p>
       <p
         className={`mt-1.5 text-2xl font-semibold tracking-tight tabular-nums ${

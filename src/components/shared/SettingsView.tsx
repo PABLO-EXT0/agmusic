@@ -81,7 +81,7 @@ function QualitySelector({
         <p className="text-sm font-medium text-[#F4F1EA]">{label}</p>
         <p className="text-xs text-[#A09A8E]">{description}</p>
       </div>
-      <div className="inline-flex shrink-0 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-1">
+      <div className="inline-flex shrink-0 rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-1">
         {QUALITY_OPTIONS.map((option) => {
           const active = value === option.value;
           return (
@@ -170,7 +170,7 @@ function AppearanceControl<T extends string>({
       <div
         role="radiogroup"
         aria-label={label}
-        className="flex shrink-0 gap-1 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-1"
+        className="flex shrink-0 gap-1 rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-1"
       >
         {options.map((opt, i) => {
           const selected = opt.value === value;
@@ -203,7 +203,7 @@ function AppearanceControl<T extends string>({
                 const radios = e.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="radio"]');
                 radios?.[next]?.focus();
               }}
-              className={`press min-h-[44px] flex-1 rounded-[8px] border px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-[#D4AF6A] sm:min-h-[36px] ${
+              className={`press min-h-[44px] flex-1 rounded-full border px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-[#D4AF6A] sm:min-h-[36px] ${
                 selected
                   ? 'border-[rgba(212,175,106,0.36)] bg-[rgba(212,175,106,0.14)] text-[#D4AF6A]'
                   : 'border-transparent text-[#A09A8E] hover:text-[#F4F1EA]'
@@ -557,7 +557,7 @@ export function SettingsView() {
       </div>
 
       {/* Appearance */}
-      <section className="space-y-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
+      <section className="space-y-4 rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
         <div className="flex items-center gap-2">
           <Palette className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
           <h2 className="text-base font-semibold text-[#F4F1EA]">Appearance</h2>
@@ -598,7 +598,7 @@ export function SettingsView() {
       </section>
 
       {/* 1. Audio Quality & Playback */}
-      <section className="rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
+      <section className="rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
         <div className="mb-2 flex items-center gap-2">
           <Volume2 className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
           <h2 className="text-base font-semibold text-[#F4F1EA]">
@@ -661,7 +661,7 @@ export function SettingsView() {
                 Adjust audio tempo without changing pitch
               </p>
             </div>
-            <div className="inline-flex flex-wrap gap-1 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-1">
+            <div className="inline-flex flex-wrap gap-1 rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-1">
               {SPEED_OPTIONS.map((option) => {
                 const active = Math.abs(playbackSpeed - option.value) < 0.01;
                 return (
@@ -773,7 +773,7 @@ export function SettingsView() {
                 onChange={(e) =>
                   void selectAudioOutputDevice(e.target.value || null)
                 }
-                className="min-h-[38px] max-w-[220px] rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3 py-1.5 text-xs font-medium text-[#F4F1EA] outline-none focus:border-[rgba(212,175,106,0.5)] disabled:opacity-45"
+                className="min-h-[38px] max-w-[220px] rounded-full border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3 py-1.5 text-xs font-medium text-[#F4F1EA] outline-none focus:border-[rgba(212,175,106,0.5)] disabled:opacity-45"
               >
                 <option value="">System default</option>
                 {audioDevices.map((device) => (
@@ -792,7 +792,7 @@ export function SettingsView() {
                     setDevicesLoading(false),
                   );
                 }}
-                className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA] disabled:opacity-45"
+                className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA] disabled:opacity-45"
               >
                 <RefreshCw
                   className={`h-4 w-4 ${devicesLoading ? 'animate-spin' : ''}`}
@@ -815,7 +815,7 @@ export function SettingsView() {
             <button
               type="button"
               onClick={() => setLogsOpen(true)}
-              className="inline-flex min-h-[38px] shrink-0 items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-1.5 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
+              className="inline-flex min-h-[38px] shrink-0 items-center gap-2 rounded-full border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-1.5 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
             >
               <ScrollText className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
               <span>Open playback logs</span>
@@ -825,7 +825,7 @@ export function SettingsView() {
       </section>
 
       {/* 2. High-bitrate source (extension) */}
-      <section className="space-y-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
+      <section className="space-y-4 rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Radio className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
@@ -839,7 +839,7 @@ export function SettingsView() {
         </div>
 
         {/* Step-by-step Cloudflare Workers guide */}
-        <div className="rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-4 space-y-2.5">
+        <div className="rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-4 space-y-2.5">
           <p className="text-xs font-medium text-[#F4F1EA]">
             Cloudflare Workers setup guide
           </p>
@@ -908,14 +908,14 @@ export function SettingsView() {
               value={extNameInput}
               onChange={(e) => setExtNameInput(e.target.value)}
               placeholder="Name (optional, e.g. Personal Worker)"
-              className="min-h-[42px] w-full rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3 py-2 text-sm text-[#F4F1EA] placeholder:text-[#6D685E] outline-none focus:border-[rgba(212,175,106,0.5)]"
+              className="min-h-[42px] w-full rounded-full border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3 py-2 text-sm text-[#F4F1EA] placeholder:text-[#6D685E] outline-none focus:border-[rgba(212,175,106,0.5)]"
             />
             <input
               type="url"
               value={extUrlInput}
               onChange={(e) => setExtUrlInput(e.target.value)}
               placeholder="https://your-worker.username.workers.dev"
-              className="min-h-[42px] w-full rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3 py-2 text-sm text-[#F4F1EA] placeholder:text-[#6D685E] outline-none focus:border-[rgba(212,175,106,0.5)]"
+              className="min-h-[42px] w-full rounded-full border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3 py-2 text-sm text-[#F4F1EA] placeholder:text-[#6D685E] outline-none focus:border-[rgba(212,175,106,0.5)]"
             />
           </div>
 
@@ -923,7 +923,7 @@ export function SettingsView() {
             <button
               type="submit"
               disabled={!inTauri || !extUrlInput.trim() || busy}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-40"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[#D4AF6A] px-4 py-2 text-xs font-semibold text-[#14110A] transition-colors hover:bg-[#E0BD7C] disabled:opacity-40"
             >
               <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
               <span>Add</span>
@@ -933,7 +933,7 @@ export function SettingsView() {
               type="button"
               disabled={!inTauri || !extUrlInput.trim() || extTesting}
               onClick={() => void handleTestInputServer()}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[8px] border border-[rgba(244,241,234,0.1)] bg-[#1C1B18] px-4 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:opacity-40"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[rgba(244,241,234,0.1)] bg-[#1C1B18] px-4 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:opacity-40"
             >
               {extTesting && (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.5} />
@@ -945,7 +945,7 @@ export function SettingsView() {
 
         {extTestResult && (
           <div
-            className={`rounded-[8px] border px-3.5 py-2.5 text-xs ${
+            className={`rounded-full border px-3.5 py-2.5 text-xs ${
               extTestResult.ok
                 ? 'border-[rgba(127,182,133,0.35)] bg-[rgba(127,182,133,0.08)] text-[#F4F1EA]'
                 : 'border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.08)] text-[#D96B6B]'
@@ -968,7 +968,7 @@ export function SettingsView() {
             {extensionConfig.servers.map((server) => (
               <li
                 key={server.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2.5"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2.5"
               >
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-[#F4F1EA]">
@@ -1010,7 +1010,7 @@ export function SettingsView() {
       </section>
 
       {/* 3. Android & System Tools */}
-      <section className="space-y-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
+      <section className="space-y-4 rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Sliders className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
@@ -1026,7 +1026,7 @@ export function SettingsView() {
         </div>
 
         <div className={`grid gap-3 ${isAndroid ? 'sm:grid-cols-2' : ''}`}>
-          <div className="flex flex-col justify-between gap-3 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3.5">
+          <div className="flex flex-col justify-between gap-3 rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3.5">
             <div>
               <p className="text-sm font-medium text-[#F4F1EA]">
                 {isAndroid ? 'System equalizer' : 'Desktop equalizer'}
@@ -1047,7 +1047,7 @@ export function SettingsView() {
                   setEqOpen(true);
                 }
               }}
-              className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-3.5 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-full border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-3.5 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Sliders className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
               <span>{isAndroid ? 'Open system equalizer' : 'Open equalizer'}</span>
@@ -1055,7 +1055,7 @@ export function SettingsView() {
           </div>
 
           {!isAndroid && (
-            <div className="rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5">
+            <div className="rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5">
               <ToggleRow
                 label="Close to system tray"
                 description="Keep Vesper playing in the background tray when closing the window. Use the tray menu to quit."
@@ -1066,7 +1066,7 @@ export function SettingsView() {
           )}
 
           {isAndroid && (
-            <div className="flex flex-col justify-between gap-3 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3.5">
+            <div className="flex flex-col justify-between gap-3 rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3.5">
               <div>
                 <p className="text-sm font-medium text-[#F4F1EA]">
                   Battery optimization
@@ -1079,7 +1079,7 @@ export function SettingsView() {
                 type="button"
                 disabled={!inTauri || busy}
                 onClick={() => void openBatteryOptimization()}
-                className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-3.5 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-full border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-3.5 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <BatteryCharging className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
                 <span>Disable battery optimization</span>
@@ -1088,7 +1088,7 @@ export function SettingsView() {
           )}
         </div>
 
-        <div className="flex flex-col justify-between gap-3 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3.5 sm:flex-row sm:items-center">
+        <div className="flex flex-col justify-between gap-3 rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3.5 sm:flex-row sm:items-center">
           <div className="min-w-0">
             <p className="text-sm font-medium text-[#F4F1EA]">
               yt-dlp fallback engine
@@ -1108,7 +1108,7 @@ export function SettingsView() {
             type="button"
             disabled={!inTauri || busy}
             onClick={() => void updateYtDlp()}
-            className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-4 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-full border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-4 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:cursor-not-allowed disabled:opacity-45"
           >
             <RefreshCw
               className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`}
@@ -1120,7 +1120,7 @@ export function SettingsView() {
       </section>
 
       {/* 4. YouTube Music Account */}
-      <section className="space-y-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
+      <section className="space-y-4 rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <KeyRound className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
@@ -1150,7 +1150,7 @@ export function SettingsView() {
               type="button"
               disabled={!inTauri || busy}
               onClick={() => void handleSignIn()}
-              className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-45"
+              className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-full bg-[#D4AF6A] px-4 py-2 text-xs font-semibold text-[#14110A] transition-colors hover:bg-[#E0BD7C] disabled:opacity-45"
             >
               <LogIn className="h-4 w-4" strokeWidth={1.5} />
               <span>Sign in to YouTube Music</span>
@@ -1160,7 +1160,7 @@ export function SettingsView() {
               <button
                 type="button"
                 onClick={() => setActiveTab('library')}
-                className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA]"
+                className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-full bg-[#D4AF6A] px-4 py-2 text-xs font-semibold text-[#14110A] transition-colors hover:bg-[#E0BD7C]"
               >
                 <ListMusic className="h-4 w-4" strokeWidth={1.5} />
                 <span>Browse YouTube playlists</span>
@@ -1169,7 +1169,7 @@ export function SettingsView() {
                 type="button"
                 disabled={!inTauri || busy}
                 onClick={() => void handleClearCookie()}
-                className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-[8px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-2 text-xs font-medium text-[#D96B6B] transition-colors hover:bg-[rgba(217,107,107,0.18)] disabled:opacity-40"
+                className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-full border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-2 text-xs font-medium text-[#D96B6B] transition-colors hover:bg-[rgba(217,107,107,0.18)] disabled:opacity-40"
               >
                 <LogOut className="h-4 w-4" strokeWidth={1.5} />
                 <span>Sign out</span>
@@ -1192,7 +1192,7 @@ export function SettingsView() {
                 value={cookieInput}
                 onChange={(e) => setCookieInput(e.target.value)}
                 placeholder="Paste YouTube Music Cookie header"
-                className="min-h-[42px] w-full rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] py-2 pl-3.5 pr-11 text-sm text-[#F4F1EA] placeholder:text-[#6D685E] outline-none focus:border-[rgba(212,175,106,0.5)]"
+                className="min-h-[42px] w-full rounded-full border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] py-2 pl-3.5 pr-11 text-sm text-[#F4F1EA] placeholder:text-[#6D685E] outline-none focus:border-[rgba(212,175,106,0.5)]"
               />
               <button
                 type="button"
@@ -1211,7 +1211,7 @@ export function SettingsView() {
             <button
               type="submit"
               disabled={!inTauri || !cookieInput.trim() || busy}
-              className="min-h-[42px] rounded-[8px] border border-[rgba(244,241,234,0.1)] bg-[#1C1B18] px-4 py-2 text-xs font-semibold text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:opacity-40"
+              className="min-h-[42px] rounded-full border border-[rgba(244,241,234,0.1)] bg-[#1C1B18] px-4 py-2 text-xs font-semibold text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:opacity-40"
             >
               Save cookie
             </button>
@@ -1221,7 +1221,7 @@ export function SettingsView() {
                 type="button"
                 disabled={!inTauri || busy}
                 onClick={() => void handleClearCookie()}
-                className="min-h-[42px] rounded-[8px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-2 text-xs font-medium text-[#D96B6B] transition-colors hover:bg-[rgba(217,107,107,0.18)] disabled:opacity-40"
+                className="min-h-[42px] rounded-full border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-2 text-xs font-medium text-[#D96B6B] transition-colors hover:bg-[rgba(217,107,107,0.18)] disabled:opacity-40"
               >
                 Clear cookie
               </button>
@@ -1231,10 +1231,10 @@ export function SettingsView() {
       </section>
 
       {/* 5. Cloud Sync (Private GitHub Gist) */}
-      <section className="space-y-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
+      <section className="space-y-4 rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] text-[#D4AF6A]">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] text-[#D4AF6A]">
               <Cloud className="h-5 w-5" strokeWidth={1.5} />
             </div>
             <div>
@@ -1262,7 +1262,7 @@ export function SettingsView() {
 
         {syncStatus.configured ? (
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2.5 text-xs tabular-nums text-[#A09A8E]">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-full border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2.5 text-xs tabular-nums text-[#A09A8E]">
               <span>
                 {syncStatus.syncedPlaylistsCount} playlists ·{' '}
                 {syncStatus.syncedDownloadsCount} synced downloads
@@ -1276,7 +1276,7 @@ export function SettingsView() {
             </div>
 
             <div className="grid gap-2.5 sm:grid-cols-2">
-              <label className="flex cursor-pointer items-center justify-between rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2.5 text-xs text-[#F4F1EA]">
+              <label className="flex cursor-pointer items-center justify-between rounded-full border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2.5 text-xs text-[#F4F1EA]">
                 <span>Auto-download synced tracks</span>
                 <input
                   type="checkbox"
@@ -1291,7 +1291,7 @@ export function SettingsView() {
                 />
               </label>
 
-              <label className="flex cursor-pointer items-center justify-between rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2.5 text-xs text-[#F4F1EA]">
+              <label className="flex cursor-pointer items-center justify-between rounded-full border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2.5 text-xs text-[#F4F1EA]">
                 <span>Download over Wi-Fi only</span>
                 <input
                   type="checkbox"
@@ -1320,7 +1320,7 @@ export function SettingsView() {
                     );
                   }
                 }}
-                className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-45"
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-full bg-[#D4AF6A] px-4 py-2 text-xs font-semibold text-[#14110A] transition-colors hover:bg-[#E0BD7C] disabled:opacity-45"
               >
                 {syncing ? (
                   <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} />
@@ -1334,7 +1334,7 @@ export function SettingsView() {
                 type="button"
                 disabled={!inTauri || syncing}
                 onClick={() => void disconnectSync()}
-                className="min-h-[40px] rounded-[8px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-2 text-xs font-medium text-[#D96B6B] transition-colors hover:bg-[rgba(217,107,107,0.18)] disabled:opacity-45"
+                className="min-h-[40px] rounded-full border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-2 text-xs font-medium text-[#D96B6B] transition-colors hover:bg-[rgba(217,107,107,0.18)] disabled:opacity-45"
               >
                 Disconnect
               </button>
@@ -1374,7 +1374,7 @@ export function SettingsView() {
                     }
                     window.open(githubTokenUrl, '_blank', 'noopener,noreferrer');
                   }}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[8px] border border-[rgba(212,175,106,0.36)] bg-[#1C1B18] px-3 py-1.5 text-xs font-medium text-[#D4AF6A] transition-colors hover:bg-[#24221E]"
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[rgba(212,175,106,0.36)] bg-[#1C1B18] px-3 py-1.5 text-xs font-medium text-[#D4AF6A] transition-colors hover:bg-[#24221E]"
                 >
                   <span>Open GitHub token page</span>
                   <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.5} />
@@ -1390,7 +1390,7 @@ export function SettingsView() {
                       .then(() => showToast('GitHub token URL copied'))
                       .catch(() => {});
                   }}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3 py-1.5 text-xs font-medium text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3 py-1.5 text-xs font-medium text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
                 >
                   <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
                   <span>Copy link</span>
@@ -1408,7 +1408,7 @@ export function SettingsView() {
                   value={syncTokenInput}
                   onChange={(e) => setSyncTokenInput(e.target.value)}
                   placeholder="Paste GitHub Personal Access Token (ghp_...)"
-                  className="min-h-[42px] w-full rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] py-2 pl-3.5 pr-11 text-sm text-[#F4F1EA] placeholder:text-[#6D685E] outline-none focus:border-[rgba(212,175,106,0.5)]"
+                  className="min-h-[42px] w-full rounded-full border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] py-2 pl-3.5 pr-11 text-sm text-[#F4F1EA] placeholder:text-[#6D685E] outline-none focus:border-[rgba(212,175,106,0.5)]"
                 />
                 <button
                   type="button"
@@ -1427,7 +1427,7 @@ export function SettingsView() {
               <button
                 type="submit"
                 disabled={!inTauri || !syncTokenInput.trim() || syncing}
-                className="min-h-[42px] rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-40"
+                className="min-h-[42px] rounded-full bg-[#D4AF6A] px-4 py-2 text-xs font-semibold text-[#14110A] transition-colors hover:bg-[#E0BD7C] disabled:opacity-40"
               >
                 {syncing ? 'Connecting' : 'Connect & sync'}
               </button>
@@ -1437,10 +1437,10 @@ export function SettingsView() {
       </section>
 
       {/* 6. Storage & Cache */}
-      <section className="space-y-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
+      <section className="space-y-4 rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] text-[#D4AF6A]">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] text-[#D4AF6A]">
               <HardDrive className="h-5 w-5" strokeWidth={1.5} />
             </div>
             <div>
@@ -1470,14 +1470,14 @@ export function SettingsView() {
                     void clearAllDownloads();
                     setConfirmClearStorage(false);
                   }}
-                  className="min-h-[40px] rounded-[8px] bg-[#D96B6B] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:opacity-90"
+                  className="min-h-[40px] rounded-full bg-[#D96B6B] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:opacity-90"
                 >
                   Confirm delete all
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmClearStorage(false)}
-                  className="min-h-[40px] rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-3.5 py-2 text-xs text-[#F4F1EA]"
+                  className="min-h-[40px] rounded-full border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-3.5 py-2 text-xs text-[#F4F1EA]"
                 >
                   Cancel
                 </button>
@@ -1490,7 +1490,7 @@ export function SettingsView() {
                   storageStats.downloadedTracks === 0
                 }
                 onClick={() => setConfirmClearStorage(true)}
-                className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-2 text-xs font-medium text-[#D96B6B] transition-colors hover:bg-[rgba(217,107,107,0.18)] disabled:opacity-40"
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-2 text-xs font-medium text-[#D96B6B] transition-colors hover:bg-[rgba(217,107,107,0.18)] disabled:opacity-40"
               >
                 <Trash2 className="h-4 w-4" strokeWidth={1.5} />
                 <span>Clear all downloads</span>
@@ -1510,7 +1510,7 @@ export function SettingsView() {
           }}
           className="grid gap-3 border-t border-[rgba(244,241,234,0.08)] pt-4 sm:grid-cols-2"
         >
-          <div className="space-y-2 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3.5">
+          <div className="space-y-2 rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3.5">
             <div className="flex items-center justify-between gap-2">
               <label
                 htmlFor="song-cache-limit"
@@ -1530,7 +1530,7 @@ export function SettingsView() {
                 max={10240}
                 value={songLimitInput}
                 onChange={(e) => setSongLimitInput(e.target.value)}
-                className="min-h-[38px] w-full rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 py-1.5 text-xs tabular-nums text-[#F4F1EA] outline-none focus:border-[rgba(212,175,106,0.5)]"
+                className="min-h-[38px] w-full rounded-full border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 py-1.5 text-xs tabular-nums text-[#F4F1EA] outline-none focus:border-[rgba(212,175,106,0.5)]"
               />
               <button
                 type="button"
@@ -1540,14 +1540,14 @@ export function SettingsView() {
                     showToast('Song cache cleared'),
                   )
                 }
-                className="min-h-[38px] shrink-0 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-3 py-1.5 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:opacity-40"
+                className="min-h-[38px] shrink-0 rounded-full border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-3 py-1.5 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:opacity-40"
               >
                 Clear song cache
               </button>
             </div>
           </div>
 
-          <div className="space-y-2 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3.5">
+          <div className="space-y-2 rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3.5">
             <div className="flex items-center justify-between gap-2">
               <label
                 htmlFor="image-cache-limit"
@@ -1569,7 +1569,7 @@ export function SettingsView() {
                 max={2048}
                 value={imageLimitInput}
                 onChange={(e) => setImageLimitInput(e.target.value)}
-                className="min-h-[38px] w-full rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 py-1.5 text-xs tabular-nums text-[#F4F1EA] outline-none focus:border-[rgba(212,175,106,0.5)]"
+                className="min-h-[38px] w-full rounded-full border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 py-1.5 text-xs tabular-nums text-[#F4F1EA] outline-none focus:border-[rgba(212,175,106,0.5)]"
               />
               <button
                 type="button"
@@ -1578,7 +1578,7 @@ export function SettingsView() {
                     .then(() => queryClient.invalidateQueries())
                     .then(() => showToast('Image cache cleared'))
                 }
-                className="min-h-[38px] shrink-0 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-3 py-1.5 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E]"
+                className="min-h-[38px] shrink-0 rounded-full border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-3 py-1.5 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E]"
               >
                 Clear image cache
               </button>
@@ -1588,7 +1588,7 @@ export function SettingsView() {
           <div className="flex justify-end sm:col-span-2">
             <button
               type="submit"
-              className="min-h-[38px] rounded-[8px] bg-[#F4F1EA] px-4 py-1.5 text-xs font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA]"
+              className="min-h-[38px] rounded-full bg-[#D4AF6A] px-4 py-1.5 text-xs font-semibold text-[#14110A] transition-colors hover:bg-[#E0BD7C]"
             >
               Save cache limits
             </button>
@@ -1597,7 +1597,7 @@ export function SettingsView() {
       </section>
 
       {/* Content & Discovery Filters */}
-      <section className="space-y-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
+      <section className="space-y-4 rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
         <div className="flex items-center gap-2">
           <Filter className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
           <h2 className="text-base font-semibold text-[#F4F1EA]">
@@ -1632,7 +1632,7 @@ export function SettingsView() {
               Blocked artists ({blockedArtists.length})
             </p>
             {blockedArtists.length === 0 ? (
-              <p className="rounded-[8px] border border-dashed border-[rgba(244,241,234,0.1)] bg-[#0E0D0B] px-3 py-3 text-xs text-[#6D685E]">
+              <p className="rounded-[var(--r-row)] border border-dashed border-[rgba(244,241,234,0.1)] bg-[#0E0D0B] px-3 py-3 text-xs text-[#6D685E]">
                 No blocked artists. Use the track menu to block an artist.
               </p>
             ) : (
@@ -1662,7 +1662,7 @@ export function SettingsView() {
               Disliked songs ({dislikedTracks.length})
             </p>
             {dislikedTracks.length === 0 ? (
-              <p className="rounded-[8px] border border-dashed border-[rgba(244,241,234,0.1)] bg-[#0E0D0B] px-3 py-3 text-xs text-[#6D685E]">
+              <p className="rounded-[var(--r-row)] border border-dashed border-[rgba(244,241,234,0.1)] bg-[#0E0D0B] px-3 py-3 text-xs text-[#6D685E]">
                 No disliked tracks. Use the track menu to dislike a song.
               </p>
             ) : (
@@ -1712,7 +1712,7 @@ export function SettingsView() {
 
       {/* Discord Rich Presence (Desktop) */}
       {!isAndroid && (
-        <section className="space-y-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
+        <section className="space-y-4 rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
           <div className="flex items-center gap-2">
             <MessageSquare className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
             <h2 className="text-base font-semibold text-[#F4F1EA]">
@@ -1752,11 +1752,11 @@ export function SettingsView() {
                   value={discordAppIdInput}
                   onChange={(e) => setDiscordAppIdInput(e.target.value)}
                   placeholder="Default: 1579132044141662360 (leave blank for built-in Vesper)"
-                  className="min-h-[40px] flex-1 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2 font-mono text-xs text-[#F4F1EA] placeholder:text-[#6D685E] outline-none focus:border-[rgba(212,175,106,0.5)]"
+                  className="min-h-[40px] flex-1 rounded-full border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2 font-mono text-xs text-[#F4F1EA] placeholder:text-[#6D685E] outline-none focus:border-[rgba(212,175,106,0.5)]"
                 />
                 <button
                   type="submit"
-                  className="min-h-[40px] shrink-0 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-4 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E]"
+                  className="min-h-[40px] shrink-0 rounded-full border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-4 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E]"
                 >
                   Save ID
                 </button>
@@ -1771,10 +1771,10 @@ export function SettingsView() {
       {isAndroid && <RemotePhoneSection />}
 
       {/* 7. Library Backup & Restore (JSON) */}
-      <section className="space-y-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
+      <section className="space-y-4 rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] text-[#D4AF6A]">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] text-[#D4AF6A]">
               {offlineMode ? (
                 <WifiOff className="h-5 w-5" strokeWidth={1.5} />
               ) : (
@@ -1796,7 +1796,7 @@ export function SettingsView() {
               type="button"
               disabled={!inTauri || backupBusy || importingFolder}
               onClick={() => void handleImportAudioFolder()}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(212,175,106,0.36)] bg-[#1C1B18] px-3.5 py-2 text-xs font-medium text-[#D4AF6A] transition-colors hover:bg-[#24221E] disabled:opacity-40"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-[rgba(212,175,106,0.36)] bg-[#1C1B18] px-3.5 py-2 text-xs font-medium text-[#D4AF6A] transition-colors hover:bg-[#24221E] disabled:opacity-40"
             >
               <FolderPlus className="h-4 w-4" strokeWidth={1.5} />
               <span>
@@ -1807,7 +1807,7 @@ export function SettingsView() {
               type="button"
               disabled={!inTauri || backupBusy}
               onClick={() => void handleExportBackup()}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-40"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-full bg-[#D4AF6A] px-4 py-2 text-xs font-semibold text-[#14110A] transition-colors hover:bg-[#E0BD7C] disabled:opacity-40"
             >
               <Download className="h-4 w-4" strokeWidth={1.5} />
               <span>Export JSON</span>
@@ -1824,7 +1824,7 @@ export function SettingsView() {
               type="button"
               disabled={!inTauri || backupBusy}
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18] disabled:opacity-40"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18] disabled:opacity-40"
             >
               <Upload className="h-4 w-4" strokeWidth={1.5} />
               <span>Import file</span>
@@ -1833,7 +1833,7 @@ export function SettingsView() {
             <button
               type="button"
               onClick={() => setShowImportPaste((prev) => !prev)}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2 text-xs font-medium text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2 text-xs font-medium text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
             >
               <span>{showImportPaste ? 'Hide paste' : 'Paste JSON'}</span>
             </button>
@@ -1841,7 +1841,7 @@ export function SettingsView() {
         </div>
 
         {showImportPaste && (
-          <div className="space-y-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3">
+          <div className="space-y-2 rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3">
             <textarea
               value={importJsonInput}
               onChange={(e) => setImportJsonInput(e.target.value)}
@@ -1854,7 +1854,7 @@ export function SettingsView() {
                 type="button"
                 disabled={!inTauri || backupBusy || !importJsonInput.trim()}
                 onClick={() => void runImportBackup(importJsonInput)}
-                className="min-h-[38px] rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-40"
+                className="min-h-[38px] rounded-full bg-[#D4AF6A] px-4 py-2 text-xs font-semibold text-[#14110A] transition-colors hover:bg-[#E0BD7C] disabled:opacity-40"
               >
                 Import pasted backup
               </button>
@@ -1863,7 +1863,7 @@ export function SettingsView() {
         )}
 
         {backupJsonPreview && (
-          <div className="space-y-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3">
+          <div className="space-y-2 rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-[#A09A8E]">
                 Exported backup JSON (copied to clipboard)
@@ -1888,10 +1888,10 @@ export function SettingsView() {
       </section>
 
       {/* 8. App Updates */}
-      <section className="space-y-3 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
+      <section className="space-y-3 rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] text-[#D4AF6A]">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] text-[#D4AF6A]">
               <ArrowUpCircle className="h-5 w-5" strokeWidth={1.5} />
             </div>
             <div>
@@ -1911,7 +1911,7 @@ export function SettingsView() {
               type="button"
               disabled={!inTauri || updateChecking || updateInstalling}
               onClick={() => void checkForUpdates(false)}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18] disabled:opacity-45"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3.5 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18] disabled:opacity-45"
             >
               {updateChecking ? (
                 <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} />
@@ -1928,7 +1928,7 @@ export function SettingsView() {
                 type="button"
                 disabled={!inTauri || updateInstalling}
                 onClick={() => void installUpdate()}
-                className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-45"
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-full bg-[#D4AF6A] px-4 py-2 text-xs font-semibold text-[#14110A] transition-colors hover:bg-[#E0BD7C] disabled:opacity-45"
               >
                 {updateInstalling ? (
                   <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} />
@@ -1946,14 +1946,14 @@ export function SettingsView() {
         </div>
 
         {updateInfo?.available && updateInfo.notes && (
-          <div className="whitespace-pre-wrap rounded-[8px] border border-[rgba(212,175,106,0.28)] bg-[#0E0D0B] p-3 text-xs text-[#A09A8E]">
+          <div className="whitespace-pre-wrap rounded-[var(--r-row)] border border-[rgba(212,175,106,0.28)] bg-[#0E0D0B] p-3 text-xs text-[#A09A8E]">
             {updateInfo.notes}
           </div>
         )}
       </section>
 
       {/* 9. Embedded Plugins Manager */}
-      <section className="rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210]">
+      <section className="rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210]">
         <PluginsView />
       </section>
 

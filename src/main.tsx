@@ -31,6 +31,13 @@ async function mount() {
       return;
     }
   }
+  // Dev-only fixture host for the local app (`?localMock=1`): fakes the Tauri bridge. Stripped from production.
+  if (import.meta.env.DEV) {
+    const { localMockRequested, installLocalMock } = await import('./dev/localMock');
+    if (localMockRequested()) {
+      installLocalMock();
+    }
+  }
   root.render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>

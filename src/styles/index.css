@@ -508,6 +508,20 @@ html[data-np-open="1"] .art-glow:not(.np-glow) {
   animation: vesper-sheet-up var(--dur-slow) var(--ease-vesper) backwards;
 }
 
+/* Desktop: Now Playing docks as a side panel and slides in from the right. */
+@keyframes vesper-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
+
+@media (min-width: 768px) {
+  .np-sheet.np-dock {
+    animation-name: vesper-panel-in;
+  }
+}
+
 /* Default: honor the OS setting. "Off" in Appearance opts out of this block. */
 @media (prefers-reduced-motion: reduce) {
   html:not([data-reduce-motion="off"]) *,

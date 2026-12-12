@@ -178,7 +178,7 @@ export function PluginImportDialog({ plugin, onClose }: { plugin: PluginInfo; on
       aria-label={`Import with ${manifest.name}`}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
     >
-      <div className="max-h-[85vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-[12px] border border-[rgba(244,241,234,0.12)] bg-[#0E0D0B] p-5">
+      <div className="max-h-[85vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-[var(--r-card)] border border-[rgba(244,241,234,0.12)] bg-[#0E0D0B] p-5">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-[#F4F1EA]">Import with {manifest.name}</h3>
@@ -193,7 +193,7 @@ export function PluginImportDialog({ plugin, onClose }: { plugin: PluginInfo; on
         </div>
 
         {error && (
-          <p role="alert" className="rounded-[8px] border border-[rgba(220,90,90,0.4)] bg-[rgba(220,90,90,0.08)] p-2 text-xs text-[#E8A0A0]">
+          <p role="alert" className="rounded-[var(--r-row)] border border-[rgba(220,90,90,0.4)] bg-[rgba(220,90,90,0.08)] p-2 text-xs text-[#E8A0A0]">
             {error}
           </p>
         )}
@@ -294,7 +294,7 @@ export function PluginImportDialog({ plugin, onClose }: { plugin: PluginInfo; on
           <div className="space-y-3" aria-live="polite">
             <p className="text-xs font-medium text-[#F4F1EA]">Import finished</p>
             {summary.sources.map((s) => (
-              <div key={s.sourceId} className="space-y-1 rounded-[8px] border border-[rgba(244,241,234,0.08)] p-3 text-xs">
+              <div key={s.sourceId} className="space-y-1 rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] p-3 text-xs">
                 <p className="font-medium text-[#F4F1EA]">{s.name}</p>
                 {s.error ? (
                   <p className="text-[#E8A0A0]">Failed: {s.error}</p>

@@ -11,7 +11,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { RemoteArt } from './RemoteArt';
 import { RemoteLyrics } from './RemoteLyrics';
 import { RemoteTrackActions } from './RemoteTrackActions';
@@ -19,15 +19,9 @@ import { Waveform } from '../shared/Waveform';
 import { ActionSheet, sheetAction } from '../shared/ActionSheet';
 import { useLivePositionMs } from './useRemoteLive';
 import { pulse } from '../../utils/pulse';
-import {
-  applySeekDelta,
-  classifyArtSwipe,
-  doubleTapSeekDelta,
-  formatRemainingMs,
-  isDoubleTap,
-  SEEK_STEP_MS,
-  type TapPoint,
-} from '../shared/uiMath';
+import { applySeekDelta, formatRemainingMs } from '../shared/uiMath';
+import { AmbientGlow } from '../shared/AmbientGlow';
+import { ArtGestures } from '../shared/ArtGestures';
 import { useNavigationStore } from '../../stores/useNavigationStore';
 import { useRemoteControlStore } from '../../stores/useRemoteControlStore';
 import type { RepeatMode } from '../../types';
@@ -78,21 +72,10 @@ export function RemoteNowPlaying() {
   const [showVolume, setShowVolume] = useState(false);
   const [menu, setMenu] = useState(false);
   const [scrub, setScrub] = useState<number | null>(null);
-  const [flash, setFlash] = useState<{ key: number; text: string; side: 'left' | 'right' } | null>(null);
-  const [dragX, setDragX] = useState(0);
 
   const livePosition = useLivePositionMs(snapshot);
   const track = snapshot?.playback.currentTrack;
   const ambient = useAmbientRgb(track?.id);
-
-  const gesture = useRef<{ x: number; y: number; id: number; moved: boolean } | null>(null);
-  const lastTap = useRef<TapPoint | null>(null);
-  const flashKey = useRef(0);
-  useEffect(() => {
-    if (!flash) return;
-    const t = setTimeout(() => setFlash(null), 700);
-    return () => clearTimeout(t);
-  }, [flash]);
 
   if (!snapshot) {
     return (
@@ -115,54 +98,12 @@ export function RemoteNowPlaying() {
   const side =
     'press relative flex h-11 w-11 items-center justify-center rounded-full active:bg-[#1C1B18]';
 
-  const artPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    const g = gesture.current;
-    gesture.current = null;
-    setDragX(0);
-    if (!g || g.id !== e.pointerId) return;
-    const dx = e.clientX - g.x;
-    const dy = e.clientY - g.y;
-    const swipe = classifyArtSwipe(dx, dy);
-    if (swipe) {
-      lastTap.current = null;
-      pulse('skip');
-      void (swipe === 'next' ? next() : prev());
-      return;
-    }
-    if (Math.abs(dx) > 10 || Math.abs(dy) > 10) return;
-    const tap: TapPoint = { t: Date.now(), x: e.clientX, y: e.clientY };
-    if (isDoubleTap(lastTap.current, tap)) {
-      lastTap.current = null;
-      const rect = e.currentTarget.getBoundingClientRect();
-      const delta = doubleTapSeekDelta(e.clientX, rect.left, rect.width);
-      if (durationMs > 0) {
-        pulse('tap');
-        void seek(applySeekDelta(livePosition, delta, durationMs));
-        flashKey.current += 1;
-        setFlash({
-          key: flashKey.current,
-          text: `${delta < 0 ? '-' : '+'}${SEEK_STEP_MS / 1000}s`,
-          side: delta < 0 ? 'left' : 'right',
-        });
-      }
-    } else {
-      lastTap.current = tap;
-    }
-  };
-
   return (
     <div
       className="relative isolate mx-auto flex h-full min-h-0 w-full max-w-md flex-col gap-2 px-5 pb-2 pt-1"
       style={ambient ? ({ '--art-ambient-rgb': ambient } as React.CSSProperties) : undefined}
     >
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-[-30%] top-[-10%] -z-10 h-[62%] opacity-80"
-        style={{
-          background: 'radial-gradient(55% 60% at 50% 30%, rgba(var(--art-ambient-rgb), 1), transparent 72%)',
-          transition: 'opacity var(--dur-slow) var(--ease-vesper)',
-        }}
-      />
+      <AmbientGlow />
 
       <div className="flex shrink-0 items-center justify-between">
         <button
@@ -202,53 +143,20 @@ export function RemoteNowPlaying() {
           <RemoteLyrics trackId={track?.id} positionMs={positionMs} load={getLyrics} />
         </div>
       ) : (
-        <div className="flex min-h-24 flex-1 items-center justify-center [container-type:size]">
-          <div
-            data-testid="remote-art-gestures"
-            className="relative aspect-square w-[min(100cqw,100cqh)] shrink-0"
-            style={{
-              touchAction: 'pan-y',
-              transform: `translateX(${dragX}px)`,
-              transition: gesture.current ? 'none' : 'transform var(--dur-base) var(--ease-vesper)',
-            }}
-            onPointerDown={(e) => {
-              gesture.current = { x: e.clientX, y: e.clientY, id: e.pointerId, moved: false };
-            }}
-            onPointerMove={(e) => {
-              const g = gesture.current;
-              if (!g || g.id !== e.pointerId) return;
-              const dx = e.clientX - g.x;
-              if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(e.clientY - g.y)) {
-                g.moved = true;
-                setDragX(Math.max(-80, Math.min(80, dx * 0.45)));
-              }
-            }}
-            onPointerUp={artPointerUp}
-            onPointerCancel={() => {
-              gesture.current = null;
-              setDragX(0);
-            }}
-          >
-            <RemoteArt
-              kind="current"
-              id={track?.id}
-              alt={track?.title ?? ''}
-              className="h-full w-full rounded-[24px] bg-[#131210] shadow-[0_30px_60px_-18px_rgba(var(--art-ambient-rgb),0.9)]"
-              iconClassName="h-12 w-12"
-            />
-            {flash && (
-              <span
-                key={flash.key}
-                aria-live="polite"
-                className={`rise pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-full bg-black/60 px-3 py-1.5 text-sm font-semibold text-[#F4F1EA] ${
-                  flash.side === 'left' ? 'left-4' : 'right-4'
-                }`}
-              >
-                {flash.text}
-              </span>
-            )}
-          </div>
-        </div>
+        <ArtGestures
+          onPrev={() => void prev()}
+          onNext={() => void next()}
+          canSeek={durationMs > 0}
+          onSeekBy={(delta) => void seek(applySeekDelta(livePosition, delta, durationMs))}
+        >
+          <RemoteArt
+            kind="current"
+            id={track?.id}
+            alt={track?.title ?? ''}
+            className="h-full w-full rounded-[24px] bg-[#131210] shadow-[0_30px_60px_-18px_rgba(var(--art-ambient-rgb),0.9)]"
+            iconClassName="h-12 w-12"
+          />
+        </ArtGestures>
       )}
 
       <div className="relative min-w-0 shrink-0 px-1">

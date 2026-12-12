@@ -36,7 +36,7 @@ export function RemoteControlSection() {
   const running = status?.running ?? false;
 
   return (
-    <section className="space-y-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
+    <section className="space-y-4 rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
       <div className="flex items-center gap-2">
         <Smartphone className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
         <h2 className="text-base font-semibold text-[#F4F1EA]">Remote Control</h2>
@@ -105,7 +105,7 @@ export function RemoteControlSection() {
               type="button"
               disabled={!running}
               onClick={() => setPairOpen(true)}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(212,175,106,0.5)] bg-[#1C1B18] px-4 py-2 text-xs font-medium text-[#D4AF6A] transition-colors hover:bg-[#24221E] disabled:opacity-40"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-[rgba(212,175,106,0.5)] bg-[#1C1B18] px-4 py-2 text-xs font-medium text-[#D4AF6A] transition-colors hover:bg-[#24221E] disabled:opacity-40"
             >
               {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               Pair new phone
@@ -123,7 +123,7 @@ export function RemoteControlSection() {
                 {devices.map((d) => (
                   <li
                     key={d.id}
-                    className="flex items-center justify-between gap-3 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3 py-2"
+                    className="flex items-center justify-between gap-3 rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3 py-2"
                   >
                     <div className="min-w-0">
                       <p className="truncate text-sm text-[#F4F1EA]">{d.name}</p>
@@ -135,7 +135,7 @@ export function RemoteControlSection() {
                       onClick={() =>
                         void revokeDevice(d.id).then(() => showToast(`Revoked ${d.name}`))
                       }
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#D96B6B]"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#D96B6B]"
                     >
                       <Trash2 className="h-4 w-4" strokeWidth={1.5} />
                     </button>

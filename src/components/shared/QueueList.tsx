@@ -32,6 +32,8 @@ export interface QueueListProps {
   /** Hide the big title + summary header (when embedded in another screen). */
   compact?: boolean;
   emptyText?: string;
+  /** Right-aligned controls in the header row (desktop shuffle, etc.). */
+  headerActions?: ReactNode;
 }
 
 interface Removed {
@@ -63,6 +65,7 @@ export function QueueList(props: QueueListProps) {
     onSave,
     compact,
     emptyText = 'The queue is empty.',
+    headerActions,
   } = props;
   const [removed, setRemoved] = useState<Removed | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -123,12 +126,15 @@ export function QueueList(props: QueueListProps) {
   return (
     <div className="relative px-3 pb-3 pt-2 md:px-0">
       {!compact && (
-        <header className="px-2 pt-1 md:px-0">
-          <h2 className="text-[26px] font-bold leading-tight tracking-tight text-[#F4F1EA] md:text-[32px]">Queue</h2>
-          <p className="mt-0.5 text-[13px] text-[#A09A8E]">
-            {summary.left} {summary.left === 1 ? 'track' : 'tracks'} left
-            {queue.length > 0 && <> · {formatRemainingLong(summary.remainingMs)}</>}
-          </p>
+        <header className="flex items-end justify-between gap-3 px-2 pt-1 md:px-0">
+          <div>
+            <h2 className="text-[26px] font-bold leading-tight tracking-tight text-[#F4F1EA] md:text-[32px]">Queue</h2>
+            <p className="mt-0.5 text-[13px] text-[#A09A8E]">
+              {summary.left} {summary.left === 1 ? 'track' : 'tracks'} left
+              {queue.length > 0 && <> · {formatRemainingLong(summary.remainingMs)}</>}
+            </p>
+          </div>
+          {headerActions}
         </header>
       )}
 

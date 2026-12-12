@@ -71,7 +71,7 @@ function HorizontalTrackStrip({
         return (
           <div
             key={`${track.pluginId}:${track.id}:${idx}`}
-            className={`group flex w-36 shrink-0 flex-col rounded-[8px] border p-2.5 transition-colors sm:w-40 ${
+            className={`group flex w-36 shrink-0 flex-col rounded-[var(--r-row)] border p-2.5 transition-colors sm:w-40 ${
               isActive
                 ? 'border-[rgba(212,175,106,0.36)] bg-[#1C1B18]'
                 : 'border-[rgba(244,241,234,0.08)] bg-[#131210] hover:border-[rgba(244,241,234,0.16)] hover:bg-[#1C1B18]'
@@ -92,7 +92,7 @@ function HorizontalTrackStrip({
               ) : (
                 <Music2 className="h-6 w-6 text-[#6D685E]" strokeWidth={1.5} />
               )}
-              <span className="absolute bottom-2 right-2 flex h-8 w-8 items-center justify-center rounded-full bg-[#F4F1EA] text-[#0A0A09] opacity-95 transition-colors group-hover:bg-[#EAE5DA]">
+              <span className="absolute bottom-2 right-2 flex h-8 w-8 items-center justify-center rounded-full bg-[#D4AF6A] text-[#14110A] opacity-95 transition-colors group-hover:bg-[#E0BD7C]">
                 <Play className="h-3.5 w-3.5 translate-x-0.5 fill-current" strokeWidth={1.5} />
               </span>
             </button>
@@ -263,7 +263,7 @@ export function HomeView() {
           <button
             type="button"
             onClick={() => setSelectedPlaylist(null)}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3.5 py-2 text-sm font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3.5 py-2 text-sm font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
           >
             <ArrowLeft className="h-4 w-4" strokeWidth={1.5} />
             <span>Back to Home</span>
@@ -275,7 +275,7 @@ export function HomeView() {
               type="button"
               disabled={tracks.length === 0}
               onClick={() => void play(tracks[0], tracks)}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-sm font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-40"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-full bg-[#D4AF6A] px-4 py-2 text-sm font-semibold text-[#14110A] transition-colors hover:bg-[#E0BD7C] disabled:opacity-40"
             >
               <Play className="h-4 w-4 fill-current" strokeWidth={1.5} />
               <span>Play all</span>
@@ -286,7 +286,7 @@ export function HomeView() {
               onClick={() =>
                 void downloadPlaylist(selectedPlaylist, tracks, downloadQuality)
               }
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-4 py-2 text-sm font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18] disabled:opacity-40"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-[rgba(244,241,234,0.08)] bg-[#131210] px-4 py-2 text-sm font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18] disabled:opacity-40"
             >
               <Download className="h-4 w-4" strokeWidth={1.5} />
               <span>Download playlist</span>
@@ -294,8 +294,8 @@ export function HomeView() {
           </div>
         </div>
 
-        <div className="flex items-center gap-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4">
-          <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]">
+        <div className="flex items-center gap-4 rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4">
+          <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]">
             {selectedPlaylist.artworkUrl ? (
               <Art
                 src={selectedPlaylist.artworkUrl}
@@ -320,11 +320,11 @@ export function HomeView() {
         {playlistTracksQuery.isLoading ? (
           <SkeletonRow count={6} />
         ) : playlistTracksQuery.isError ? (
-          <p className="rounded-[10px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-3 text-sm text-[#D96B6B]">
+          <p className="rounded-[var(--r-row)] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-3 text-sm text-[#D96B6B]">
             {(playlistTracksQuery.error as Error).message}
           </p>
         ) : (
-          <div className="rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2">
+          <div className="rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2">
             {tracks.map((track, idx) => (
               <TrackRow
                 key={`${track.pluginId}:${track.id}:${idx}`}
@@ -343,7 +343,7 @@ export function HomeView() {
     <PullToRefresh onRefresh={handleRefreshHome}>
       <div className="mx-auto max-w-6xl space-y-8 p-4 md:p-6">
         {offlineMode && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[rgba(212,163,89,0.35)] bg-[rgba(212,163,89,0.1)] px-4 py-3 text-xs text-[#F4F1EA]">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--r-row)] border border-[rgba(212,163,89,0.35)] bg-[rgba(212,163,89,0.1)] px-4 py-3 text-xs text-[#F4F1EA]">
             <div className="flex items-center gap-2">
               <WifiOff className="h-4 w-4 shrink-0 text-[#D4A359]" strokeWidth={1.5} />
               <span>
@@ -354,14 +354,14 @@ export function HomeView() {
               <button
                 type="button"
                 onClick={() => setActiveTab('library')}
-                className="rounded-[8px] border border-[rgba(244,241,234,0.1)] bg-[#131210] px-3 py-1.5 font-medium text-[#F4F1EA] hover:bg-[#1C1B18]"
+                className="rounded-full border border-[rgba(244,241,234,0.1)] bg-[#131210] px-3 py-1.5 font-medium text-[#F4F1EA] hover:bg-[#1C1B18]"
               >
                 Open Library
               </button>
               <button
                 type="button"
                 onClick={() => void setOfflineMode(false)}
-                className="rounded-[8px] bg-[#F4F1EA] px-3 py-1.5 font-semibold text-[#0A0A09] hover:bg-[#EAE5DA]"
+                className="rounded-full bg-[#D4AF6A] px-3 py-1.5 font-semibold text-[#14110A] hover:bg-[#E0BD7C]"
               >
                 Go online
               </button>
@@ -376,7 +376,7 @@ export function HomeView() {
               Continue listening
             </h2>
             <div
-              className={`relative isolate flex items-center justify-between gap-4 overflow-hidden rounded-[12px] border bg-[#131210] p-4 ${
+              className={`relative isolate flex items-center justify-between gap-4 overflow-hidden rounded-[var(--r-card)] border bg-[#131210] p-4 ${
                 isPlaying
                   ? 'border-[rgba(212,175,106,0.36)]'
                   : 'border-[rgba(244,241,234,0.08)]'
@@ -388,7 +388,7 @@ export function HomeView() {
                 onClick={openNowPlaying}
                 className="flex min-w-0 flex-1 items-center gap-4 text-left"
               >
-                <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] sm:h-20 sm:w-20">
+                <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] sm:h-20 sm:w-20">
                   {currentTrack.artworkUrl ? (
                     <Art
                       src={currentTrack.artworkUrl}
@@ -424,7 +424,7 @@ export function HomeView() {
                 type="button"
                 aria-label={isPlaying ? 'Pause playback' : 'Resume playback'}
                 onClick={() => void togglePlayPause()}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#F4F1EA] text-[#0A0A09] transition-colors hover:bg-[#EAE5DA]"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#D4AF6A] text-[#14110A] transition-colors hover:bg-[#E0BD7C]"
               >
                 {isPlaying ? (
                   <Pause className="h-5 w-5 fill-current" strokeWidth={1.5} />
@@ -486,14 +486,14 @@ export function HomeView() {
                 <button
                   type="button"
                   onClick={() => void play(recentTracks[0], recentTracks)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
                 >
                   <Play className="h-3.5 w-3.5 fill-current text-[#D4AF6A]" strokeWidth={1.5} />
                   <span>Play all</span>
                 </button>
               </div>
             </div>
-            <div className="grid grid-cols-1 gap-1.5 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-1.5 rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2 lg:grid-cols-2">
               {recentTracks.map((track, idx) => (
                 <TrackRow
                   key={`${track.pluginId}:${track.id}:${idx}`}
@@ -509,7 +509,7 @@ export function HomeView() {
 
         {/* Catalog Feed & Playlists */}
         {!activeCatalogPluginId ? (
-          <div className="rounded-[12px] border border-dashed border-[rgba(244,241,234,0.12)] bg-[#131210] p-8 text-center">
+          <div className="rounded-[var(--r-card)] border border-dashed border-[rgba(244,241,234,0.12)] bg-[#131210] p-8 text-center">
             <Music2 className="mx-auto mb-2 h-6 w-6 text-[#6D685E]" strokeWidth={1.5} />
             <p className="text-sm font-medium text-[#F4F1EA]">
               No catalog plugin enabled
@@ -520,7 +520,7 @@ export function HomeView() {
             <button
               type="button"
               onClick={() => setActiveTab('settings')}
-              className="mt-4 inline-flex min-h-[40px] items-center gap-2 rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-sm font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA]"
+              className="mt-4 inline-flex min-h-[40px] items-center gap-2 rounded-full bg-[#D4AF6A] px-4 py-2 text-sm font-semibold text-[#14110A] transition-colors hover:bg-[#E0BD7C]"
             >
               <Settings className="h-4 w-4" strokeWidth={1.5} />
               <span>Open settings</span>
@@ -573,7 +573,7 @@ export function HomeView() {
                 </div>
               </div>
             ) : feedQuery.isError ? (
-              <p className="rounded-[10px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-3 text-sm text-[#D96B6B]">
+              <p className="rounded-[var(--r-row)] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-3 text-sm text-[#D96B6B]">
                 {(feedQuery.error as Error).message}
               </p>
             ) : (feedQuery.data ?? []).length === 0 ? (

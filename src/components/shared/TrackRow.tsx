@@ -169,7 +169,7 @@ export const TrackRow = memo(function TrackRow({
       onTouchEnd={clearLongPress}
       onTouchCancel={clearLongPress}
       style={{ '--i': Math.min(index ?? 0, 12) } as CSSProperties}
-      className={`tr-row ${animateEntrance ? 'tr-row-enter' : ''} group flex items-center justify-between gap-2 rounded-[8px] border px-2 ${
+      className={`tr-row ${animateEntrance ? 'tr-row-enter' : ''} group flex items-center justify-between gap-2 rounded-[var(--r-row)] border px-2 ${
         compact ? 'py-1' : 'py-1.5'
       } ${
         selectionMode && isSelected
@@ -214,7 +214,7 @@ export const TrackRow = memo(function TrackRow({
               width: compact ? 'max(32px, calc(var(--row-h) - 16px))' : 'max(32px, calc(var(--row-h) - 12px))',
               height: compact ? 'max(32px, calc(var(--row-h) - 16px))' : 'max(32px, calc(var(--row-h) - 12px))',
             }}
-            className="relative flex shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]"
+            className="relative flex shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]"
           >
             {track.artworkUrl ? (
               <Art
@@ -271,7 +271,7 @@ export const TrackRow = memo(function TrackRow({
           aria-label={isLiked ? `Unlike ${track.title}` : `Like ${track.title}`}
           aria-pressed={isLiked}
           onClick={() => void toggleLike(track)}
-          className={`flex min-h-[40px] min-w-[36px] items-center justify-center rounded-[8px] transition-colors hover:bg-[#24221E] ${
+          className={`flex min-h-[40px] min-w-[36px] items-center justify-center rounded-full transition-colors hover:bg-[#24221E] ${
             isLiked ? 'text-[#D4AF6A]' : 'text-[#6D685E] hover:text-[#F4F1EA]'
           }`}
         >
@@ -298,7 +298,7 @@ export const TrackRow = memo(function TrackRow({
                 : 'Download track'
           }
           onClick={handleDownloadClick}
-          className={`flex min-h-[40px] min-w-[36px] items-center justify-center gap-1 rounded-[8px] px-1.5 transition-colors hover:bg-[#24221E] ${
+          className={`flex min-h-[40px] min-w-[36px] items-center justify-center gap-1 rounded-full px-1.5 transition-colors hover:bg-[#24221E] ${
             isCompleted
               ? 'text-[#7FB685]'
               : isDownloading
@@ -326,7 +326,7 @@ export const TrackRow = memo(function TrackRow({
             aria-label={`Move ${track.title} up`}
             disabled={disableMoveUp}
             onClick={onMoveUp}
-            className="flex min-h-[40px] min-w-[32px] items-center justify-center rounded-[8px] text-[#6D685E] transition-colors hover:bg-[#24221E] hover:text-[#F4F1EA] disabled:opacity-30"
+            className="flex min-h-[40px] min-w-[32px] items-center justify-center rounded-full text-[#6D685E] transition-colors hover:bg-[#24221E] hover:text-[#F4F1EA] disabled:opacity-30"
           >
             <ChevronUp className="h-4 w-4" strokeWidth={1.5} />
           </button>
@@ -338,7 +338,7 @@ export const TrackRow = memo(function TrackRow({
             aria-label={`Move ${track.title} down`}
             disabled={disableMoveDown}
             onClick={onMoveDown}
-            className="flex min-h-[40px] min-w-[32px] items-center justify-center rounded-[8px] text-[#6D685E] transition-colors hover:bg-[#24221E] hover:text-[#F4F1EA] disabled:opacity-30"
+            className="flex min-h-[40px] min-w-[32px] items-center justify-center rounded-full text-[#6D685E] transition-colors hover:bg-[#24221E] hover:text-[#F4F1EA] disabled:opacity-30"
           >
             <ChevronDown className="h-4 w-4" strokeWidth={1.5} />
           </button>
@@ -349,7 +349,7 @@ export const TrackRow = memo(function TrackRow({
             type="button"
             aria-label={`Remove ${track.title}`}
             onClick={onRemove}
-            className="flex min-h-[40px] min-w-[36px] items-center justify-center rounded-[8px] text-[#6D685E] transition-colors hover:bg-[#24221E] hover:text-[#D96B6B]"
+            className="flex min-h-[40px] min-w-[36px] items-center justify-center rounded-full text-[#6D685E] transition-colors hover:bg-[#24221E] hover:text-[#D96B6B]"
           >
             <Trash2 className="h-4 w-4" strokeWidth={1.5} />
           </button>
@@ -359,7 +359,7 @@ export const TrackRow = memo(function TrackRow({
           type="button"
           aria-label={`More actions for ${track.title}`}
           onClick={() => useNavigationStore.getState().openContextMenu(track)}
-          className="flex min-h-[40px] min-w-[36px] items-center justify-center rounded-[8px] text-[#6D685E] transition-colors hover:bg-[#24221E] hover:text-[#F4F1EA]"
+          className="flex min-h-[40px] min-w-[36px] items-center justify-center rounded-full text-[#6D685E] transition-colors hover:bg-[#24221E] hover:text-[#F4F1EA]"
         >
           <MoreVertical className="h-4 w-4" strokeWidth={1.5} />
         </button>
