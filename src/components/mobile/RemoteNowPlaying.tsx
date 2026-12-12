@@ -1,5 +1,5 @@
 import {
-  Cast,
+  Smartphone,
   Loader2,
   MoreVertical,
   Pause,
@@ -106,14 +106,7 @@ export function RemoteNowPlaying() {
       <AmbientGlow />
 
       <div className="flex shrink-0 items-center justify-between">
-        <button
-          type="button"
-          aria-label="Play on this phone instead"
-          onClick={() => setMode('phone')}
-          className="press -m-0.5 flex h-11 w-11 items-center justify-center rounded-full text-[#A09A8E] active:bg-[#1C1B18]"
-        >
-          <Cast className="h-5 w-5" strokeWidth={1.6} />
-        </button>
+        <span aria-hidden="true" className="h-11 w-11 shrink-0" />
         <div className="flex h-[34px] min-w-0 items-center gap-2 rounded-full border border-[rgba(244,241,234,0.14)] bg-[rgba(19,18,16,0.7)] px-3.5 text-[12.5px] text-[#A09A8E] backdrop-blur">
           <span
             aria-hidden="true"
@@ -121,9 +114,20 @@ export function RemoteNowPlaying() {
           />
           <span className="min-w-0 truncate">
             <b className="font-semibold text-[#F4F1EA]">{serverName ?? 'Your computer'}</b>
-            {' · '}
-            {live ? 'connected' : status === 'reconnecting' || status === 'connecting' ? 'reconnecting' : 'offline'}
+            <span className={live ? 'sr-only' : ''}>
+              {' · '}
+              {live ? 'connected' : status === 'reconnecting' || status === 'connecting' ? 'reconnecting' : 'offline'}
+            </span>
           </span>
+          <button
+            type="button"
+            aria-label="Play on this phone instead"
+            onClick={() => setMode('phone')}
+            className="press -mr-2 flex h-[26px] shrink-0 items-center gap-1 rounded-full bg-[rgba(212,175,106,0.14)] px-2.5 text-[12px] font-semibold text-[#D4AF6A] active:bg-[rgba(212,175,106,0.24)]"
+          >
+            <Smartphone className="h-3.5 w-3.5" strokeWidth={1.6} />
+            This phone
+          </button>
         </div>
         <button
           type="button"

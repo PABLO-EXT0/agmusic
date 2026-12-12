@@ -194,6 +194,14 @@ input[type="range"].vesper-range::-moz-range-thumb {
   background: rgba(212, 175, 106, 0.4);
 }
 
+/* Hidden scrollbars. Needed because the ::-webkit-scrollbar rule above makes WebView ignore scrollbar-width. */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* Density: row height and gaps only; fonts and 44px tap targets are unchanged. */
 html[data-density="compact"] {
   --row-h: 44px;
