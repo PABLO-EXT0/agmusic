@@ -68,7 +68,7 @@ export function RemoteNowPlaying() {
   const RepeatIcon = playback.repeatMode === 'one' ? Repeat1 : Repeat;
 
   const side =
-    'flex h-11 w-11 items-center justify-center rounded-full transition-colors active:bg-[#1C1B18]';
+    'flex h-11 w-11 items-center justify-center rounded-full transition active:scale-90 active:bg-[#1C1B18]';
 
   return (
     <div className="mx-auto flex w-full max-w-md flex-col gap-5 p-5">
@@ -76,7 +76,7 @@ export function RemoteNowPlaying() {
         kind="current"
         id={track?.id}
         alt={track?.title ?? ''}
-        className="aspect-square w-full rounded-[8px] bg-[#131210]"
+        className="mx-auto aspect-square w-[min(100%,38dvh)] rounded-[8px] bg-[#131210]"
         iconClassName="h-12 w-12"
       />
 

@@ -58,6 +58,42 @@ body,
   -webkit-font-smoothing: antialiased;
 }
 
+/* Native-app feel on touch devices only; desktop pointers are untouched. */
+@media (pointer: coarse) {
+  html,
+  body,
+  #root {
+    height: 100dvh;
+  }
+
+  body {
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+  }
+
+  button,
+  [role="tab"],
+  nav,
+  header {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  input,
+  textarea {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  button:active:not(:disabled),
+  [role="tab"]:active {
+    transition: transform var(--dur-fast) var(--ease-vesper), opacity var(--dur-fast);
+  }
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
