@@ -1,6 +1,7 @@
 pub mod downloads;
 pub mod library;
 pub mod playback;
+pub mod plugin_import;
 pub mod plugins;
 pub mod remote;
 pub mod remote_client;

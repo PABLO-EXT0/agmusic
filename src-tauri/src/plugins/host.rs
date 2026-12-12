@@ -793,6 +793,18 @@ impl PluginHost {
         Ok(None)
     }
 
+    /// Returns an enabled `playlist_import` plugin that holds the `playlistWrite` permission.
+    pub fn get_import_plugin(&self, plugin_id: &str) -> AppResult<Arc<dyn Plugin>> {
+        let plugin = self.get_enabled_plugin(plugin_id, PluginCapability::PlaylistImport)?;
+        if !plugin.manifest().permissions.playlist_write || plugin.as_playlist_import().is_none() {
+            return Err(PluginError::PermissionDenied(format!(
+                "{plugin_id} has not declared playlistWrite"
+            ))
+            .into());
+        }
+        Ok(plugin)
+    }
+
     fn cache_tracks(&self, tracks: &[Track]) {
         cache_tracks_with_db(&self.db, tracks);
     }

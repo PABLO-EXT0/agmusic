@@ -10,6 +10,8 @@ pub enum PluginCapability {
     StreamResolver,
     Lyrics,
     Scrobbler,
+    /// Imports playlists / liked songs from an external service into local playlists.
+    PlaylistImport,
 }
 
 /// Current plugin API version understood by this host.
@@ -27,6 +29,9 @@ pub struct PluginPermissions {
     pub library_read: bool,
     pub library_write: bool,
     pub playback_control: bool,
+    /// Plugin's results may be turned into local playlists by the host (the plugin itself never
+    /// gets write access to the library).
+    pub playlist_write: bool,
 }
 
 impl PluginPermissions {
@@ -52,6 +57,25 @@ impl PluginPermissions {
             }
         })
     }
+}
+
+/// OAuth 2.0 Authorization Code + PKCE configuration (public client, no client secret).
+///
+/// The host runs the sign-in flow and stores tokens in the secret store under the plugin's
+/// namespace. Both endpoints must be `https` and on hosts listed in `permissions.network`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OAuthConfig {
+    pub authorize_url: String,
+    pub token_url: String,
+    pub scopes: Vec<String>,
+    /// Key of the plugin setting holding the user's OAuth client id.
+    #[serde(default = "default_client_id_setting")]
+    pub client_id_setting: String,
+}
+
+fn default_client_id_setting() -> String {
+    "clientId".into()
 }
 
 /// Kind of a plugin setting rendered by the host UI.
@@ -107,6 +131,8 @@ pub struct PluginManifest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<PluginSetting>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<OAuthConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_app_version: Option<String>,
 }
 
@@ -125,6 +151,7 @@ impl Default for PluginManifest {
             entry: None,
             permissions: PluginPermissions::default(),
             settings: Vec::new(),
+            oauth: None,
             min_app_version: None,
         }
     }
@@ -190,6 +217,43 @@ impl PluginManifest {
                     "manifest `minAppVersion` is not a valid version".into(),
                 ));
             }
+        }
+        if let Some(oauth) = &self.oauth {
+            self.validate_oauth(oauth)?;
+        }
+        if self.has_capability(PluginCapability::PlaylistImport) && !self.permissions.playlist_write {
+            return Err(PluginError::InvalidManifest(
+                "`playlist_import` capability requires the `playlistWrite` permission".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_oauth(&self, oauth: &OAuthConfig) -> PluginResult<()> {
+        let bad = |m: &str| Err(PluginError::InvalidManifest(format!("oauth: {m}")));
+        if !self.permissions.secrets {
+            return bad("requires the `secrets` permission");
+        }
+        for (name, raw) in [("authorizeUrl", &oauth.authorize_url), ("tokenUrl", &oauth.token_url)] {
+            let Ok(u) = url::Url::parse(raw) else { return bad(&format!("{name} is not a valid url")) };
+            if u.scheme() != "https" || !u.username().is_empty() || u.password().is_some() || u.fragment().is_some() {
+                return bad(&format!("{name} must be a plain https url"));
+            }
+            let host = u.host_str().unwrap_or_default();
+            if host.parse::<std::net::IpAddr>().is_ok() || !self.permissions.allows_host(host) {
+                return bad(&format!("{name} host must be listed in permissions.network"));
+            }
+        }
+        let scope_ok = |s: &String| {
+            !s.is_empty() && s.chars().all(|c| c.is_ascii_graphic() && c != '"' && c != '\\')
+        };
+        if oauth.scopes.is_empty() || !oauth.scopes.iter().all(scope_ok) {
+            return bad("scopes must be a non-empty list of scope tokens");
+        }
+        if oauth.client_id_setting.trim().is_empty()
+            || !self.settings.iter().any(|s| s.key == oauth.client_id_setting)
+        {
+            return bad("clientIdSetting must name a declared setting");
         }
         Ok(())
     }

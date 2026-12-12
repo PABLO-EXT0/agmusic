@@ -132,13 +132,17 @@ pub fn register_installed_plugins(
     plugins_dir: &std::path::Path,
     db: Arc<Database>,
     secrets: Option<Arc<dyn SecretStore>>,
+    oauth: Option<Arc<crate::plugins::oauth::OAuthManager>>,
 ) -> Vec<crate::plugins::js::LoadReport> {
     let backend = match crate::plugins::js::AppHostBackend::new(
         db,
         secrets,
         tauri::async_runtime::handle().inner().clone(),
     ) {
-        Ok(b) => Arc::new(b) as Arc<dyn crate::plugins::js::HostBackend>,
+        Ok(b) => Arc::new(match oauth {
+            Some(o) => b.with_oauth(o),
+            None => b,
+        }) as Arc<dyn crate::plugins::js::HostBackend>,
         Err(err) => {
             tracing::warn!(%err, "installed plugins disabled: host backend failed");
             return Vec::new();

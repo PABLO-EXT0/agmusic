@@ -10,7 +10,7 @@ import {
   usePluginMarketStore,
 } from '../usePluginMarketStore';
 
-const perms = { network: [], secrets: false, libraryRead: false, libraryWrite: false, playbackControl: false };
+const perms = { network: [], secrets: false, libraryRead: false, libraryWrite: false, playbackControl: false, playlistWrite: false };
 const entry = (o: Partial<StoreEntry> = {}): StoreEntry => ({
   id: 'a', name: 'Alpha', version: '1.0.0', description: 'Lyrics fetcher', author: 'me',
   capabilities: ['lyrics'], permissions: perms, repoUrl: 'r', verified: true, installed: false,
@@ -31,6 +31,9 @@ describe('usePluginMarketStore', () => {
   it('describes permissions and filters entries', () => {
     expect(describePermissions({ ...perms, network: ['x.com'], libraryRead: true })).toEqual([
       'Network access: x.com', 'Read your library',
+    ]);
+    expect(describePermissions({ ...perms, playlistWrite: true })).toEqual([
+      'Create playlists in your library from imported tracks',
     ]);
     expect(filterEntries([entry(), entry({ id: 'b', name: 'Beta', description: 'zzz' })], 'lyric')).toHaveLength(1);
     expect(filterEntries([entry()], '  ')).toHaveLength(1);

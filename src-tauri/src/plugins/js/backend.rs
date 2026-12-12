@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::core::{Database, SecretStore};
+use crate::plugins::oauth::OAuthManager;
 
 use super::sandbox::{
     is_blocked_ip, FetchRequest, FetchResponse, HostBackend, MAX_FETCH_BODY_BYTES,
@@ -9,7 +10,7 @@ use super::sandbox::{
 
 /// DNS resolver that drops private / loopback / link-local results, so an allowlisted public
 /// hostname cannot be pointed at internal services (DNS rebinding / SSRF).
-struct PublicOnlyResolver;
+pub(crate) struct PublicOnlyResolver;
 
 impl reqwest::dns::Resolve for PublicOnlyResolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
@@ -35,6 +36,7 @@ pub struct AppHostBackend {
     secrets: Option<Arc<dyn SecretStore>>,
     http: reqwest::Client,
     rt: tokio::runtime::Handle,
+    oauth: Option<Arc<OAuthManager>>,
 }
 
 impl AppHostBackend {
@@ -52,7 +54,13 @@ impl AppHostBackend {
             .user_agent(concat!("Vesper/", env!("CARGO_PKG_VERSION"), " plugin"))
             .build()
             .map_err(|e| e.to_string())?;
-        Ok(Self { db, secrets, http, rt })
+        Ok(Self { db, secrets, http, rt, oauth: None })
+    }
+
+    /// Enables `host.oauth.getAccessToken()` for plugins that declare an `oauth` config.
+    pub fn with_oauth(mut self, oauth: Arc<OAuthManager>) -> Self {
+        self.oauth = Some(oauth);
+        self
     }
 
     fn secret_key(plugin_id: &str, key: &str) -> String {
@@ -131,6 +139,20 @@ impl HostBackend for AppHostBackend {
         match &self.secrets {
             Some(s) => s.set_secret(&Self::secret_key(plugin_id, key), value).map_err(|e| e.to_string()),
             None => Err("no secret store available".into()),
+        }
+    }
+
+    fn register_oauth(&self, plugin_id: &str, config: &agmusic_plugin_api::OAuthConfig) {
+        if let Some(o) = &self.oauth {
+            o.register(plugin_id, config.clone());
+        }
+    }
+
+    fn oauth_access_token(&self, plugin_id: &str) -> Result<Option<String>, String> {
+        match &self.oauth {
+            // Called from a spawn_blocking thread, so blocking on the runtime is safe.
+            Some(o) => self.rt.block_on(o.access_token(plugin_id)),
+            None => Err("oauth is not available".into()),
         }
     }
 

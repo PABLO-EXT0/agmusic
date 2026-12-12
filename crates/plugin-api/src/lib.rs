@@ -5,15 +5,15 @@ pub mod traits;
 
 pub use error::{PluginError, PluginResult};
 pub use manifest::{
-    PluginCapability, PluginInfo, PluginManifest, PluginPermissions, PluginSetting, SettingKind,
+    OAuthConfig, PluginCapability, PluginInfo, PluginManifest, PluginPermissions, PluginSetting, SettingKind,
     PLUGIN_API_VERSION,
 };
 pub use models::{
-    Album, AlbumDetail, Artist, ArtistDetail, AudioStream, FeedSection, LyricLine, Lyrics,
+    Album, AlbumDetail, Artist, ArtistDetail, AudioStream, FeedSection, ImportPage, ImportSource, LyricLine, Lyrics,
     PlaybackState, PlaybackStatus, Playlist, RepeatMode, SearchResult, SearchType,
     StreamQuality, Track,
 };
-pub use traits::{CatalogPlugin, LyricsPlugin, Plugin, ScrobblerPlugin, StreamResolverPlugin};
+pub use traits::{CatalogPlugin, LyricsPlugin, Plugin, PlaylistImportPlugin, ScrobblerPlugin, StreamResolverPlugin};
 
 #[cfg(test)]
 mod tests {
@@ -173,5 +173,43 @@ mod tests {
         };
         let value = serde_json::to_value(&artist_detail).unwrap();
         assert!(value.get("topTracks").is_some());
+    }
+}
+
+#[cfg(test)]
+mod import_oauth_tests {
+    use super::*;
+
+    fn base(extra: &str, perms: &str) -> String {
+        format!(r#"{{"id":"s","name":"S","version":"1.0.0","description":"d","author":"x","capabilities":["playlist_import"],
+        "apiVersion":2,"entry":"main.js","permissions":{perms},
+        "settings":[{{"key":"clientId","label":"Client ID","kind":"string"}}]{extra}}}"#)
+    }
+    const OK_PERMS: &str = r#"{"network":["accounts.example.com","api.example.com"],"secrets":true,"playlistWrite":true}"#;
+    const OAUTH: &str = r#","oauth":{"authorizeUrl":"https://accounts.example.com/authorize","tokenUrl":"https://accounts.example.com/api/token","scopes":["a","b"]}"#;
+
+    #[test]
+    fn playlist_import_manifest_with_oauth_validates() {
+        let m = PluginManifest::from_json_str(&base(OAUTH, OK_PERMS)).unwrap();
+        assert!(m.has_capability(PluginCapability::PlaylistImport) && m.permissions.playlist_write);
+        assert_eq!(m.oauth.unwrap().client_id_setting, "clientId");
+    }
+
+    #[test]
+    fn playlist_import_needs_playlist_write_and_oauth_is_strict() {
+        let no_write = r#"{"network":["accounts.example.com"],"secrets":true}"#;
+        assert!(PluginManifest::from_json_str(&base("", no_write)).is_err());
+        let bad = [
+            (OAUTH.replace("https://accounts", "http://accounts"), OK_PERMS),
+            (OAUTH.replace("accounts.example.com/authorize", "evil.example.org/authorize"), OK_PERMS),
+            (OAUTH.replace("accounts.example.com/authorize", "127.0.0.1/authorize"), OK_PERMS),
+            (OAUTH.replace(r#"["a","b"]"#, "[]"), OK_PERMS),
+            (OAUTH.replace(r#"["a","b"]"#, r#"["a b"]"#), OK_PERMS),
+            (OAUTH.to_string(), r#"{"network":["accounts.example.com"],"playlistWrite":true}"#),
+            (OAUTH.replace(r#"]}"#, r#"],"clientIdSetting":"missing"}"#), OK_PERMS),
+        ];
+        for (extra, perms) in bad {
+            assert!(PluginManifest::from_json_str(&base(&extra, perms)).is_err(), "{extra}");
+        }
     }
 }

@@ -210,3 +210,22 @@ impl Default for PlaybackState {
         }
     }
 }
+
+/// A playlist-like source offered by a `playlist_import` plugin (a playlist, "Liked Songs", ...).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportSource {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track_count: Option<u32>,
+}
+
+/// One page of tracks from an import source. `next` is an opaque cursor, `None` on the last page.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportPage {
+    pub tracks: Vec<Track>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
