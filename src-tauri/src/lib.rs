@@ -254,6 +254,29 @@ pub fn run() {
             }
             start_background_monitor(Arc::clone(&playback));
 
+            // Tell the desktop UI whenever the volume changes from any path (phone remote,
+            // media keys) so the slider follows without waiting for the next poll.
+            {
+                use tauri::Emitter;
+                let handle = app.handle().clone();
+                let mut rx = playback.subscribe();
+                let mut last_volume: Option<f32> = None;
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        match rx.recv().await {
+                            Ok(state) => {
+                                if last_volume != Some(state.volume) {
+                                    last_volume = Some(state.volume);
+                                    let _ = handle.emit("playback-volume-changed", state.volume);
+                                }
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                        }
+                    }
+                });
+            }
+
             let playback_hydrate = Arc::clone(&playback);
             let db_hydrate = Arc::clone(&db);
             tauri::async_runtime::spawn(async move {

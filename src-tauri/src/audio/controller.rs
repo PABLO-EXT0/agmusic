@@ -813,6 +813,11 @@ impl PlaybackController {
             }
             guard.clone()
         };
+        // Notify subscribers (remote phones, desktop UI bridge) of every volume change, whichever
+        // path (slider, phone remote, hardware keys) made it.
+        if self.state_tx.receiver_count() > 0 {
+            let _ = self.state_tx.send(snapshot.clone());
+        }
         if should_pause {
             self.persist_session_from_state(&snapshot);
             self.update_discord_from_state(&snapshot);
@@ -2377,6 +2382,23 @@ mod tests {
         .unwrap();
         let backend = Arc::new(SimulatedAudioBackend::default());
         (PlaybackController::new(host, backend, Arc::clone(&db)), db)
+    }
+
+    #[tokio::test]
+    async fn set_volume_notifies_subscribers_and_survives_track_change() {
+        let (ctrl, _db) = setup_controller();
+        ctrl.enqueue_track(sample_track("1", 180_000)).unwrap();
+        ctrl.enqueue_track(sample_track("2", 200_000)).unwrap();
+        ctrl.play_at_index(0, None).await.unwrap();
+        let mut rx = ctrl.subscribe();
+
+        ctrl.set_volume(0.3).await.unwrap();
+        let evt = rx.try_recv().expect("volume change must broadcast state");
+        assert!((evt.volume - 0.3).abs() < 1e-6);
+
+        let next = ctrl.next_track().await.unwrap();
+        assert!((next.volume - 0.3).abs() < 1e-6);
+        assert!((ctrl.get_state().unwrap().volume - 0.3).abs() < 1e-6);
     }
 
     #[tokio::test]
