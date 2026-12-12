@@ -71,8 +71,9 @@ class FakeClient {
   reorder = (f: number, t: number, r: number) => this.rec('reorder', f, t, r);
   clearQueue = () => this.rec('clearQueue');
   volumeStep = (d: number) => this.rec('volumeStep', d);
-  setLike = (l: boolean) => this.rec('setLike', l);
-  addToPlaylist = (id: string) => this.rec('addToPlaylist', id);
+  setLike = (l: boolean, t?: unknown) => (t ? this.rec('setLike', l, t) : this.rec('setLike', l));
+  addToPlaylist = (id: string, t?: unknown) => (t ? this.rec('addToPlaylist', id, t) : this.rec('addToPlaylist', id));
+  saveQueueAsPlaylist = (n: string) => this.rec('saveQueueAsPlaylist', n);
   enqueue = (src: unknown, pos: string) => this.rec('enqueue', src, pos);
   setSleepTimer = (t: unknown) => this.rec('setSleepTimer', t);
   cancelSleepTimer = () => this.rec('cancelSleepTimer');
@@ -380,5 +381,82 @@ describe('useRemoteControlStore offline and retry', () => {
     useRemoteControlStore.setState({ status: 'closed' });
     await useRemoteControlStore.getState().retry();
     expect(fake).not.toBe(before);
+  });
+
+  describe('remote rework actions', () => {
+    const withFeatures = (features: string[]) => {
+      fake.opts.onHello?.({ serverName: 'PC', protocolVersion: 1, address: '192.168.1.5', features });
+    };
+
+    it('undo-remove re-inserts at the same index: enqueue at end, wait for state, reorder with the fresh revision', async () => {
+      await connected();
+      const removedTrack = track('b');
+      await useRemoteControlStore.getState().removeAt(1);
+      // the desktop confirms the removal
+      fake.opts.onState?.(payload({ queue: [track('a'), track('c')], queue_revision: 8, current_index: 0 }));
+      const p = useRemoteControlStore.getState().restoreRemoved(removedTrack, 1);
+      await Promise.resolve();
+      expect(fake.calls.at(-1)).toEqual(['enqueue', { kind: 'track', plugin_id: 'p', id: 'b' }, 'end']);
+      // the desktop pushes the queue with the track appended
+      fake.opts.onState?.(payload({ queue: [track('a'), track('c'), track('b')], queue_revision: 9, current_index: 0 }));
+      await expect(p).resolves.toBe(true);
+      expect(fake.calls.at(-1)).toEqual(['reorder', 2, 1, 9]);
+    });
+
+    it('undo-remove skips the reorder when the track belongs at the end, and gives up without a state', async () => {
+      await connected();
+      const p = useRemoteControlStore.getState().restoreRemoved(track('z'), 99);
+      await Promise.resolve();
+      fake.opts.onState?.(payload({ queue: [track('a'), track('b'), track('c'), track('z')], queue_revision: 8 }));
+      await expect(p).resolves.toBe(true);
+      expect(fake.calls.some((c) => c[0] === 'reorder')).toBe(false);
+
+      vi.useFakeTimers();
+      const q = useRemoteControlStore.getState().restoreRemoved(track('y'), 0);
+      await vi.advanceTimersByTimeAsync(5000);
+      await expect(q).resolves.toBe(false);
+      vi.useRealTimers();
+    });
+
+    it('playNow queues next then plays the inserted track', async () => {
+      await connected(); // current index 1
+      const p = useRemoteControlStore.getState().playNow({ kind: 'album', plugin_id: 'p', id: 'alb' });
+      await Promise.resolve();
+      expect(fake.calls.at(-1)).toEqual(['enqueue', { kind: 'album', plugin_id: 'p', id: 'alb' }, 'next']);
+      fake.opts.onState?.(payload({ queue_revision: 8 }));
+      await p;
+      expect(fake.calls.at(-1)).toEqual(['playIndex', 2, 8]);
+    });
+
+    it('likes a library track only when the desktop supports targeting', async () => {
+      await connected();
+      const ref = { plugin_id: 'p', id: 'q' };
+      await useRemoteControlStore.getState().setLike(true, ref);
+      expect(useRemoteControlStore.getState().error).toMatch(/Update Vesper/);
+      expect(fake.calls.some((c) => c[0] === 'setLike')).toBe(false);
+      useRemoteControlStore.setState({ error: null });
+      withFeatures(['target_track']);
+      await useRemoteControlStore.getState().setLike(true, ref);
+      expect(fake.calls.at(-1)).toEqual(['setLike', true, ref]);
+      await useRemoteControlStore.getState().addToPlaylist('pl', ref);
+      expect(fake.calls.at(-1)).toEqual(['addToPlaylist', 'pl', ref]);
+    });
+
+    it('saves the queue as a playlist when supported, otherwise explains', async () => {
+      await connected();
+      await expect(useRemoteControlStore.getState().saveQueueAsPlaylist('Trip')).resolves.toBe(false);
+      expect(useRemoteControlStore.getState().error).toMatch(/Update Vesper/);
+      useRemoteControlStore.setState({ error: null });
+      withFeatures(['save_queue_playlist']);
+      await expect(useRemoteControlStore.getState().saveQueueAsPlaylist('Trip')).resolves.toBe(true);
+      expect(fake.calls.at(-1)).toEqual(['saveQueueAsPlaylist', 'Trip']);
+    });
+
+    it('persists the keep-screen-on setting', () => {
+      useRemoteControlStore.getState().setKeepAwake(true);
+      expect(useRemoteControlStore.getState().keepAwake).toBe(true);
+      useRemoteControlStore.getState().setKeepAwake(false);
+      expect(useRemoteControlStore.getState().keepAwake).toBe(false);
+    });
   });
 });

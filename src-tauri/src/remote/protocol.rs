@@ -31,6 +31,8 @@ pub const FEATURES: &[&str] = &[
     "add_to_playlist",
     "sleep_timer",
     "volume_step",
+    "save_queue_playlist",
+    "target_track",
 ];
 
 pub const MAX_QUERY_CHARS: usize = 200;
@@ -41,6 +43,8 @@ pub const MAX_PAGE_OFFSET: usize = 10_000;
 /// Most tracks a single enqueue command may add (whole playlists/albums are truncated at this).
 pub const MAX_ENQUEUE_TRACKS: usize = 500;
 pub const MAX_SLEEP_MINUTES: u32 = 720;
+/// Longest playlist name accepted from a remote.
+pub const MAX_PLAYLIST_NAME_CHARS: usize = 100;
 
 fn default_limit() -> usize {
     DEFAULT_PAGE_LIMIT
@@ -83,6 +87,13 @@ pub enum LibrarySource {
     /// Top tracks of an artist.
     Artist { plugin_id: String, id: String },
     Liked,
+}
+
+/// A track referenced by id (resolved from the desktop's cache).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct TrackRef {
+    pub plugin_id: String,
+    pub id: String,
 }
 
 /// A command sent by a paired client. `id` is echoed in the `ack` / `error` reply.
@@ -143,9 +154,20 @@ pub enum ClientCommand {
     /// Adds the tracks behind `source` to the queue.
     Enqueue { source: LibrarySource, position: QueuePosition },
     /// Likes or unlikes the current track (idempotent).
-    SetLike { liked: bool },
-    /// Appends the current track to a local playlist.
-    AddToPlaylist { playlist_id: String },
+    /// `track` (feature `target_track`) targets a track other than the current one.
+    SetLike {
+        liked: bool,
+        #[serde(default)]
+        track: Option<TrackRef>,
+    },
+    /// Appends the current track (or `track`, feature `target_track`) to a local playlist.
+    AddToPlaylist {
+        playlist_id: String,
+        #[serde(default)]
+        track: Option<TrackRef>,
+    },
+    /// Creates a local playlist named `name` from the current queue (feature `save_queue_playlist`).
+    SaveQueueAsPlaylist { name: String },
     /// Starts the sleep timer: `minutes` (1..=720) or `end_of_track`, not both.
     SetSleepTimer {
         #[serde(default)]
@@ -357,10 +379,14 @@ mod tests {
             p(r#"{"id":1,"type":"get_tracks","source":{"kind":"liked"}}"#),
             ClientCommand::GetTracks { source: LibrarySource::Liked, offset: 0, limit: DEFAULT_PAGE_LIMIT }
         );
-        assert_eq!(p(r#"{"id":1,"type":"set_like","liked":true}"#), ClientCommand::SetLike { liked: true });
+        assert_eq!(p(r#"{"id":1,"type":"set_like","liked":true}"#), ClientCommand::SetLike { liked: true, track: None });
+        assert_eq!(
+            p(r#"{"id":1,"type":"save_queue_as_playlist","name":"x"}"#),
+            ClientCommand::SaveQueueAsPlaylist { name: "x".into() }
+        );
         assert_eq!(
             p(r#"{"id":1,"type":"add_to_playlist","playlist_id":"p"}"#),
-            ClientCommand::AddToPlaylist { playlist_id: "p".into() }
+            ClientCommand::AddToPlaylist { playlist_id: "p".into(), track: None }
         );
         assert_eq!(
             p(r#"{"id":1,"type":"set_sleep_timer","minutes":15}"#),

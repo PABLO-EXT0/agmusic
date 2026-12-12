@@ -122,6 +122,7 @@ export function App() {
 
   // Phone remote mode (Android): mirror and control a paired desktop instead of local playback.
   const remoteMode = useRemoteControlStore((s) => s.mode === 'remote' && s.activeHostId !== null);
+  const remoteStatus = useRemoteControlStore((s) => s.status);
   const restoreRemote = useRemoteControlStore((s) => s.restore);
   const showRemotePanel = isAndroid && remoteMode && activeTab !== 'settings';
   useEffect(() => {
@@ -365,7 +366,7 @@ export function App() {
             showRemotePanel ? 'flex flex-col' : ''
           }`}
         >
-          {isMobileLayout && (
+          {isMobileLayout && !showRemotePanel && (
             <header className="flex shrink-0 items-center justify-between border-b border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-4 py-1.5">
               <VesperMark size={20} />
               <span className="rounded-[4px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-2 py-0.5 text-[11px] text-[#A09A8E]">
@@ -425,7 +426,7 @@ export function App() {
             </div>
           )}
 
-          {isAndroid && <RemoteBanner />}
+          {isAndroid && (!showRemotePanel || remoteStatus === 'unauthorized') && <RemoteBanner />}
 
           {showRemotePanel ? (
             <RemoteControlPanel />
@@ -439,7 +440,7 @@ export function App() {
 
       {!showRemotePanel && <PlayerBar />}
 
-      {isMobileLayout && (
+      {isMobileLayout && !showRemotePanel && (
         <BottomNav
           activeTab={activeTab}
           onSelectTab={setActiveTab}

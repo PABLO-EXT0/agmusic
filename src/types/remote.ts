@@ -35,6 +35,12 @@ export interface RemoteDeviceEvent {
   name: string;
 }
 
+/** A track referenced by id (for actions on a track other than the current one). */
+export interface RemoteTrackRef {
+  plugin_id: string;
+  id: string;
+}
+
 /** Library item the phone references by id; the desktop resolves it (never raw stream data). */
 export type RemoteLibrarySource =
   | { kind: 'track'; plugin_id: string; id: string }

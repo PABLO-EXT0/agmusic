@@ -3,6 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 
 const state = {
   snapshot: {
+    playback: { status: 'paused' },
+    positionMs: 0,
+    receivedAt: 0,
     currentIndex: 0,
     queue: [
       { id: 'a', pluginId: 'p', title: 'One', artists: ['X'], durationMs: 1000 },
@@ -16,27 +19,35 @@ const state = {
   reorder: vi.fn(),
   removeAt: vi.fn(),
   clearQueue: vi.fn(),
+  clearPlayed: vi.fn(),
+  restoreRemoved: vi.fn(),
+  saveQueueAsPlaylist: vi.fn(),
 };
 
 vi.mock('../../../stores/useRemoteControlStore', () => ({
   useRemoteControlStore: (sel: (s: typeof state) => unknown) => sel(state),
+  estimatePositionMs: (s: { positionMs: number }) => s.positionMs,
 }));
 
 import { RemoteQueue, clampSwipe, shouldRemoveOnSwipe } from '../RemoteQueue';
 
 describe('RemoteQueue', () => {
-  it('renders per-row move and remove buttons with 44px targets', () => {
+  it('renders the summary, queue actions and per-row drag handles with 44px targets', () => {
     const html = renderToStaticMarkup(<RemoteQueue />);
-    expect(html).toContain('Move One up');
-    expect(html).toContain('Move Two down');
-    expect(html).toContain('Remove Two from queue');
+    expect(html).toContain('1 track left');
+    expect(html).toContain('Save as playlist');
+    expect(html).toContain('Clear played');
+    expect(html).toContain('Clear queue');
+    expect(html).toContain('Now playing');
+    expect(html).toContain('Reorder Two');
     expect(html).toContain('h-11 w-11');
-    // first up / last down disabled
-    expect(html).toMatch(/aria-label="Move One up"[^>]*disabled/);
-    expect(html).toMatch(/aria-label="Move Two down"[^>]*disabled/);
+    // the current track is shown in the now-playing card, not as a draggable row
+    expect(html).not.toContain('Reorder One');
+    // nothing is played before the current track, so Clear played is disabled
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>(?:(?!<\/button>).)*Clear played/s);
   });
 
-  it('swipe helpers clamp and threshold', () => {
+  it('legacy swipe helpers clamp and threshold', () => {
     expect(clampSwipe(50)).toBe(0);
     expect(clampSwipe(-500)).toBe(-120);
     expect(shouldRemoveOnSwipe(-40)).toBe(false);

@@ -12,7 +12,7 @@ use crate::error::AppError;
 
 use super::dispatcher::DispatchError;
 use super::protocol::{
-    error_code, BrowseKind, DataPayload, LibrarySource, QueuePosition, DEFAULT_PAGE_LIMIT,
+    error_code, BrowseKind, DataPayload, LibrarySource, QueuePosition, TrackRef, MAX_PLAYLIST_NAME_CHARS, DEFAULT_PAGE_LIMIT,
     MAX_ENQUEUE_TRACKS, MAX_ID_BYTES, MAX_PAGE_LIMIT, MAX_PAGE_OFFSET, MAX_QUERY_CHARS,
 };
 
@@ -192,8 +192,22 @@ fn current_track(ctrl: &PlaybackController) -> Res<Track> {
         .ok_or_else(|| invalid("nothing is playing"))
 }
 
-pub fn set_like(ctrl: &PlaybackController, liked: bool) -> Res<()> {
-    let track = current_track(ctrl)?;
+/// The explicitly targeted track (looked up in the desktop cache) or, by default, the current one.
+fn target_track(ctrl: &PlaybackController, track: Option<&TrackRef>) -> Res<Track> {
+    match track {
+        None => current_track(ctrl),
+        Some(t) => {
+            check_id("plugin_id", &t.plugin_id)?;
+            check_id("id", &t.id)?;
+            ctrl.db()
+                .get_track(&t.plugin_id, &t.id)?
+                .ok_or_else(|| not_found("track not found; search for it first"))
+        }
+    }
+}
+
+pub fn set_like(ctrl: &PlaybackController, liked: bool, track: Option<&TrackRef>) -> Res<()> {
+    let track = target_track(ctrl, track)?;
     let db = ctrl.db();
     if db.is_track_liked(&track.plugin_id, &track.id)? != liked {
         db.toggle_like_track(&track)?;
@@ -201,9 +215,9 @@ pub fn set_like(ctrl: &PlaybackController, liked: bool) -> Res<()> {
     Ok(())
 }
 
-pub fn add_to_playlist(ctrl: &PlaybackController, playlist_id: &str) -> Res<()> {
+pub fn add_to_playlist(ctrl: &PlaybackController, playlist_id: &str, track: Option<&TrackRef>) -> Res<()> {
     check_id("playlist_id", playlist_id)?;
-    let track = current_track(ctrl)?;
+    let track = target_track(ctrl, track)?;
     let db = ctrl.db();
     if !db.list_user_playlists()?.iter().any(|p| p.id == playlist_id) {
         return Err(not_found("playlist not found"));
@@ -212,6 +226,23 @@ pub fn add_to_playlist(ctrl: &PlaybackController, playlist_id: &str) -> Res<()> 
         return Ok(());
     }
     db.add_track_to_user_playlist(playlist_id, &track)?;
+    Ok(())
+}
+
+/// Creates a local playlist from the current queue (capped at [`MAX_ENQUEUE_TRACKS`]).
+pub fn save_queue_as_playlist(ctrl: &PlaybackController, name: &str) -> Res<()> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > MAX_PLAYLIST_NAME_CHARS || name.chars().any(char::is_control) {
+        return Err(invalid(format!("name must be 1-{MAX_PLAYLIST_NAME_CHARS} characters")));
+    }
+    let mut tracks = ctrl.get_state()?.queue;
+    if tracks.is_empty() {
+        return Err(invalid("the queue is empty"));
+    }
+    tracks.truncate(MAX_ENQUEUE_TRACKS);
+    let db = ctrl.db();
+    let playlist = db.create_user_playlist(name, None)?;
+    db.add_tracks_to_user_playlist_dedup(&playlist.id, &tracks, None)?;
     Ok(())
 }
 

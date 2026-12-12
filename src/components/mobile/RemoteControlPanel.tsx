@@ -1,5 +1,8 @@
 import { MonitorOff, WifiOff } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useWakeLock } from './useWakeLock';
+import { RemoteBottomNav, type RemoteTab } from './RemoteBottomNav';
+import { RemoteMiniPlayer } from './RemoteMiniPlayer';
 import { useRemoteControlStore } from '../../stores/useRemoteControlStore';
 import { useRemoteVolumeKeys } from '../../hooks/useRemoteVolumeKeys';
 import { RemoteLibrary } from './RemoteLibrary';
@@ -15,7 +18,14 @@ export function RemoteControlPanel() {
   const nudge = useRemoteControlStore((s) => s.nudge);
   const retry = useRemoteControlStore((s) => s.retry);
   const desktopOffline = useRemoteControlStore((s) => s.desktopOffline);
-  const [tab, setTab] = useState<'now' | 'queue' | 'library'>('now');
+  const keepAwake = useRemoteControlStore((s) => s.keepAwake);
+  const [tab, setTab] = useState<RemoteTab>('now');
+  // The Library keeps its search state once opened; mount it lazily on first visit.
+  const [libraryVisited, setLibraryVisited] = useState(false);
+  useEffect(() => {
+    if (tab === 'library') setLibraryVisited(true);
+  }, [tab]);
+  useWakeLock(keepAwake);
 
   // Remote is a foreground feature: retry immediately when the app comes back.
   useEffect(() => {
@@ -39,23 +49,6 @@ export function RemoteControlPanel() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div role="tablist" className="grid grid-cols-3 border-b border-[rgba(244,241,234,0.08)] bg-[#0E0D0B]">
-        {(['now', 'queue', 'library'] as const).map((t) => (
-          <button
-            key={t}
-            type="button"
-            role="tab"
-            aria-selected={tab === t}
-            onClick={() => setTab(t)}
-            className={`min-h-9 py-2 text-[13px] font-medium transition-colors active:opacity-60 ${
-              tab === t ? 'border-b-2 border-[#D4AF6A] text-[#D4AF6A]' : 'text-[#6D685E]'
-            }`}
-          >
-            {t === 'now' ? 'Now Playing' : t === 'queue' ? 'Queue' : 'Library'}
-          </button>
-        ))}
-      </div>
-
       {error && (
         <div className="flex items-center justify-between gap-2 bg-[#131210] px-4 py-1 text-xs text-[#D96B6B]">
           <span className="min-w-0 truncate">{error}</span>
@@ -97,12 +90,19 @@ export function RemoteControlPanel() {
       <div
         className={`min-h-0 flex-1 transition-opacity ${
           tab === 'now' ? 'overflow-hidden' : 'overflow-y-auto overscroll-contain'
-        } ${
-          live ? '' : 'pointer-events-none opacity-50'
-        }`}
+        } ${live ? '' : 'pointer-events-none opacity-50'}`}
       >
-        {tab === 'now' ? <RemoteNowPlaying /> : tab === 'queue' ? <RemoteQueue /> : <RemoteLibrary />}
+        {tab === 'now' && <RemoteNowPlaying />}
+        {tab === 'queue' && <RemoteQueue />}
+        {(tab === 'library' || libraryVisited) && (
+          <div hidden={tab !== 'library'}>
+            <RemoteLibrary />
+          </div>
+        )}
       </div>
+
+      {tab !== 'now' && <RemoteMiniPlayer onOpen={() => setTab('now')} />}
+      <RemoteBottomNav tab={tab} onSelect={setTab} />
     </div>
   );
 }
