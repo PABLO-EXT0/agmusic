@@ -348,6 +348,7 @@ export class RemoteClient {
   private artCache = new Map<string, Promise<string | null>>();
   /** Index into `addresses` of the last address that completed a handshake. */
   private startOffset = 0;
+  private serverFeatures: string[] = [];
 
   constructor(options: RemoteClientOptions) {
     this.opts = {
@@ -429,13 +430,21 @@ export class RemoteClient {
     this.send({ type: 'volume_step', delta: Math.min(1, Math.max(-1, delta)) });
   /** Without `track` this targets the current track; with it needs the `target_track` feature. */
   setLike = (liked: boolean, track?: RemoteTrackRef) =>
-    this.send(track ? { type: 'set_like', liked, track } : { type: 'set_like', liked });
+    this.send(
+      track && this.supportsTargetTrack()
+        ? { type: 'set_like', liked, track }
+        : { type: 'set_like', liked },
+    );
   addToPlaylist = (playlistId: string, track?: RemoteTrackRef) =>
     this.send(
-      track
+      track && this.supportsTargetTrack()
         ? { type: 'add_to_playlist', playlist_id: playlistId, track }
         : { type: 'add_to_playlist', playlist_id: playlistId },
     );
+  /** Older desktops ignore `track` and would act on the current song, so it is only sent when announced. */
+  private supportsTargetTrack(): boolean {
+    return this.serverFeatures.includes('target_track');
+  }
   /** Creates a desktop playlist from the current queue (feature `save_queue_playlist`). */
   saveQueueAsPlaylist = (name: string) => this.send({ type: 'save_queue_as_playlist', name });
   enqueue = (source: RemoteLibrarySource, position: RemoteQueuePosition = 'end') =>
@@ -643,11 +652,12 @@ export class RemoteClient {
         }
         this.setStatus('connected');
         this.startPing();
+        this.serverFeatures = Array.isArray(msg.features) ? msg.features : [];
         this.opts.onHello?.({
           serverName: msg.server_name,
           protocolVersion: msg.protocol_version,
           address: this.currentAddress,
-          features: Array.isArray(msg.features) ? msg.features : [],
+          features: this.serverFeatures,
         });
         break;
       case 'state': {

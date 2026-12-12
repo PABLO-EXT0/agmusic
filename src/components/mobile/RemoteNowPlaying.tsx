@@ -110,7 +110,7 @@ export function RemoteNowPlaying() {
           type="button"
           aria-label="Play on this phone instead"
           onClick={() => setMode('phone')}
-          className="press flex h-10 w-10 items-center justify-center rounded-full text-[#A09A8E] active:bg-[#1C1B18]"
+          className="press -m-0.5 flex h-11 w-11 items-center justify-center rounded-full text-[#A09A8E] active:bg-[#1C1B18]"
         >
           <Cast className="h-5 w-5" strokeWidth={1.6} />
         </button>
@@ -132,7 +132,7 @@ export function RemoteNowPlaying() {
             pulse('sheet');
             setMenu(true);
           }}
-          className="press flex h-10 w-10 items-center justify-center rounded-full text-[#A09A8E] active:bg-[#1C1B18]"
+          className="press -m-0.5 flex h-11 w-11 items-center justify-center rounded-full text-[#A09A8E] active:bg-[#1C1B18]"
         >
           <MoreVertical className="h-5 w-5" strokeWidth={1.6} />
         </button>

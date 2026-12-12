@@ -195,7 +195,7 @@ export function QueueList(props: QueueListProps) {
                 type="button"
                 aria-expanded={showPlayed}
                 onClick={() => setShowPlayed((v) => !v)}
-                className="press flex min-h-9 items-center gap-1 px-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6D685E] hover:text-[#A09A8E]"
+                className="press -my-1 flex min-h-11 items-center gap-1 px-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6D685E] hover:text-[#A09A8E]"
               >
                 Played · {playedCount}
                 <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showPlayed ? 'rotate-180' : ''}`} strokeWidth={1.8} />

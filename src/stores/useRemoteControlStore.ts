@@ -637,6 +637,8 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
         }
         const rev = snap.revision;
         const errBefore = get().error;
+        // A stale flag left over from earlier must not read as a failure of this removal.
+        set({ staleNotice: false });
         await get().removeAt(0);
         if (get().staleNotice || get().error !== errBefore) {
           return false;
@@ -652,6 +654,8 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
         return false;
       }
       const rev = snap.revision;
+      const sameTrack = (t: Track) => t.id === track.id && t.pluginId === track.pluginId;
+      const countBefore = snap.queue.filter(sameTrack).length;
       const errBefore = get().error;
       await get().enqueue({ kind: 'track', plugin_id: track.pluginId, id: track.id }, 'end');
       if (get().error !== errBefore || !(await waitForRevisionChange(rev))) {
@@ -661,12 +665,23 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
       if (!fresh) {
         return false;
       }
-      const last = fresh.queue.length - 1;
-      const to = Math.max(0, Math.min(index, last));
-      if (to < last) {
-        await get().reorder(last, to);
+      // Locate the re-enqueued copy by id rather than assuming it landed last.
+      let from = -1;
+      const matches = fresh.queue.reduce<number[]>((acc, t, i) => (sameTrack(t) ? [...acc, i] : acc), []);
+      if (matches.length > countBefore) {
+        from = matches[matches.length - 1];
       }
-      return true;
+      if (from < 0) {
+        return false;
+      }
+      const to = Math.max(0, Math.min(index, fresh.queue.length - 1));
+      if (to === from) {
+        return true;
+      }
+      const reorderErrBefore = get().error;
+      set({ staleNotice: false });
+      await get().reorder(from, to);
+      return !get().staleNotice && get().error === reorderErrBefore;
     },
     playNow: async (source) => {
       const snap = get().snapshot;
@@ -674,10 +689,33 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
         return;
       }
       const rev = snap.revision;
-      const target = (snap.currentIndex ?? -1) + 1;
+      const before = snap.queue;
       const errBefore = get().error;
       await get().enqueue(source, 'next');
       if (get().error !== errBefore || !(await waitForRevisionChange(rev))) {
+        return;
+      }
+      const fresh = get().snapshot;
+      if (!fresh) {
+        return;
+      }
+      let target: number;
+      if (snap.currentIndex !== null) {
+        // 'next' inserts right after the playing track.
+        target = snap.currentIndex + 1;
+      } else {
+        // Nothing is playing: do not assume where the desktop put it; find the first new entry.
+        if (fresh.queue.length <= before.length) {
+          return;
+        }
+        target = fresh.queue.findIndex(
+          (t, i) => i >= before.length || t.id !== before[i].id || t.pluginId !== before[i].pluginId,
+        );
+        if (target < 0) {
+          return;
+        }
+      }
+      if (target >= fresh.queue.length) {
         return;
       }
       await get().playIndex(target);

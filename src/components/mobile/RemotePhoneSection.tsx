@@ -107,7 +107,7 @@ export function RemotePhoneSection() {
                     type="button"
                     aria-label={`Forget ${h.name}`}
                     onClick={() => void forgetHost(h.id)}
-                    className="flex h-8 w-8 items-center justify-center rounded-[8px] text-[#A09A8E] active:bg-[#24221E]"
+                    className="-m-1.5 flex h-11 w-11 items-center justify-center rounded-[8px] text-[#A09A8E] active:bg-[#24221E]"
                   >
                     <Trash2 className="h-4 w-4" strokeWidth={1.5} />
                   </button>

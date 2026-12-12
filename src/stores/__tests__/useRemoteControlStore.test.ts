@@ -428,6 +428,62 @@ describe('useRemoteControlStore offline and retry', () => {
       expect(fake.calls.at(-1)).toEqual(['playIndex', 2, 8]);
     });
 
+    it('undo-remove finds the re-enqueued track by id even when it is not last, and reports a failed reorder', async () => {
+      await connected();
+      fake.opts.onState?.(payload({ queue: [track('a'), track('c')], current_index: 0, queue_revision: 8 }));
+      const p = useRemoteControlStore.getState().restoreRemoved(track('b'), 0);
+      await Promise.resolve();
+      // the desktop put it somewhere other than the end (a track was also appended after it)
+      fake.opts.onState?.(payload({ queue: [track('a'), track('c'), track('b'), track('d')], current_index: 0, queue_revision: 9 }));
+      await expect(p).resolves.toBe(true);
+      expect(fake.calls.at(-1)).toEqual(['reorder', 2, 0, 9]);
+
+      const q = useRemoteControlStore.getState().restoreRemoved(track('x'), 0);
+      await Promise.resolve();
+      fake.opts.onState?.(payload({ queue: [track('a'), track('b'), track('c'), track('x')], queue_revision: 10 }));
+      fake.failWith = new RemoteError('stale_queue', 'stale');
+      await expect(q).resolves.toBe(false);
+      fake.failWith = null;
+    });
+
+    it('undo-remove fails when the enqueued track is not in the new queue', async () => {
+      await connected();
+      const p = useRemoteControlStore.getState().restoreRemoved(track('z'), 0);
+      await Promise.resolve();
+      fake.opts.onState?.(payload({ queue_revision: 9 }));
+      await expect(p).resolves.toBe(false);
+    });
+
+    it('clearPlayed is not aborted by a stale flag that was already set', async () => {
+      await connected(); // current index 1
+      useRemoteControlStore.setState({ staleNotice: true });
+      const p = useRemoteControlStore.getState().clearPlayed();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(fake.calls.at(-1)).toEqual(['remove', 0, 7]);
+      fake.opts.onState?.(payload({ queue: [track('b'), track('c')], current_index: 0, queue_revision: 8 }));
+      await expect(p).resolves.toBe(true);
+    });
+
+    it('clearPlayed stops when a removal goes stale', async () => {
+      await connected();
+      fake.failWith = new RemoteError('stale_queue', 'stale');
+      await expect(useRemoteControlStore.getState().clearPlayed()).resolves.toBe(false);
+      fake.failWith = null;
+    });
+
+    it('playNow with nothing playing plays the enqueued track, wherever it landed', async () => {
+      await connected();
+      fake.opts.onState?.(payload({ current_index: null, queue_revision: 8 }));
+      expect(useRemoteControlStore.getState().snapshot?.currentIndex).toBeNull();
+      const p = useRemoteControlStore.getState().playNow({ kind: 'track', plugin_id: 'p', id: 'n' });
+      await Promise.resolve();
+      expect(fake.calls.at(-1)).toEqual(['enqueue', { kind: 'track', plugin_id: 'p', id: 'n' }, 'next']);
+      fake.opts.onState?.(payload({ queue: [track('a'), track('b'), track('c'), track('n')], current_index: null, queue_revision: 9 }));
+      await p;
+      expect(fake.calls.at(-1)).toEqual(['playIndex', 3, 9]);
+    });
+
     it('likes a library track only when the desktop supports targeting', async () => {
       await connected();
       const ref = { plugin_id: 'p', id: 'q' };

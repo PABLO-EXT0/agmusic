@@ -636,7 +636,7 @@ export function RemoteLibrary() {
                 setText('');
                 setQuery('');
               }}
-              className="flex h-8 w-8 shrink-0 items-center justify-center text-[#A09A8E]"
+              className="-m-1.5 flex h-11 w-11 shrink-0 items-center justify-center text-[#A09A8E]"
             >
               <X className="h-5 w-5" strokeWidth={1.6} />
             </button>

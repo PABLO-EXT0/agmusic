@@ -14,7 +14,7 @@ export function FilterChips<T extends string>({ label, options, value, onChange,
     <div
       role="tablist"
       aria-label={label}
-      className={`flex gap-2 ${scroll ? '-mx-3 overflow-x-auto px-3 pb-1 [scrollbar-width:none] md:mx-0 md:flex-wrap md:overflow-visible md:px-0' : 'flex-wrap'} ${className}`}
+      className={`flex gap-2 ${scroll ? '-mx-3 overflow-x-auto px-3 pb-1 pt-[3px] -mt-[3px] [scrollbar-width:none] md:mx-0 md:flex-wrap md:overflow-visible md:px-0' : 'flex-wrap'} ${className}`}
     >
       {options.map((o) => {
         const on = value === o.id;
@@ -25,7 +25,7 @@ export function FilterChips<T extends string>({ label, options, value, onChange,
             role="tab"
             aria-selected={on}
             onClick={() => onChange(o.id)}
-            className={`press h-[38px] shrink-0 rounded-full border px-4 text-sm transition-colors md:h-9 md:text-[13px] ${
+            className={`press relative h-[38px] shrink-0 before:absolute before:inset-x-0 before:-inset-y-[3px] before:content-[''] md:before:hidden rounded-full border px-4 text-sm transition-colors md:h-9 md:text-[13px] ${
               on
                 ? 'border-[rgba(212,175,106,0.36)] bg-[rgba(212,175,106,0.14)] font-semibold text-[#D4AF6A]'
                 : 'border-[rgba(244,241,234,0.08)] bg-[#131210] text-[#A09A8E] hover:border-[rgba(244,241,234,0.16)] hover:bg-[#1C1B18] hover:text-[#F4F1EA]'
