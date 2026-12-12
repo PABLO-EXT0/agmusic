@@ -27,9 +27,12 @@ const MANUAL_FALLBACK_PORT: u16 = 8888;
 
 // ---------- pure helpers (unit tested) ----------
 
-/// 64 hex chars (about 244 random bits) from two v4 UUIDs; within RFC 7636's 43-128 range.
+/// 43 base64url chars from 32 bytes of OS randomness (256 bits); RFC 7636's minimum length.
 pub fn new_verifier() -> String {
-    format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
+    use rand::RngCore;
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
 pub fn new_state() -> String {
@@ -192,6 +195,8 @@ pub struct OAuthManager {
     db: Arc<Database>,
     secrets: Arc<dyn SecretStore>,
     http: reqwest::Client,
+    /// Refuse private/loopback IP-literal token URLs (the DNS filter covers hostnames).
+    block_private: bool,
     configs: RwLock<HashMap<String, OAuthConfig>>,
     pending: Mutex<HashMap<String, Pending>>,
     last_error: Mutex<HashMap<String, String>>,
@@ -200,13 +205,26 @@ pub struct OAuthManager {
 
 impl OAuthManager {
     pub fn new(db: Arc<Database>, secrets: Arc<dyn SecretStore>) -> Result<Self, String> {
+        // Same public-only DNS filter as the plugin sandbox (blocks private/loopback results).
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::none())
+            .dns_resolver(Arc::new(crate::plugins::js::PublicOnlyResolver))
             .user_agent(concat!("Vesper/", env!("CARGO_PKG_VERSION"), " oauth"))
             .build()
             .map_err(|e| e.to_string())?;
-        Ok(Self {
+        Ok(Self::with_client(db, secrets, http, true))
+    }
+
+    /// Test hook: lets tests talk to loopback mock servers.
+    #[cfg(test)]
+    fn new_unfiltered(db: Arc<Database>, secrets: Arc<dyn SecretStore>) -> Self {
+        Self::with_client(db, secrets, reqwest::Client::new(), false)
+    }
+
+    fn with_client(db: Arc<Database>, secrets: Arc<dyn SecretStore>, http: reqwest::Client, block_private: bool) -> Self {
+        Self {
+            block_private,
             db,
             secrets,
             http,
@@ -214,7 +232,7 @@ impl OAuthManager {
             pending: Mutex::new(HashMap::new()),
             last_error: Mutex::new(HashMap::new()),
             refresh_lock: tokio::sync::Mutex::new(()),
-        })
+        }
     }
 
     pub fn register(&self, plugin_id: &str, config: OAuthConfig) {
@@ -263,7 +281,7 @@ impl OAuthManager {
 
     pub fn sign_out(&self, plugin_id: &str) {
         self.cancel_pending(plugin_id);
-        for n in ["access_token", "refresh_token", "expires_at"] {
+        for n in ["access_token", "refresh_token", "expires_at", "token_host"] {
             let _ = self.secrets.delete_secret(&Self::key(plugin_id, n));
         }
         if let Ok(mut g) = self.last_error.lock() {
@@ -393,6 +411,17 @@ impl OAuthManager {
     }
 
     async fn token_request(&self, cfg: &OAuthConfig, form: &[(&str, &str)]) -> Result<TokenResponse, String> {
+        // IP literals bypass the DNS resolver, so check them here too.
+        if let Some(u) = self.block_private.then(|| url::Url::parse(&cfg.token_url).ok()).flatten() {
+            let blocked = match u.host() {
+                Some(url::Host::Ipv4(ip)) => crate::plugins::js::sandbox::is_blocked_ip(&ip.into()),
+                Some(url::Host::Ipv6(ip)) => crate::plugins::js::sandbox::is_blocked_ip(&ip.into()),
+                _ => false,
+            };
+            if blocked {
+                return Err("token endpoint must not be a private address".into());
+            }
+        }
         let resp = self
             .http
             .post(&cfg.token_url)
@@ -418,7 +447,19 @@ impl OAuthManager {
             .ok_or_else(|| "token endpoint returned an unexpected response".to_string())
     }
 
+    /// Host (with port) of the configured token endpoint; stored tokens are bound to it.
+    fn token_host(cfg: &OAuthConfig) -> Result<String, String> {
+        let u = url::Url::parse(&cfg.token_url).map_err(|e| e.to_string())?;
+        let host = u.host_str().ok_or("token URL has no host")?.to_ascii_lowercase();
+        Ok(match u.port() {
+            Some(p) => format!("{host}:{p}"),
+            None => host,
+        })
+    }
+
     fn store_tokens(&self, plugin_id: &str, t: TokenResponse, old_refresh: Option<String>) -> Result<(), String> {
+        let host = Self::token_host(&self.config(plugin_id)?)?;
+        self.secrets.set_secret(&Self::key(plugin_id, "token_host"), &host).map_err(|e| e.to_string())?;
         let expires_at = chrono::Utc::now().timestamp() + t.expires_in.unwrap_or(3600).clamp(60, 86_400);
         let set = |n: &str, v: &str| self.secrets.set_secret(&Self::key(plugin_id, n), v).map_err(|e| e.to_string());
         set("access_token", &t.access_token)?;
@@ -447,6 +488,14 @@ impl OAuthManager {
                 Ok(None)
             }
         };
+        // Tokens are bound to the token endpoint host they were issued by. If an update moved
+        // the endpoint, never send the stored refresh token to the new host: require sign-in.
+        let cfg = self.config(plugin_id)?;
+        let bound = get("token_host")?;
+        if bound.as_deref() != Some(Self::token_host(&cfg)?.as_str()) && self.status(plugin_id).signed_in {
+            self.sign_out(plugin_id);
+            return Ok(None);
+        }
         if let Some(t) = fresh(self)? {
             return Ok(Some(t));
         }
@@ -457,7 +506,6 @@ impl OAuthManager {
         let Some(refresh) = get("refresh_token")? else {
             return Ok(None);
         };
-        let cfg = self.config(plugin_id)?;
         let client_id = self.client_id(plugin_id, &cfg)?;
         let form = [
             ("grant_type", "refresh_token"),
@@ -481,7 +529,7 @@ impl OAuthManager {
     }
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 struct TokenResponse {
     access_token: String,
     #[serde(default)]

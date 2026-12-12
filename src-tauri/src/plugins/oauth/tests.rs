@@ -13,7 +13,7 @@ fn cfg(token_url: &str) -> OAuthConfig {
 fn manager(token_url: &str) -> Arc<OAuthManager> {
     let db = Arc::new(Database::open_in_memory().unwrap());
     db.set_setting("plugin:p:clientId", "cid").unwrap();
-    let m = Arc::new(OAuthManager::new(db, Arc::new(MemorySecretStore::new())).unwrap());
+    let m = Arc::new(OAuthManager::new_unfiltered(db, Arc::new(MemorySecretStore::new())));
     m.register("p", cfg(token_url));
     m
 }
@@ -201,4 +201,30 @@ async fn begin_requires_client_id_and_oauth_config() {
     m.db.set_setting("plugin:p:clientId", "").unwrap();
     assert!(m.begin("p").await.unwrap_err().contains("client ID"));
     assert!(m.begin("other").await.is_err());
+}
+
+#[tokio::test]
+async fn token_host_change_discards_stored_tokens_without_sending_them() {
+    let (url, seen) = mock_token_server(vec![(200, r#"{"access_token":"AT","refresh_token":"RT","expires_in":3600}"#.into())]).await;
+    let m = manager(&url);
+    let t = TokenResponse { access_token: "AT".into(), refresh_token: Some("RT".into()), expires_in: Some(3600) };
+    m.store_tokens("p", t, None).unwrap();
+    m.secrets.set_secret("oauth:p:expires_at", "0").unwrap();
+    // an update points the token endpoint at another host
+    m.register("p", cfg("http://evil.example.invalid/token"));
+    assert_eq!(m.access_token("p").await.unwrap(), None);
+    assert!(!m.status("p").signed_in);
+    assert!(seen.lock().unwrap().is_empty());
+    assert!(m.secrets.get_secret("oauth:p:refresh_token").unwrap().is_none());
+}
+
+#[tokio::test]
+async fn production_client_refuses_private_token_endpoints() {
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    db.set_setting("plugin:p:clientId", "cid").unwrap();
+    let m = OAuthManager::new(db, Arc::new(MemorySecretStore::new())).unwrap();
+    for u in ["http://127.0.0.1:9/t", "http://[::1]:9/t", "http://localhost:9/t"] {
+        let err = m.token_request(&cfg(u), &[("grant_type", "refresh_token")]).await.unwrap_err();
+        assert!(err.contains("token endpoint"), "{u}: {err}");
+    }
 }

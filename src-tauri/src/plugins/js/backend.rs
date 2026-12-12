@@ -10,7 +10,7 @@ use super::sandbox::{
 
 /// DNS resolver that drops private / loopback / link-local results, so an allowlisted public
 /// hostname cannot be pointed at internal services (DNS rebinding / SSRF).
-struct PublicOnlyResolver;
+pub(crate) struct PublicOnlyResolver;
 
 impl reqwest::dns::Resolve for PublicOnlyResolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {

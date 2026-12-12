@@ -31,6 +31,7 @@ pub fn added_permissions(old: &PluginPermissions, new: &PluginPermissions) -> Ve
         ("secrets", old.secrets, new.secrets),
         ("libraryRead", old.library_read, new.library_read),
         ("libraryWrite", old.library_write, new.library_write),
+        ("playlistWrite", old.playlist_write, new.playlist_write),
         ("playbackControl", old.playback_control, new.playback_control),
     ] {
         if now && !was {
@@ -75,5 +76,18 @@ impl Decision {
             Self::NeedsApproval(_) => Some(UpdateStatus::NeedsApproval),
             Self::AutoApply => Some(UpdateStatus::Applied),
         }
+    }
+}
+
+#[cfg(test)]
+mod playlist_write_tests {
+    use super::*;
+
+    #[test]
+    fn adding_playlist_write_is_a_permission_increase() {
+        let old = PluginPermissions::default();
+        let new = PluginPermissions { playlist_write: true, ..Default::default() };
+        assert_eq!(added_permissions(&old, &new), vec!["playlistWrite".to_string()]);
+        assert!(added_permissions(&new, &new).is_empty());
     }
 }
