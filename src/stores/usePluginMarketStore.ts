@@ -18,6 +18,7 @@ export function describePermissions(p: PluginPermissions): string[] {
   if (p.libraryRead) out.push('Read your library');
   if (p.libraryWrite) out.push('Modify your library');
   if (p.playbackControl) out.push('Control playback');
+  if (p.playlistWrite) out.push('Create playlists in your library from imported tracks');
   return out;
 }
 

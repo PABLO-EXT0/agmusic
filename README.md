@@ -19,7 +19,7 @@ All platforms include built-in auto-updates via Settings.
 - **Audio & Playback Controls**: Adaptive stream quality (Wi-Fi vs. cellular/download), queue management, shuffle/repeat, playback speed (`0.75x`–`2x`), loudness normalization, sleep timer, equalizer, and OS media controls / background playback.
 - **Synced Lyrics**: Time-synced and plain lyrics powered by LRCLIB.
 - **Library & Backups**: Liked songs, listening history, saved albums/artists, custom playlists (with deduplication & playlist merge), and JSON export/restore across devices.
-- **Modular Plugin System**: Pluggable catalog, stream resolver, lyrics, and `yt-dlp` fallback engine.
+- **Modular Plugin System**: Pluggable catalog, stream resolver, lyrics, and `yt-dlp` fallback engine. Installed plugins can also import playlists from other services ([docs/PLAYLIST_IMPORT.md](docs/PLAYLIST_IMPORT.md)).
 
 ## Remote Control
 

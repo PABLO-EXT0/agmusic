@@ -114,6 +114,7 @@ fn setup_desktop_tray(app: &tauri::App) -> tauri::Result<()> {
 pub struct AppState {
     pub db: Arc<Database>,
     pub secrets: Arc<dyn SecretStore>,
+    pub oauth: Arc<plugins::oauth::OAuthManager>,
     pub plugin_host: Arc<PluginHost>,
     pub playback: Arc<PlaybackController>,
     pub downloads: Arc<DownloadManager>,
@@ -170,11 +171,16 @@ pub fn run() {
                 Some(app.handle()),
                 Some(Arc::clone(&secrets)),
             )?;
+            let oauth = Arc::new(
+                plugins::oauth::OAuthManager::new(Arc::clone(&db), Arc::clone(&secrets))
+                    .map_err(|e| format!("oauth init failed: {e}"))?,
+            );
             plugins::bootstrap::register_installed_plugins(
                 &plugin_host,
                 &app_data_dir.join("plugins"),
                 Arc::clone(&db),
                 Some(Arc::clone(&secrets)),
+                Some(Arc::clone(&oauth)),
             );
 
             let store_service = Arc::new(plugins::store::StoreService::new(
@@ -312,6 +318,7 @@ pub fn run() {
             app.manage(AppState {
                 db,
                 secrets,
+                oauth,
                 plugin_host,
                 playback,
                 downloads,
@@ -393,6 +400,14 @@ pub fn run() {
             commands::plugins::sign_in_ytmusic,
             commands::plugins::resolve_track_stream,
             commands::plugins::get_track_lyrics,
+            commands::plugin_import::plugin_get_setting,
+            commands::plugin_import::plugin_set_setting,
+            commands::plugin_import::plugin_oauth_start,
+            commands::plugin_import::plugin_oauth_status,
+            commands::plugin_import::plugin_oauth_submit,
+            commands::plugin_import::plugin_oauth_sign_out,
+            commands::plugin_import::plugin_import_sources,
+            commands::plugin_import::plugin_import_run,
             commands::plugins::get_extension_config,
             commands::plugins::add_extension_server,
             commands::plugins::remove_extension_server,

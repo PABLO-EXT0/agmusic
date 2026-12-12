@@ -1,0 +1,13 @@
+Vesper (agmusic)
+
+Third-party components added with the playlist import / OAuth helper
+--------------------------------------------------------------------
+- open (https://crates.io/crates/open, https://github.com/Byron/open-rs), MIT License.
+  Used to open the system browser for OAuth sign-in on desktop. Used as a dependency only;
+  no source code was copied.
+
+The OAuth 2.0 Authorization Code + PKCE flow was written from the public specifications
+(RFC 6749, RFC 7636, RFC 8252) and the public Spotify Web API documentation
+(https://developer.spotify.com/documentation/web-api). No third-party OAuth or Spotify client
+code was copied or adapted. The PKCE unit test uses the S256 example vector published in
+RFC 7636, Appendix B.

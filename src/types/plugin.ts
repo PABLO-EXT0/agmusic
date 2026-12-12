@@ -1,5 +1,5 @@
 /** Capability declared by an AGMusic plugin (`agmusic_plugin_api::PluginCapability`). */
-export type PluginCapability = 'catalog' | 'stream_resolver' | 'lyrics' | 'scrobbler';
+export type PluginCapability = 'catalog' | 'stream_resolver' | 'lyrics' | 'scrobbler' | 'playlist_import';
 
 /** Static plugin metadata from `plugin.json` (`agmusic_plugin_api::PluginManifest`). */
 export interface PluginManifest {
@@ -11,6 +11,17 @@ export interface PluginManifest {
   capabilities: PluginCapability[];
   icon?: string;
   homepage?: string;
+  /** Present for installed (JS) plugins. */
+  permissions?: Partial<PluginPermissions>;
+  settings?: PluginSetting[];
+  oauth?: { authorizeUrl: string; tokenUrl: string; scopes: string[]; clientIdSetting: string };
+}
+
+export interface PluginSetting {
+  key: string;
+  label: string;
+  kind: 'string' | 'number' | 'boolean' | 'secret';
+  description?: string;
 }
 
 /** Runtime plugin status returned to the UI (`agmusic_plugin_api::PluginInfo`). */
@@ -27,6 +38,7 @@ export interface PluginPermissions {
   libraryRead: boolean;
   libraryWrite: boolean;
   playbackControl: boolean;
+  playlistWrite: boolean;
 }
 
 /** One plugin in a store listing (`store::types::StoreEntry`, flattened index entry). */
@@ -77,4 +89,48 @@ export interface StoreInstallResult {
   version: string;
   verified: boolean;
   restartRequired: boolean;
+}
+
+export interface OAuthBegin {
+  authUrl: string;
+  redirectUri: string;
+  loopback: boolean;
+}
+
+export interface OAuthStatus {
+  signedIn: boolean;
+  pending: boolean;
+  error: string | null;
+}
+
+export interface ImportSource {
+  id: string;
+  name: string;
+  trackCount?: number;
+}
+
+export interface ImportProgress {
+  pluginId: string;
+  sourceName: string;
+  phase: 'fetching' | 'matching' | 'done';
+  done: number;
+  total: number;
+}
+
+export interface ImportSourceSummary {
+  sourceId: string;
+  name: string;
+  playlistId: string | null;
+  total: number;
+  matched: number;
+  added: number;
+  duplicates: number;
+  unmatchedCount: number;
+  unmatched: { title: string; artists: string[] }[];
+  truncated: boolean;
+  error: string | null;
+}
+
+export interface ImportSummary {
+  sources: ImportSourceSummary[];
 }

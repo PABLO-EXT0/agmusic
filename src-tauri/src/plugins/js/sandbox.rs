@@ -91,6 +91,13 @@ pub trait HostBackend: Send + Sync {
     fn get_secret(&self, plugin_id: &str, key: &str) -> Result<Option<String>, String>;
     fn set_secret(&self, plugin_id: &str, key: &str, value: &str) -> Result<(), String>;
     fn get_setting(&self, plugin_id: &str, key: &str) -> Option<String>;
+    /// Registers a plugin's declared OAuth configuration (called when the plugin is loaded).
+    fn register_oauth(&self, _plugin_id: &str, _config: &agmusic_plugin_api::OAuthConfig) {}
+    /// Returns a valid OAuth access token for the plugin, refreshing it when needed; `None` when
+    /// the user has not signed in.
+    fn oauth_access_token(&self, _plugin_id: &str) -> Result<Option<String>, String> {
+        Err("oauth is not available".into())
+    }
     fn log(&self, plugin_id: &str, message: &str) {
         tracing::info!(plugin = plugin_id, "{message}");
     }
@@ -117,6 +124,9 @@ const PRELUDE: &str = r#"
     secrets: Object.freeze({
       get: (k) => { const v = n.getSecret(String(k)); return v === undefined ? null : v; },
       set: (k, v) => n.setSecret(String(k), String(v)),
+    }),
+    oauth: Object.freeze({
+      getAccessToken: () => { const v = n.oauthAccessToken(); return v === undefined ? null : v; },
     }),
     library: Object.freeze({ read: () => n.libraryRead(), write: () => n.libraryWrite() }),
     playback: Object.freeze({ control: () => n.playbackControl() }),
@@ -193,6 +203,17 @@ fn install_host(
                 return deny(&ctx, "secrets");
             }
             b.set_secret(&id, &key, &value).map_err(|e| Exception::throw_message(&ctx, &e))
+        })?,
+    )?;
+
+    let (id, b, p) = (plugin_id.to_string(), backend.clone(), perms.clone());
+    obj.set(
+        "oauthAccessToken",
+        Function::new(ctx.clone(), move |ctx: Ctx<'_>| -> rquickjs::Result<Option<String>> {
+            if !p.secrets {
+                return deny(&ctx, "secrets");
+            }
+            b.oauth_access_token(&id).map_err(|e| Exception::throw_message(&ctx, &e))
         })?,
     )?;
 

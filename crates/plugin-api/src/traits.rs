@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use crate::error::{PluginError, PluginResult};
 use crate::manifest::PluginManifest;
 use crate::models::{
-    AlbumDetail, ArtistDetail, AudioStream, FeedSection, Lyrics, Playlist, SearchResult,
+    AlbumDetail, ArtistDetail, AudioStream, FeedSection, ImportPage, ImportSource, Lyrics, Playlist, SearchResult,
     SearchType, StreamQuality, Track,
 };
 
@@ -25,6 +25,10 @@ pub trait Plugin: Send + Sync {
     }
 
     fn as_scrobbler(&self) -> Option<&dyn ScrobblerPlugin> {
+        None
+    }
+
+    fn as_playlist_import(&self) -> Option<&dyn PlaylistImportPlugin> {
         None
     }
 }
@@ -90,4 +94,13 @@ pub trait LyricsPlugin: Send + Sync {
 pub trait ScrobblerPlugin: Send + Sync {
     async fn now_playing(&self, track: &Track) -> PluginResult<()>;
     async fn scrobble(&self, track: &Track, played_at_unix: i64) -> PluginResult<()>;
+}
+
+/// Reads playlists from an external service. Metadata only: the host matches the returned tracks
+/// against its catalog and creates the local playlists; the plugin never writes to the library.
+#[async_trait]
+pub trait PlaylistImportPlugin: Send + Sync {
+    async fn list_sources(&self) -> PluginResult<Vec<ImportSource>>;
+    /// Returns one page of tracks; pass the previous page's `next` cursor to continue.
+    async fn fetch_playlist(&self, source_id: &str, cursor: Option<&str>) -> PluginResult<ImportPage>;
 }

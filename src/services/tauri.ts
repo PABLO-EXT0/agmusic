@@ -23,6 +23,10 @@ import type {
   PlaybackLogEntry,
   PlaybackState,
   Playlist,
+  ImportSource,
+  ImportSummary,
+  OAuthBegin,
+  OAuthStatus,
   PluginInfo,
   RemoteDevice,
   RemotePairingInfo,
@@ -67,6 +71,41 @@ export function listPlugins(): Promise<PluginInfo[]> {
 /** Enables or disables a registered plugin by ID. */
 export function setPluginEnabled(pluginId: string, enabled: boolean): Promise<void> {
   return tauriInvoke<void>('set_plugin_enabled', { pluginId, enabled });
+}
+
+/** Reads a declared, non-secret plugin setting. */
+export function getPluginSetting(pluginId: string, key: string): Promise<string | null> {
+  return tauriInvoke<string | null>('plugin_get_setting', { pluginId, key });
+}
+
+export function setPluginSetting(pluginId: string, key: string, value: string): Promise<void> {
+  return tauriInvoke<void>('plugin_set_setting', { pluginId, key, value });
+}
+
+/** Starts OAuth sign-in for a plugin; the host opens the system browser. */
+export function pluginOauthStart(pluginId: string): Promise<OAuthBegin> {
+  return tauriInvoke<OAuthBegin>('plugin_oauth_start', { pluginId });
+}
+
+export function pluginOauthStatus(pluginId: string): Promise<OAuthStatus> {
+  return tauriInvoke<OAuthStatus>('plugin_oauth_status', { pluginId });
+}
+
+/** Manual fallback: completes sign-in from the pasted redirect URL. */
+export function pluginOauthSubmit(pluginId: string, redirectUrl: string): Promise<void> {
+  return tauriInvoke<void>('plugin_oauth_submit', { pluginId, redirectUrl });
+}
+
+export function pluginOauthSignOut(pluginId: string): Promise<void> {
+  return tauriInvoke<void>('plugin_oauth_sign_out', { pluginId });
+}
+
+export function pluginImportSources(pluginId: string): Promise<ImportSource[]> {
+  return tauriInvoke<ImportSource[]>('plugin_import_sources', { pluginId });
+}
+
+export function pluginImportRun(pluginId: string, sourceIds: string[]): Promise<ImportSummary> {
+  return tauriInvoke<ImportSummary>('plugin_import_run', { pluginId, sourceIds });
 }
 
 /** Sets the default stream resolver plugin ID. */

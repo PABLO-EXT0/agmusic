@@ -1,5 +1,6 @@
 import { CheckCircle2, Power, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
+import { PluginImportDialog } from '../plugins/PluginImportDialog';
 import { PluginStoreTab } from '../plugins/PluginStoreTab';
 import { usePluginStore } from '../../stores/usePluginStore';
 import type { PluginCapability } from '../../types';
@@ -9,12 +10,15 @@ const CAPABILITY_LABELS: Record<PluginCapability, string> = {
   stream_resolver: 'Stream resolver',
   lyrics: 'Lyrics',
   scrobbler: 'Scrobbler',
+  playlist_import: 'Playlist import',
 };
 
 /** Plugin manager view for inspecting capabilities, toggling plugins, and selecting the default resolver. */
 export function PluginsView() {
   const [tab, setTab] = useState<'installed' | 'store'>('installed');
+  const [importPluginId, setImportPluginId] = useState<string | null>(null);
   const plugins = usePluginStore((s) => s.plugins);
+  const importPlugin = plugins.find((p) => p.manifest.id === importPluginId) ?? null;
   const loading = usePluginStore((s) => s.loading);
   const activeCatalogPluginId = usePluginStore((s) => s.activeCatalogPluginId);
   const fetchPlugins = usePluginStore((s) => s.fetchPlugins);
@@ -145,6 +149,17 @@ export function PluginsView() {
                     </button>
                   )}
 
+                  {manifest.capabilities.includes('playlist_import') && (
+                    <button
+                      type="button"
+                      disabled={!enabled}
+                      onClick={() => setImportPluginId(manifest.id)}
+                      className="rounded-[8px] border border-[rgba(212,175,106,0.36)] bg-[rgba(212,175,106,0.12)] px-3 py-2 text-xs font-medium text-[#D4AF6A] transition-colors hover:bg-[rgba(212,175,106,0.2)] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      Import
+                    </button>
+                  )}
+
                   {canResolve && !isDefaultResolver && (
                     <button
                       type="button"
@@ -175,6 +190,9 @@ export function PluginsView() {
             );
           })}
         </div>
+      )}
+      {importPlugin && (
+        <PluginImportDialog plugin={importPlugin} onClose={() => setImportPluginId(null)} />
       )}
     </div>
   );
