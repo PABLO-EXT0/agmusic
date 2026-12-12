@@ -13,6 +13,7 @@ import { useNavigationStore } from '../../stores/useNavigationStore';
 import { usePlayerStore } from '../../stores/usePlayerStore';
 import { toErrorMessage } from '../../stores/utils';
 import type { ListeningStats, ListeningStatsPeriod } from '../../types';
+import { Art } from './Art';
 
 const PERIOD_OPTIONS: { id: ListeningStatsPeriod; label: string }[] = [
   { id: '7d', label: '7 days' },
@@ -325,7 +326,7 @@ export function ListeningStatsView() {
                             </span>
                             <div className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]">
                               {item.track.artworkUrl ? (
-                                <img
+                                <Art
                                   src={item.track.artworkUrl}
                                   alt={item.track.title}
                                   loading="lazy"
@@ -402,7 +403,7 @@ export function ListeningStatsView() {
                           </span>
                           <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]">
                             {artist.artworkUrl ? (
-                              <img
+                              <Art
                                 src={artist.artworkUrl}
                                 alt={artist.name}
                                 loading="lazy"
@@ -489,7 +490,7 @@ export function ListeningStatsView() {
                             </span>
                             <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]">
                               {album.artworkUrl ? (
-                                <img
+                                <Art
                                   src={album.artworkUrl}
                                   alt={album.title}
                                   loading="lazy"

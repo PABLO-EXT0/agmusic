@@ -21,6 +21,7 @@ import { usePlatform } from './hooks/usePlatform';
 import { useRemoteEvents } from './hooks/useRemoteEvents';
 import { useRemoteNativeBridge } from './hooks/useRemoteNativeBridge';
 import { desktopAudioBridge, initDesktopAudioBridge } from './services/desktopAudio';
+import { applyArtworkAmbientCssVar, extractArtworkColor } from './utils/extractArtworkColor';
 import { isTauriRuntime } from './services/tauri';
 import { useDownloadStore } from './stores/useDownloadStore';
 import { useLibraryStore } from './stores/useLibraryStore';
@@ -72,6 +73,35 @@ export function App() {
   const loadSettings = useSettingsStore((s) => s.loadSettings);
   const loadExtensionConfig = useSettingsStore((s) => s.loadExtensionConfig);
   const clearSettingsError = useSettingsStore((s) => s.clearError);
+  const density = useSettingsStore((s) => s.density);
+  const artCrop = useSettingsStore((s) => s.artCrop);
+  const reduceMotion = useSettingsStore((s) => s.reduceMotion);
+
+  // Appearance settings are exposed as data-* attributes on <html> and consumed by index.css.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.density = density;
+    root.dataset.artCrop = artCrop;
+    root.dataset.reduceMotion = reduceMotion;
+  }, [density, artCrop, reduceMotion]);
+
+  // Single app-level source of `--art-ambient-rgb`, derived from the current track's artwork.
+  const ambientArtUrl = usePlayerStore((s) => s.playback.currentTrack?.artworkUrl);
+  const ambientSeed = usePlayerStore((s) => s.playback.currentTrack?.title);
+  const nowPlayingOpenForGlow = usePlayerStore((s) => s.nowPlayingOpen);
+  useEffect(() => {
+    let cancelled = false;
+    void extractArtworkColor(ambientArtUrl, ambientSeed).then((rgb) => {
+      if (!cancelled) applyArtworkAmbientCssVar(rgb);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [ambientArtUrl, ambientSeed]);
+  // While the Now Playing sheet is open only its own glow layer renders.
+  useEffect(() => {
+    document.documentElement.dataset.npOpen = nowPlayingOpenForGlow ? '1' : '0';
+  }, [nowPlayingOpenForGlow]);
 
   const syncConfigured = useSyncStore((s) => s.status.configured);
   const syncError = useSyncStore((s) => s.error);
@@ -243,6 +273,12 @@ export function App() {
     clearUpdateError();
   }
 
+  const screenKey = detailRoute
+    ? detailRoute.kind === 'album'
+      ? `album:${detailRoute.albumId}`
+      : `artist:${detailRoute.artistId}`
+    : activeTab;
+
   function renderMainContent() {
     if (detailRoute?.kind === 'album') {
       return (
@@ -387,7 +423,13 @@ export function App() {
 
           {isAndroid && <RemoteBanner />}
 
-          {showRemotePanel ? <RemoteControlPanel /> : renderMainContent()}
+          {showRemotePanel ? (
+            <RemoteControlPanel />
+          ) : (
+            <div key={screenKey} className="screen-in min-h-full">
+              {renderMainContent()}
+            </div>
+          )}
         </main>
       </div>
 

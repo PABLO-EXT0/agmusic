@@ -15,6 +15,7 @@ import { usePlayerStore } from '../../stores/usePlayerStore';
 import type { Album, Artist } from '../../types';
 import { SelectTracksButton } from './BulkSelectionBar';
 import { TrackRow } from './TrackRow';
+import { Art } from './Art';
 
 export interface ArtistDetailViewProps {
   pluginId: string;
@@ -49,7 +50,7 @@ function ReleaseGrid({
           >
             <div className="mb-2.5 flex aspect-square items-center justify-center overflow-hidden rounded-[4px] bg-[#1C1B18]">
               {album.artworkUrl ? (
-                <img
+                <Art
                   src={album.artworkUrl}
                   alt={album.title}
                   loading="lazy"
@@ -124,7 +125,7 @@ export function ArtistDetailView({
       <div className="flex flex-col items-center gap-5 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-5 text-center sm:flex-row sm:items-end sm:p-6 sm:text-left">
         <div className="flex h-32 w-32 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[rgba(244,241,234,0.1)] bg-[#1C1B18] sm:h-36 sm:w-36">
           {artist?.artworkUrl ? (
-            <img
+            <Art
               src={artist.artworkUrl}
               alt={artist.name}
               className="h-full w-full object-cover"

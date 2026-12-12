@@ -20,6 +20,14 @@
   --semantic-error: #D96B6B;
   --art-ambient-rgb: 44, 38, 28;
   --ease-vesper: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 120ms;
+  --dur-base: 220ms;
+  --dur-slow: 420ms;
+  --stagger: 35ms;
+  --press-scale: 0.97;
+  --shimmer-dur: 1.4s;
+  --row-h: 56px;
+  --row-gap: 12px;
 
   /* Compatibility aliases */
   --bg-primary: var(--bg-canvas);
@@ -141,13 +149,243 @@ input[type="range"].vesper-range::-moz-range-thumb {
   background: rgba(212, 175, 106, 0.4);
 }
 
+/* Density: row height and gaps only; fonts and 44px tap targets are unchanged. */
+html[data-density="compact"] {
+  --row-h: 44px;
+  --row-gap: 8px;
+}
+
+html[data-density="spacious"] {
+  --row-h: 68px;
+  --row-gap: 16px;
+}
+
+/* Art crop: trims the black bars of 16:9 YouTube thumbnails shown as 4:3. Set per-image via data-yt. */
+html[data-art-crop="fill"] [data-art-box="1"][data-square] img[data-yt="1"] {
+  transform: scale(1.34);
+}
+
+/* Motion primitives (transform and opacity only) */
+@keyframes vesper-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes vesper-screen {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes vesper-shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+.rise {
+}
+
+/* Entrance plays once per row identity (see TrackRow), so virtualized remounts stay still. */
+.tr-row-enter {
+  animation: vesper-rise var(--dur-base) var(--ease-vesper) backwards;
+  animation-delay: calc(var(--i, 0) * var(--stagger));
+}
+
+.screen-in {
+  animation: vesper-screen var(--dur-base) var(--ease-vesper) backwards;
+}
+
+.sk {
+  background: linear-gradient(100deg, #1C1B18 30%, #2B2924 50%, #1C1B18 70%);
+  background-size: 200% 100%;
+  animation: vesper-shimmer var(--shimmer-dur) linear infinite;
+}
+
+.press {
+  transition:
+    transform var(--dur-fast) var(--ease-vesper),
+    background-color var(--dur-fast) var(--ease-vesper);
+}
+
+.press:active {
+  transform: scale(var(--press-scale));
+}
+
+/* Track rows: hover wash, press, focus ring, entrance stagger */
+.tr-row {
+  min-height: max(44px, var(--row-h));
+  transition:
+    background-color var(--dur-fast) var(--ease-vesper),
+    border-color var(--dur-fast) var(--ease-vesper),
+    transform var(--dur-fast) var(--ease-vesper);
+  animation: vesper-rise var(--dur-base) var(--ease-vesper) backwards;
+  animation-delay: calc(var(--i, 0) * var(--stagger));
+}
+
+.tr-row:not(.tr-row-active):hover {
+  background-image: linear-gradient(90deg, rgba(212, 175, 106, 0.14), rgba(36, 34, 30, 0.6) 60%);
+}
+
+.tr-row:active {
+  transform: scale(var(--press-scale));
+}
+
+.tr-row button:focus-visible {
+  outline: 2px solid var(--accent-gold);
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+
+/* Fade-in art wrapper */
+.art-img {
+  opacity: 0;
+  transition: opacity var(--dur-base) var(--ease-vesper);
+}
+
+.art-img[data-loaded="1"] {
+  opacity: 1;
+}
+
+/* Cards: lift on hover, press on active */
+.card-lift {
+  transition:
+    transform var(--dur-base) var(--ease-vesper),
+    background-color var(--dur-base) var(--ease-vesper),
+    border-color var(--dur-base) var(--ease-vesper);
+}
+
+.card-lift:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent-gold-border);
+}
+
+.card-lift:active {
+  transform: scale(var(--press-scale));
+}
+
+/* Art-derived glow: one layer behind its host (host needs `isolate` and a positioning context). */
+.art-glow {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 70%;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(70% 80% at 50% 0, rgba(var(--art-ambient-rgb), 0.75), transparent 75%);
+  animation: vesper-glow var(--dur-slow) var(--ease-vesper) backwards;
+}
+
+html[data-np-open="1"] .art-glow:not(.np-glow) {
+  display: none;
+}
+
+@keyframes vesper-glow {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Play/pause icon morph (cross-rotate) */
+.pp-icon {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+}
+
+.pp-icon > svg {
+  transition:
+    transform var(--dur-base) var(--ease-vesper),
+    opacity var(--dur-base) var(--ease-vesper);
+}
+
+.pp-icon > svg:nth-child(2) {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
+
+.pp-icon[data-playing="1"] > svg:nth-child(1) {
+  opacity: 0;
+  transform: scale(0.4) rotate(-45deg);
+}
+
+.pp-icon[data-playing="0"] > svg:nth-child(2) {
+  opacity: 0;
+  transform: scale(0.4) rotate(45deg);
+}
+
+/* Now Playing sheet slide-up */
+@keyframes vesper-sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+.np-sheet {
+  animation: vesper-sheet-up var(--dur-slow) var(--ease-vesper) backwards;
+}
+
+/* Default: honor the OS setting. "Off" in Appearance opts out of this block. */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  html:not([data-reduce-motion="off"]) *,
+  html:not([data-reduce-motion="off"]) *::before,
+  html:not([data-reduce-motion="off"]) *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+
+  html:not([data-reduce-motion="off"]) .sk {
+    animation: none;
+  }
+
+  html:not([data-reduce-motion="off"]) .np-sheet,
+  html:not([data-reduce-motion="off"]) .rise,
+  html:not([data-reduce-motion="off"]) .tr-row-enter,
+  html:not([data-reduce-motion="off"]) .screen-in {
+    animation: none;
+  }
+}
+
+/* Reduce motion forced On: no stagger/translate/scale, static shimmer, glow color kept. */
+html[data-reduce-motion="on"] *,
+html[data-reduce-motion="on"] *::before,
+html[data-reduce-motion="on"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+html[data-reduce-motion="on"] .sk,
+html[data-reduce-motion="on"] .np-sheet,
+html[data-reduce-motion="on"] .rise,
+html[data-reduce-motion="on"] .tr-row-enter,
+html[data-reduce-motion="on"] .screen-in {
+  animation: none;
+}
+
+html[data-reduce-motion="on"] .tr-row:active,
+html[data-reduce-motion="on"] .press:active,
+html[data-reduce-motion="on"] .card-lift:hover,
+html[data-reduce-motion="on"] .card-lift:active {
+  transform: none;
 }

@@ -30,6 +30,8 @@ import { formatStreamQualityBadge } from './format';
 import { SelectTracksButton } from './BulkSelectionBar';
 import { PullToRefresh } from './PullToRefresh';
 import { TrackRow } from './TrackRow';
+import { Art } from './Art';
+import { SkeletonCard, SkeletonHero, SkeletonRow } from './Skeleton';
 
 function qualityToBitrateLabel(
   quality: StreamQuality,
@@ -81,7 +83,7 @@ function HorizontalTrackStrip({
               className="relative mb-2.5 flex aspect-square w-full items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]"
             >
               {track.artworkUrl ? (
-                <img
+                <Art
                   src={track.artworkUrl}
                   alt={track.title}
                   loading="lazy"
@@ -295,7 +297,7 @@ export function HomeView() {
         <div className="flex items-center gap-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4">
           <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]">
             {selectedPlaylist.artworkUrl ? (
-              <img
+              <Art
                 src={selectedPlaylist.artworkUrl}
                 alt={selectedPlaylist.title}
                 className="h-full w-full object-cover"
@@ -316,7 +318,7 @@ export function HomeView() {
         </div>
 
         {playlistTracksQuery.isLoading ? (
-          <p className="text-sm text-[#A09A8E]">Loading playlist tracks</p>
+          <SkeletonRow count={6} />
         ) : playlistTracksQuery.isError ? (
           <p className="rounded-[10px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-3 text-sm text-[#D96B6B]">
             {(playlistTracksQuery.error as Error).message}
@@ -373,7 +375,14 @@ export function HomeView() {
             <h2 className="text-base font-semibold text-[#F4F1EA]">
               Continue listening
             </h2>
-            <div className="flex items-center justify-between gap-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4">
+            <div
+              className={`relative isolate flex items-center justify-between gap-4 overflow-hidden rounded-[12px] border bg-[#131210] p-4 ${
+                isPlaying
+                  ? 'border-[rgba(212,175,106,0.36)]'
+                  : 'border-[rgba(244,241,234,0.08)]'
+              }`}
+            >
+              <div aria-hidden="true" className="art-glow" />
               <button
                 type="button"
                 onClick={openNowPlaying}
@@ -381,7 +390,7 @@ export function HomeView() {
               >
                 <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] sm:h-20 sm:w-20">
                   {currentTrack.artworkUrl ? (
-                    <img
+                    <Art
                       src={currentTrack.artworkUrl}
                       alt={currentTrack.title}
                       className="h-full w-full object-cover"
@@ -439,11 +448,11 @@ export function HomeView() {
                   key={`${album.pluginId}:${album.id}`}
                   type="button"
                   onClick={() => openAlbum(album.pluginId, album.id, album)}
-                  className="group flex w-36 shrink-0 flex-col rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2.5 text-left transition-colors hover:border-[rgba(212,175,106,0.36)] hover:bg-[#1C1B18] sm:w-44"
+                  className="group flex w-36 shrink-0 flex-col card-lift rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2.5 text-left hover:border-[rgba(212,175,106,0.36)] hover:bg-[#1C1B18] sm:w-44"
                 >
                   <div className="mb-2.5 flex aspect-square w-full items-center justify-center overflow-hidden rounded-[4px] bg-[#1C1B18]">
                     {album.artworkUrl ? (
-                      <img
+                      <Art
                         src={album.artworkUrl}
                         alt={album.title}
                         loading="lazy"
@@ -530,11 +539,11 @@ export function HomeView() {
                       key={`${playlist.pluginId}:${playlist.id}`}
                       type="button"
                       onClick={() => setSelectedPlaylist(playlist)}
-                      className="flex w-40 shrink-0 flex-col rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2.5 text-left transition-colors hover:border-[rgba(212,175,106,0.36)] hover:bg-[#1C1B18]"
+                      className="flex w-40 shrink-0 flex-col card-lift rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2.5 text-left hover:border-[rgba(212,175,106,0.36)] hover:bg-[#1C1B18]"
                     >
                       <div className="mb-2.5 flex aspect-square w-full items-center justify-center overflow-hidden rounded-[4px] bg-[#1C1B18]">
                         {playlist.artworkUrl ? (
-                          <img
+                          <Art
                             src={playlist.artworkUrl}
                             alt={playlist.title}
                             loading="lazy"
@@ -557,15 +566,10 @@ export function HomeView() {
             )}
 
             {feedQuery.isLoading ? (
-              <div className="space-y-3">
-                <div className="h-5 w-40 rounded-[4px] bg-[#1C1B18]" />
-                <div className="flex gap-3 overflow-hidden">
-                  {Array.from({ length: 4 }).map((_, idx) => (
-                    <div
-                      key={idx}
-                      className="h-48 w-36 shrink-0 rounded-[6px] border border-[rgba(244,241,234,0.06)] bg-[#131210]"
-                    />
-                  ))}
+              <div className="space-y-4">
+                <SkeletonHero />
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                  <SkeletonCard count={4} />
                 </div>
               </div>
             ) : feedQuery.isError ? (
@@ -602,11 +606,11 @@ export function HomeView() {
                           key={`${album.pluginId}:${album.id}`}
                           type="button"
                           onClick={() => openAlbum(album.pluginId, album.id, album)}
-                          className="flex w-36 shrink-0 flex-col rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2.5 text-left transition-colors hover:border-[rgba(212,175,106,0.36)] hover:bg-[#1C1B18] sm:w-40"
+                          className="flex w-36 shrink-0 flex-col card-lift rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2.5 text-left hover:border-[rgba(212,175,106,0.36)] hover:bg-[#1C1B18] sm:w-40"
                         >
                           <div className="mb-2.5 flex aspect-square w-full items-center justify-center overflow-hidden rounded-[4px] bg-[#1C1B18]">
                             {album.artworkUrl ? (
-                              <img
+                              <Art
                                 src={album.artworkUrl}
                                 alt={album.title}
                                 loading="lazy"
@@ -634,11 +638,11 @@ export function HomeView() {
                           key={`${playlist.pluginId}:${playlist.id}`}
                           type="button"
                           onClick={() => setSelectedPlaylist(playlist)}
-                          className="flex w-36 shrink-0 flex-col rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2.5 text-left transition-colors hover:border-[rgba(212,175,106,0.36)] hover:bg-[#1C1B18] sm:w-40"
+                          className="flex w-36 shrink-0 flex-col card-lift rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2.5 text-left hover:border-[rgba(212,175,106,0.36)] hover:bg-[#1C1B18] sm:w-40"
                         >
                           <div className="mb-2.5 flex aspect-square w-full items-center justify-center overflow-hidden rounded-[4px] bg-[#1C1B18]">
                             {playlist.artworkUrl ? (
-                              <img
+                              <Art
                                 src={playlist.artworkUrl}
                                 alt={playlist.title}
                                 loading="lazy"
