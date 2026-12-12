@@ -406,6 +406,32 @@ export function PlayerBar() {
                 >
                   <MicVocal className="h-4 w-4" strokeWidth={1.5} />
                 </button>
+
+                <button
+                  type="button"
+                  aria-label={playback.volume === 0 ? 'Unmute' : 'Mute'}
+                  onClick={() => void changeVolume(playback.volume === 0 ? 0.8 : 0)}
+                  className="flex h-9 w-8 shrink-0 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
+                >
+                  {playback.volume === 0 ? (
+                    <VolumeX className="h-4 w-4" strokeWidth={1.5} />
+                  ) : (
+                    <Volume2 className="h-4 w-4" strokeWidth={1.5} />
+                  )}
+                </button>
+                <input
+                  type="range"
+                  aria-label="Volume"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={playback.volume}
+                  onChange={(e) => void changeVolume(Number(e.target.value))}
+                  style={{
+                    background: `linear-gradient(to right, #D4AF6A ${volumePct}%, rgba(244, 241, 234, 0.14) ${volumePct}%)`,
+                  }}
+                  className="vesper-range h-[3px] w-12 shrink-0 rounded-full"
+                />
               </div>
             )}
           </div>
@@ -618,7 +644,7 @@ export function PlayerBar() {
                     type="button"
                     aria-label="Open lyrics"
                     onClick={() => void fetchLyrics(track)}
-                    className="flex h-7 w-7 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA] xl:h-8 xl:w-8"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA] xl:h-8 xl:w-8"
                   >
                     <MicVocal className="h-4 w-4" strokeWidth={1.5} />
                   </button>
@@ -648,7 +674,7 @@ export function PlayerBar() {
                     setEqOpen(true);
                   }
                 }}
-                className="flex h-7 w-7 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA] xl:h-8 xl:w-8"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA] xl:h-8 xl:w-8"
               >
                 <Sliders className="h-4 w-4" strokeWidth={1.5} />
               </button>
@@ -778,7 +804,7 @@ export function PlayerBar() {
                 type="button"
                 aria-label={playback.volume === 0 ? 'Unmute' : 'Mute'}
                 onClick={() => void changeVolume(playback.volume === 0 ? 0.8 : 0)}
-                className="flex h-7 w-7 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA] xl:h-8 xl:w-8"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA] xl:h-8 xl:w-8"
               >
                 {playback.volume === 0 ? (
                   <VolumeX className="h-4 w-4" strokeWidth={1.5} />
@@ -798,7 +824,7 @@ export function PlayerBar() {
                 style={{
                   background: `linear-gradient(to right, #D4AF6A ${volumePct}%, rgba(244, 241, 234, 0.14) ${volumePct}%)`,
                 }}
-                className="vesper-range hidden h-[3px] w-14 rounded-full lg:block xl:w-20"
+                className="vesper-range h-[3px] w-12 shrink-0 rounded-full lg:w-14 xl:w-20"
               />
             </div>
           )}
