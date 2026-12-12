@@ -91,7 +91,7 @@ fn playback_for(state: &PlaybackState) -> MediaPlayback {
     match state.status {
         PlaybackStatus::Playing | PlaybackStatus::Loading => MediaPlayback::Playing { progress },
         PlaybackStatus::Paused => MediaPlayback::Paused { progress },
-        PlaybackStatus::Idle => MediaPlayback::Stopped,
+        PlaybackStatus::Idle | PlaybackStatus::Error => MediaPlayback::Stopped,
     }
 }
 

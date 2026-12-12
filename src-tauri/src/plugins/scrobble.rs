@@ -74,7 +74,7 @@ impl ScrobbleTracker {
         duration_ms: u64,
         now_unix: i64,
     ) -> Vec<ScrobbleAction> {
-        let Some(track) = track.filter(|_| status != PlaybackStatus::Idle) else {
+        let Some(track) = track.filter(|_| !matches!(status, PlaybackStatus::Idle | PlaybackStatus::Error)) else {
             self.current = None;
             return Vec::new();
         };

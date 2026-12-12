@@ -162,6 +162,8 @@ pub enum PlaybackStatus {
     Loading,
     Playing,
     Paused,
+    /// The last resolve/load attempt failed; see `PlaybackState::error`.
+    Error,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

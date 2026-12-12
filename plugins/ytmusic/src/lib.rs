@@ -1,5 +1,6 @@
 #![recursion_limit = "256"]
 
+mod clients;
 mod innertube;
 
 use agmusic_plugin_api::{
@@ -25,6 +26,17 @@ impl YtMusicPlugin {
         let manifest = PluginManifest::from_json_str(include_str!("../plugin.json"))?;
         let client = InnerTubeClient::new()?;
         Ok(Self { manifest, client })
+    }
+
+    /// Sets (at construction) the directory where the remote `yt-clients.json` is cached.
+    pub fn with_clients_cache_dir(mut self, dir: std::path::PathBuf) -> Self {
+        self.client = self.client.with_clients_cache_dir(dir);
+        self
+    }
+
+    /// Sets the directory where the remote `yt-clients.json` is cached (typically the app data dir).
+    pub async fn set_clients_cache_dir(&self, dir: Option<std::path::PathBuf>) {
+        self.client.set_clients_cache_dir(dir).await;
     }
 
     /// Attaches an optional async fallback resolver invoked when InnerTube player clients fail.

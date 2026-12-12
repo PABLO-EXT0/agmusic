@@ -19,4 +19,4 @@ url = "2"
 tokio = { workspace = true, features = ["process"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt", "macros"] }
+tokio = { workspace = true, features = ["rt", "macros", "net", "io-util", "time"] }

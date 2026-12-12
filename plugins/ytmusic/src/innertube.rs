@@ -15,6 +15,8 @@ use tokio::sync::RwLock;
 use tracing::{debug, warn};
 use url::Url;
 
+use crate::clients::{self, PlayerClientProfile};
+
 /// Optional async fallback resolver invoked with a watch URL when InnerTube clients fail.
 pub type StreamFallbackFn = Arc<
     dyn Fn(String) -> Pin<Box<dyn Future<Output = PluginResult<AudioStream>> + Send>> + Send + Sync,
@@ -33,68 +35,12 @@ const WEB_REMIX_USER_AGENT: &str =
 const DEFAULT_STREAM_TTL_SECONDS: i64 = 21_600;
 const LOW_QUALITY_CAP_BPS: u32 = 96_000;
 const MEDIUM_QUALITY_CAP_BPS: u32 = 160_000;
+/// Overall budget for resolving a stream (InnerTube clients plus yt-dlp fallback).
+const YTDLP_MISSING_MSG: &str = "yt-dlp is not installed or not on PATH";
+pub(crate) const RESOLVE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+/// Budget for the InnerTube client race alone, leaving time for the yt-dlp fallback.
+const INNERTUBE_RACE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(4);
 const BOT_WALL_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(600);
-
-/// InnerTube client profile used for `/youtubei/v1/player` audio resolution.
-#[derive(Debug, Clone, Copy)]
-struct PlayerClientProfile {
-    client_id: &'static str,
-    name: &'static str,
-    version: &'static str,
-    user_agent: &'static str,
-    os_name: &'static str,
-    os_version: &'static str,
-    device_make: Option<&'static str>,
-    device_model: Option<&'static str>,
-    android_sdk_version: Option<u32>,
-}
-
-const PLAYER_CLIENTS: &[PlayerClientProfile] = &[
-    PlayerClientProfile {
-        client_id: "28",
-        name: "ANDROID_VR",
-        version: "1.65.10",
-        user_agent: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-        os_name: "Android",
-        os_version: "12L",
-        device_make: Some("Oculus"),
-        device_model: Some("Quest 3"),
-        android_sdk_version: Some(32),
-    },
-    PlayerClientProfile {
-        client_id: "101",
-        name: "VISIONOS",
-        version: "1.02",
-        user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
-        os_name: "visionOS",
-        os_version: "26.5.23O471",
-        device_make: Some("Apple"),
-        device_model: Some("RealityDevice17,1"),
-        android_sdk_version: None,
-    },
-    PlayerClientProfile {
-        client_id: "75",
-        name: "TVHTML5_SIMPLY",
-        version: "1.0",
-        user_agent: "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
-        os_name: "Cobalt",
-        os_version: "22",
-        device_make: None,
-        device_model: None,
-        android_sdk_version: None,
-    },
-    PlayerClientProfile {
-        client_id: "5",
-        name: "IOS",
-        version: "20.10.4",
-        user_agent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-        os_name: "iPhone",
-        os_version: "18.3.2.22D82",
-        device_make: Some("Apple"),
-        device_model: Some("iPhone16,2"),
-        android_sdk_version: None,
-    },
-];
 
 /// Resolved direct H.264/MP4 video stream URL and playback metadata.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,6 +72,29 @@ pub(crate) struct VideoFormatCandidate {
     pub itag: Option<u64>,
 }
 
+/// Cached client table plus refresh bookkeeping. Remote refreshes happen in the background.
+#[derive(Default)]
+struct ClientsState {
+    all: Vec<PlayerClientProfile>,
+    loaded: bool,
+    last_ok: Option<std::time::Instant>,
+    last_attempt: Option<std::time::Instant>,
+    refreshing: bool,
+}
+
+impl ClientsState {
+    fn needs_refresh(&self) -> bool {
+        if self.refreshing {
+            return false;
+        }
+        if self.last_ok.is_some_and(|t| t.elapsed() < clients::CLIENTS_CACHE_TTL) {
+            return false;
+        }
+        self.last_attempt
+            .map_or(true, |t| t.elapsed() >= clients::CLIENTS_RETRY_INTERVAL)
+    }
+}
+
 /// Pure Rust InnerTube HTTP client for YouTube Music catalog and audio stream resolution.
 pub(crate) struct InnerTubeClient {
     http: Client,
@@ -133,6 +102,9 @@ pub(crate) struct InnerTubeClient {
     cookie: RwLock<Option<String>>,
     stream_fallback: RwLock<Option<StreamFallbackFn>>,
     bot_wall_until: RwLock<Option<std::time::Instant>>,
+    clients: std::sync::Arc<RwLock<ClientsState>>,
+    clients_cache_dir: RwLock<Option<std::path::PathBuf>>,
+    clients_url: String,
 }
 
 impl InnerTubeClient {
@@ -149,6 +121,9 @@ impl InnerTubeClient {
             cookie: RwLock::new(None),
             stream_fallback: RwLock::new(None),
             bot_wall_until: RwLock::new(None),
+            clients: std::sync::Arc::new(RwLock::new(ClientsState::default())),
+            clients_cache_dir: RwLock::new(None),
+            clients_url: clients::REMOTE_CLIENTS_URL.to_string(),
         })
     }
 
@@ -185,6 +160,63 @@ impl InnerTubeClient {
 
     pub(crate) async fn clear_visitor_data(&self) {
         *self.visitor_data.write().await = None;
+    }
+
+    pub(crate) fn with_clients_cache_dir(mut self, dir: std::path::PathBuf) -> Self {
+        self.clients_cache_dir = RwLock::new(Some(dir));
+        self
+    }
+
+    /// Sets the directory used to cache the remote `yt-clients.json` and kicks off a
+    /// background refresh.
+    pub(crate) async fn set_clients_cache_dir(&self, dir: Option<std::path::PathBuf>) {
+        *self.clients_cache_dir.write().await = dir;
+        *self.clients.write().await = ClientsState::default();
+        let _ = self.active_clients().await;
+    }
+
+    /// Returns the clients usable without a PO token. Never touches the network on the caller's
+    /// path: uses the disk cache or built-in table, and refreshes the remote config in a
+    /// background task when stale (retrying after [`clients::CLIENTS_RETRY_INTERVAL`] on failure).
+    pub(crate) async fn active_clients(&self) -> Vec<PlayerClientProfile> {
+        let dir = self.clients_cache_dir.read().await.clone();
+        let (usable, spawn) = {
+            let mut st = self.clients.write().await;
+            if !st.loaded {
+                let (all, fresh) = clients::load_local(dir.as_deref(), clients::CLIENTS_CACHE_TTL);
+                st.all = all;
+                st.loaded = true;
+                if fresh {
+                    st.last_ok = Some(std::time::Instant::now());
+                }
+            }
+            let spawn = st.needs_refresh();
+            if spawn {
+                st.refreshing = true;
+                st.last_attempt = Some(std::time::Instant::now());
+            }
+            (clients::usable_clients(&st.all), spawn)
+        };
+        if spawn {
+            let state = self.clients.clone();
+            let http = self.http.clone();
+            let url = self.clients_url.clone();
+            tokio::spawn(async move {
+                let res =
+                    clients::refresh_remote(&http, &url, dir.as_deref(), clients::CLIENTS_FETCH_TIMEOUT)
+                        .await;
+                let mut st = state.write().await;
+                st.refreshing = false;
+                match res {
+                    Ok(all) => {
+                        st.all = all;
+                        st.last_ok = Some(std::time::Instant::now());
+                    }
+                    Err(err) => warn!(error = %err, "remote yt-clients.json unavailable; keeping current clients"),
+                }
+            });
+        }
+        usable
     }
 
     /// Searches YouTube Music using the `WEB_REMIX` InnerTube client.
@@ -412,9 +444,26 @@ impl InnerTubeClient {
         Ok(parse_related_tracks_response(&payload, video_id))
     }
 
-    /// Resolves a direct ad-free audio stream URL for `video_id` by racing reliable InnerTube
-    /// player clients concurrently (without web cookies), then falling back to `yt-dlp`.
+    /// Resolves a direct ad-free audio stream URL for `video_id`: races the InnerTube clients
+    /// that do not need a PO token (short budget), then falls back to `yt-dlp`. The whole
+    /// operation is bounded by [`RESOLVE_DEADLINE`].
     pub(crate) async fn resolve_audio_stream(
+        &self,
+        video_id: &str,
+        quality: StreamQuality,
+    ) -> PluginResult<AudioStream> {
+        match tokio::time::timeout(RESOLVE_DEADLINE, self.resolve_audio_inner(video_id, quality))
+            .await
+        {
+            Ok(res) => res,
+            Err(_) => Err(PluginError::Network(format!(
+                "timed out resolving stream for `{video_id}` after {}s",
+                RESOLVE_DEADLINE.as_secs()
+            ))),
+        }
+    }
+
+    async fn resolve_audio_inner(
         &self,
         video_id: &str,
         quality: StreamQuality,
@@ -427,157 +476,117 @@ impl InnerTubeClient {
             }
         }
 
+        let started = std::time::Instant::now();
         let cookie = self.cookie.read().await.clone();
-        let cached_vd = self.visitor_data.read().await.clone();
-        let (mut stream_res, fresh_vd) =
-            race_player_clients(&self.http, video_id, quality, cached_vd.clone(), cookie.as_deref())
-                .await;
+        let profiles = self.active_clients().await;
+        let err = if profiles.is_empty() {
+            debug!(video_id, "no PO-token-free InnerTube clients; going straight to fallback");
+            PluginError::NotFound("no InnerTube client available without a PO token".into())
+        } else {
+            let race = race_player_clients(&self.http, &profiles, video_id, quality, cookie.as_deref());
+            let mut err = match tokio::time::timeout(INNERTUBE_RACE_DEADLINE, race).await {
+                Ok(Ok(stream)) => return Ok(stream),
+                Ok(Err(err)) => err,
+                Err(_) => PluginError::Network("InnerTube player clients timed out".into()),
+            };
+            if cookie.is_some() {
+                // Authenticated requests can be rejected where anonymous ones succeed: retry once
+                // anonymously, bounded by what is left of the overall deadline (minus yt-dlp reserve).
+                let budget = RESOLVE_DEADLINE
+                    .saturating_sub(started.elapsed())
+                    .saturating_sub(std::time::Duration::from_secs(2))
+                    .min(INNERTUBE_RACE_DEADLINE);
+                if budget >= std::time::Duration::from_secs(1) {
+                    warn!(video_id, error = %err, "authenticated InnerTube player clients failed; retrying anonymously");
+                    let race = race_player_clients(&self.http, &profiles, video_id, quality, None);
+                    match tokio::time::timeout(budget, race).await {
+                        Ok(Ok(stream)) => return Ok(stream),
+                        Ok(Err(anon_err)) => err = anon_err,
+                        Err(_) => err = PluginError::Network("anonymous InnerTube player clients timed out".into()),
+                    }
+                }
+            }
+            err
+        };
+        warn!(video_id, error = %err, "InnerTube player clients failed");
+        *self.visitor_data.write().await = None;
 
-        if stream_res.is_err() && cookie.is_some() {
-            warn!(video_id, "authenticated InnerTube player clients failed; retrying anonymously");
-            let (anon_res, anon_vd) =
-                race_player_clients(&self.http, video_id, quality, None, None).await;
-            if anon_res.is_ok() {
-                stream_res = anon_res;
-            }
-            if let Some(vd) = anon_vd {
-                *self.visitor_data.write().await = Some(vd);
-            }
-        } else if let Some(vd) = fresh_vd {
-            if cached_vd.is_none() {
-                *self.visitor_data.write().await = Some(vd);
+        let mut ytdlp_err: Option<PluginError> = None;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            debug!(video_id, "attempting yt-dlp fallback");
+            match resolve_via_ytdlp(video_id, cookie.as_deref()).await {
+                Ok(stream) => return Ok(stream),
+                Err(yt_err) => {
+                    warn!(video_id, error = %yt_err, "yt-dlp fallback failed");
+                    ytdlp_err = Some(yt_err);
+                }
             }
         }
+        let ytdlp_note = ytdlp_err
+            .as_ref()
+            .filter(|e| e.to_string().contains(YTDLP_MISSING_MSG))
+            .map(|e| e.to_string());
+        let with_note = |e: PluginError| match &ytdlp_note {
+            Some(note) => PluginError::Network(format!("{e}; {note}")),
+            None => e,
+        };
 
-        match stream_res {
-            Ok(stream) => return Ok(stream),
-            Err(err) => {
-                warn!(video_id, error = %err, "all InnerTube player clients failed");
-                *self.visitor_data.write().await = None;
-
-                #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                {
-                    debug!(video_id, "attempting yt-dlp fallback");
-                    match resolve_via_ytdlp(video_id, cookie.as_deref()).await {
-                        Ok(stream) => return Ok(stream),
-                        Err(yt_err) => {
-                            warn!(video_id, error = %yt_err, "yt-dlp fallback failed");
-                        }
-                    }
-                }
-
-                if let Some(fallback_fn) = fallback.as_ref() {
-                    if looks_like_bot_wall(&err) {
-                        warn!(video_id, "InnerTube returned bot-wall check; enabling fallback cooldown");
-                        self.mark_bot_walled().await;
-                    }
-                    return invoke_stream_fallback(fallback_fn, video_id).await;
-                } else {
-                    // Without a yt-dlp fallback hook (e.g. standalone Rust tests), retry once with a clean visitor_id.
-                    let (retry_res, retry_vd) =
-                        race_player_clients(&self.http, video_id, quality, None, None).await;
-                    if let Some(vd) = retry_vd {
-                        *self.visitor_data.write().await = Some(vd);
-                    }
-                    if let Ok(stream) = retry_res {
-                        return Ok(stream);
-                    }
-                }
-
-                Err(err)
+        if let Some(fallback_fn) = fallback.as_ref() {
+            if looks_like_bot_wall(&err) {
+                warn!(video_id, "InnerTube returned bot-wall check; enabling fallback cooldown");
+                self.mark_bot_walled().await;
             }
+            return invoke_stream_fallback(fallback_fn, video_id).await.map_err(with_note);
+        }
+        Err(with_note(err))
+    }
+
+    /// Resolves a direct H.264 MP4 video stream URL for `video_id` via PO-token-free InnerTube
+    /// clients, falling back to `yt-dlp` on desktop. Bounded by [`RESOLVE_DEADLINE`].
+    pub(crate) async fn resolve_video_stream(&self, video_id: &str) -> PluginResult<VideoStream> {
+        match tokio::time::timeout(RESOLVE_DEADLINE, self.resolve_video_inner(video_id)).await {
+            Ok(res) => res,
+            Err(_) => Err(PluginError::Network(format!(
+                "timed out resolving video stream for `{video_id}`"
+            ))),
         }
     }
 
-    /// Resolves a direct H.264 MP4 video stream URL for `video_id` via InnerTube player clients,
-    /// falling back to anonymous requests or `yt-dlp` on desktop when needed.
-    pub(crate) async fn resolve_video_stream(&self, video_id: &str) -> PluginResult<VideoStream> {
+    async fn resolve_video_inner(&self, video_id: &str) -> PluginResult<VideoStream> {
         let cookie = self.cookie.read().await.clone();
-        let cached_vd = self.visitor_data.read().await.clone();
-
-        let (mut stream_res, fresh_vd) = race_player_clients_with(
-            &self.http,
-            video_id,
-            cached_vd.clone(),
-            cookie.as_deref(),
-            |http_c, vid, profile, vd, ck| async move {
-                fetch_profile_video_stream(&http_c, &vid, profile, vd.as_deref(), ck.as_deref())
-                    .await
-            },
-        )
-        .await;
-
-        if stream_res.is_err() && cookie.is_some() {
-            warn!(video_id, "authenticated InnerTube video clients failed; retrying anonymously");
-            let (anon_res, anon_vd) = race_player_clients_with(
+        let profiles = self.active_clients().await;
+        let err = if profiles.is_empty() {
+            PluginError::NotFound("no InnerTube client available without a PO token".into())
+        } else {
+            let race = race_player_clients_with(
                 &self.http,
+                &profiles,
                 video_id,
-                None,
-                None,
-                |http_c, vid, profile, vd, ck| async move {
-                    fetch_profile_video_stream(&http_c, &vid, profile, vd.as_deref(), ck.as_deref())
+                cookie.as_deref(),
+                |http_c, vid, profile, ck| async move {
+                    let vd = fetch_visitor_data(&http_c, &profile).await;
+                    fetch_profile_video_stream(&http_c, &vid, &profile, vd.as_deref(), ck.as_deref())
                         .await
                 },
-            )
-            .await;
-            if anon_res.is_ok() {
-                stream_res = anon_res;
+            );
+            match tokio::time::timeout(INNERTUBE_RACE_DEADLINE, race).await {
+                Ok(Ok(stream)) => return Ok(stream),
+                Ok(Err(err)) => err,
+                Err(_) => PluginError::Network("InnerTube video clients timed out".into()),
             }
-            if let Some(vd) = anon_vd {
-                *self.visitor_data.write().await = Some(vd);
-            }
-        } else if let Some(vd) = fresh_vd {
-            if cached_vd.is_none() {
-                *self.visitor_data.write().await = Some(vd);
-            }
-        }
+        };
+        warn!(video_id, error = %err, "InnerTube video player clients failed");
 
-        match stream_res {
-            Ok(stream) => Ok(stream),
-            Err(err) => {
-                warn!(video_id, error = %err, "all InnerTube video player clients failed");
-                *self.visitor_data.write().await = None;
-
-                #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                {
-                    debug!(video_id, "attempting yt-dlp video fallback");
-                    match resolve_video_via_ytdlp(video_id, cookie.as_deref()).await {
-                        Ok(stream) => return Ok(stream),
-                        Err(yt_err) => {
-                            warn!(video_id, error = %yt_err, "yt-dlp video fallback failed");
-                        }
-                    }
-                }
-
-                if cookie.is_none() && cached_vd.is_some() {
-                    let (retry_res, retry_vd) = race_player_clients_with(
-                        &self.http,
-                        video_id,
-                        None,
-                        None,
-                        |http_c, vid, profile, vd, ck| async move {
-                            fetch_profile_video_stream(
-                                &http_c,
-                                &vid,
-                                profile,
-                                vd.as_deref(),
-                                ck.as_deref(),
-                            )
-                            .await
-                        },
-                    )
-                    .await;
-                    if let Some(vd) = retry_vd {
-                        *self.visitor_data.write().await = Some(vd);
-                    }
-                    if let Ok(stream) = retry_res {
-                        return Ok(stream);
-                    }
-                }
-
-                Err(err)
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            debug!(video_id, "attempting yt-dlp video fallback");
+            match resolve_video_via_ytdlp(video_id, cookie.as_deref()).await {
+                Ok(stream) => return Ok(stream),
+                Err(yt_err) => warn!(video_id, error = %yt_err, "yt-dlp video fallback failed"),
             }
         }
+        Err(err)
     }
 
     async fn post_web_remix(&self, url: &str, body: &Value) -> PluginResult<Value> {
@@ -647,34 +656,37 @@ fn apply_cookie_auth(
 
 async fn race_player_clients(
     http: &Client,
+    profiles: &[PlayerClientProfile],
     video_id: &str,
     quality: StreamQuality,
-    cached_visitor_data: Option<String>,
     cookie: Option<&str>,
-) -> (PluginResult<AudioStream>, Option<String>) {
+) -> PluginResult<AudioStream> {
     race_player_clients_with(
         http,
+        profiles,
         video_id,
-        cached_visitor_data,
         cookie,
-        move |http_c, vid, profile, vd, ck| async move {
-            fetch_profile_stream(&http_c, &vid, profile, quality, vd.as_deref(), ck.as_deref())
+        move |http_c, vid, profile, ck| async move {
+            let vd = fetch_visitor_data(&http_c, &profile).await;
+            fetch_profile_stream(&http_c, &vid, &profile, quality, vd.as_deref(), ck.as_deref())
                 .await
         },
     )
     .await
 }
 
+/// Races `profiles` concurrently, returning the first success. Callers fetch a fresh
+/// (uncached) visitorData inside `fetch_fn`; stale cached values caused HTTP 400s.
 async fn race_player_clients_with<T, F, Fut>(
     http: &Client,
+    profiles: &[PlayerClientProfile],
     video_id: &str,
-    cached_visitor_data: Option<String>,
     cookie: Option<&str>,
     fetch_fn: F,
-) -> (PluginResult<T>, Option<String>)
+) -> PluginResult<T>
 where
     T: Send + 'static,
-    F: Fn(Client, String, &'static PlayerClientProfile, Option<String>, Option<String>) -> Fut
+    F: Fn(Client, String, PlayerClientProfile, Option<String>) -> Fut
         + Clone
         + Send
         + Sync
@@ -682,36 +694,27 @@ where
     Fut: Future<Output = PluginResult<T>> + Send,
 {
     let mut set = tokio::task::JoinSet::new();
-    for profile in PLAYER_CLIENTS {
+    for profile in profiles {
         let http_c = http.clone();
         let vid = video_id.to_string();
-        let vd = cached_visitor_data.clone();
         let ck = cookie.map(str::to_string);
         let f = fetch_fn.clone();
+        let profile = profile.clone();
         set.spawn(async move {
-            let used_vd = match vd {
-                Some(v) => Some(v),
-                None => fetch_visitor_data(&http_c, profile).await,
-            };
-            let res = f(http_c, vid, profile, used_vd.clone(), ck).await;
-            (profile.name, res, used_vd)
+            let name = profile.name.clone();
+            (name, f(http_c, vid, profile, ck).await)
         });
     }
 
     let mut last_err: Option<PluginError> = None;
-    let mut fetched_vd: Option<String> = None;
-
     while let Some(joined) = set.join_next().await {
         match joined {
-            Ok((_name, Ok(stream), vd)) => {
+            Ok((_name, Ok(stream))) => {
                 set.abort_all();
-                return (Ok(stream), vd.or(fetched_vd));
+                return Ok(stream);
             }
-            Ok((name, Err(err), vd)) => {
+            Ok((name, Err(err))) => {
                 warn!(video_id, client = name, error = %err, "InnerTube player client failed");
-                if fetched_vd.is_none() {
-                    fetched_vd = vd;
-                }
                 last_err = Some(err);
             }
             Err(join_err) => {
@@ -722,12 +725,9 @@ where
         }
     }
 
-    (
-        Err(last_err.unwrap_or_else(|| {
-            PluginError::NotFound(format!("no playable stream found for `{video_id}`"))
-        })),
-        fetched_vd,
-    )
+    Err(last_err.unwrap_or_else(|| {
+        PluginError::NotFound(format!("no playable stream found for `{video_id}`"))
+    }))
 }
 
 async fn send_player_request(
@@ -741,10 +741,10 @@ async fn send_player_request(
     let mut request = http
         .post(YOUTUBE_PLAYER_URL)
         .header("Content-Type", "application/json")
-        .header("User-Agent", profile.user_agent)
+        .header("User-Agent", profile.user_agent.as_str())
         .header("Origin", "https://www.youtube.com")
-        .header("X-YouTube-Client-Name", profile.client_id)
-        .header("X-YouTube-Client-Version", profile.version);
+        .header("X-YouTube-Client-Name", profile.client_id.as_str())
+        .header("X-YouTube-Client-Version", profile.version.as_str());
     if let Some(vd) = visitor_data {
         request = request.header("X-Goog-Visitor-Id", vd);
     }
@@ -764,9 +764,7 @@ async fn fetch_visitor_data(http: &Client, profile: &PlayerClientProfile) -> Opt
         "context": {
             "client": {
                 "clientName": profile.name,
-                "clientVersion": profile.version,
-                "hl": "en",
-                "gl": "US"
+                "clientVersion": profile.version
             }
         }
     });
@@ -774,9 +772,9 @@ async fn fetch_visitor_data(http: &Client, profile: &PlayerClientProfile) -> Opt
     let response = match http
         .post(YOUTUBE_VISITOR_ID_URL)
         .header("Content-Type", "application/json")
-        .header("User-Agent", profile.user_agent)
-        .header("X-YouTube-Client-Name", profile.client_id)
-        .header("X-YouTube-Client-Version", profile.version)
+        .header("User-Agent", profile.user_agent.as_str())
+        .header("X-YouTube-Client-Name", profile.client_id.as_str())
+        .header("X-YouTube-Client-Version", profile.version.as_str())
         .header("Origin", "https://www.youtube.com")
         .json(&body)
         .send()
@@ -824,7 +822,7 @@ async fn fetch_profile_stream(
     let expires_at = extract_expire_timestamp(&selected.url)
         .or_else(|| Some(Utc::now().timestamp() + DEFAULT_STREAM_TTL_SECONDS));
     let mut headers = HashMap::new();
-    headers.insert("User-Agent".to_string(), profile.user_agent.to_string());
+    headers.insert("User-Agent".to_string(), profile.user_agent.clone());
 
     Ok(AudioStream {
         url: selected.url.clone(),
@@ -858,11 +856,11 @@ async fn fetch_profile_video_stream(
     })?;
 
     let mut headers = HashMap::new();
-    headers.insert("User-Agent".to_string(), profile.user_agent.to_string());
+    headers.insert("User-Agent".to_string(), profile.user_agent.clone());
 
     let probe = http
         .get(&selected.url)
-        .header(reqwest::header::USER_AGENT, profile.user_agent)
+        .header(reqwest::header::USER_AGENT, profile.user_agent.as_str())
         .header(reqwest::header::RANGE, "bytes=0-1023")
         .timeout(std::time::Duration::from_secs(6))
         .send()
@@ -1041,32 +1039,45 @@ fn build_player_request_body(
     profile: &PlayerClientProfile,
     visitor_data: Option<&str>,
 ) -> Value {
+    // Mirrors yt-dlp `_base.py` INNERTUBE_CONTEXT plus `_generate_player_context`.
     let mut client = serde_json::Map::new();
     client.insert("clientName".into(), json!(profile.name));
     client.insert("clientVersion".into(), json!(profile.version));
-    client.insert("hl".into(), json!("en"));
-    client.insert("gl".into(), json!("US"));
-    client.insert("osName".into(), json!(profile.os_name));
-    client.insert("osVersion".into(), json!(profile.os_version));
-    if let Some(make) = profile.device_make {
+    if let Some(make) = &profile.device_make {
         client.insert("deviceMake".into(), json!(make));
     }
-    if let Some(model) = profile.device_model {
+    if let Some(model) = &profile.device_model {
         client.insert("deviceModel".into(), json!(model));
     }
     if let Some(sdk) = profile.android_sdk_version {
         client.insert("androidSdkVersion".into(), json!(sdk));
     }
+    client.insert("userAgent".into(), json!(profile.user_agent));
+    if !profile.os_name.is_empty() {
+        client.insert("osName".into(), json!(profile.os_name));
+    }
+    if !profile.os_version.is_empty() {
+        client.insert("osVersion".into(), json!(profile.os_version));
+    }
+    client.insert("timeZone".into(), json!("UTC"));
+    client.insert("utcOffsetMinutes".into(), json!(0));
     if let Some(vd) = visitor_data.map(str::trim).filter(|s| !s.is_empty()) {
         client.insert("visitorData".into(), json!(vd));
     }
 
-    json!({
+    let mut body = json!({
         "context": { "client": Value::Object(client) },
         "videoId": video_id,
+        "playbackContext": {
+            "contentPlaybackContext": { "html5Preference": "HTML5_PREF_WANTS" }
+        },
         "contentCheckOk": true,
         "racyCheckOk": true
-    })
+    });
+    if let Some(params) = profile.params.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        body["params"] = json!(params);
+    }
+    body
 }
 
 pub(crate) fn search_params(search_type: SearchType) -> &'static str {
@@ -1378,6 +1389,7 @@ async fn run_ytdlp_json(
     args.push(watch_url);
 
     let mut ytdlp_cmd = tokio::process::Command::new("yt-dlp");
+    ytdlp_cmd.kill_on_drop(true);
     for var in [
         "LD_LIBRARY_PATH",
         "LD_PRELOAD",
@@ -1404,7 +1416,13 @@ async fn run_ytdlp_json(
     }
 
     let output = output
-        .map_err(|err| PluginError::Internal(format!("failed to invoke yt-dlp: {err}")))?;
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                PluginError::NotFound(YTDLP_MISSING_MSG.to_string())
+            } else {
+                PluginError::Internal(format!("failed to invoke yt-dlp: {err}"))
+            }
+        })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -3020,63 +3038,243 @@ fn slugify(input: &str) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn player_clients_match_2026_profiles_in_order() {
-        assert_eq!(PLAYER_CLIENTS.len(), 4);
+    use crate::clients::{self, builtin_clients, parse_clients_json, usable_clients};
 
-        let android_vr = &PLAYER_CLIENTS[0];
-        assert_eq!(android_vr.client_id, "28");
-        assert_eq!(android_vr.name, "ANDROID_VR");
-        assert_eq!(android_vr.version, "1.65.10");
-        assert_eq!(android_vr.os_name, "Android");
-        assert_eq!(android_vr.os_version, "12L");
-        assert_eq!(android_vr.device_make, Some("Oculus"));
-        assert_eq!(android_vr.device_model, Some("Quest 3"));
-        assert_eq!(android_vr.android_sdk_version, Some(32));
-
-        let visionos = &PLAYER_CLIENTS[1];
-        assert_eq!(visionos.client_id, "101");
-        assert_eq!(visionos.name, "VISIONOS");
-        assert_eq!(visionos.version, "1.02");
-        assert_eq!(visionos.os_name, "visionOS");
-        assert_eq!(visionos.os_version, "26.5.23O471");
-        assert_eq!(visionos.device_make, Some("Apple"));
-        assert_eq!(visionos.device_model, Some("RealityDevice17,1"));
-        assert_eq!(visionos.android_sdk_version, None);
-
-        let tv_simply = &PLAYER_CLIENTS[2];
-        assert_eq!(tv_simply.client_id, "75");
-        assert_eq!(tv_simply.name, "TVHTML5_SIMPLY");
-        assert_eq!(tv_simply.version, "1.0");
-
-        let ios = &PLAYER_CLIENTS[3];
-        assert_eq!(ios.client_id, "5");
-        assert_eq!(ios.name, "IOS");
-        assert_eq!(ios.version, "20.10.4");
+    fn client_named(name: &str) -> PlayerClientProfile {
+        builtin_clients().into_iter().find(|c| c.name == name).unwrap()
     }
 
     #[test]
-    fn build_player_request_body_includes_visitor_data_when_present() {
-        let profile = &PLAYER_CLIENTS[1];
-        let with_vd = build_player_request_body("dQw4w9WgXcQ", profile, Some("Cgt12345"));
+    fn builtin_clients_match_ytdlp_profiles() {
+        let all = builtin_clients();
+        assert_eq!(all.len(), 4);
+        let ios = client_named("IOS");
+        assert_eq!(ios.client_id, "5");
+        assert_eq!(ios.version, "21.26.4");
+        assert!(ios.user_agent.starts_with("com.google.ios.youtube/21.26.4 "));
+        assert!(ios.requires_po_token);
+        let vr = client_named("ANDROID_VR");
+        assert_eq!(vr.client_id, "28");
+        assert_eq!(vr.android_sdk_version, Some(32));
+        assert_eq!(client_named("TVHTML5_SIMPLY").client_id, "75");
+        let vision = client_named("VISIONOS");
+        assert_eq!(vision.client_id, "101");
+        assert!(!vision.requires_po_token);
+    }
+
+    #[test]
+    fn po_token_clients_are_skipped() {
+        let usable = usable_clients(&builtin_clients());
+        assert_eq!(usable.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["VISIONOS"]);
+    }
+
+    #[test]
+    fn golden_player_request_body_per_client() {
+        for (name, expected) in [
+            ("VISIONOS", json!({
+                "context": {"client": {
+                    "clientName": "VISIONOS", "clientVersion": "1.02",
+                    "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
+                    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+                    "osName": "visionOS", "osVersion": "26.5.23O471",
+                    "timeZone": "UTC", "utcOffsetMinutes": 0
+                }},
+            })),
+            ("IOS", json!({
+                "context": {"client": {
+                    "clientName": "IOS", "clientVersion": "21.26.4",
+                    "deviceMake": "Apple", "deviceModel": "iPhone16,2",
+                    "userAgent": "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                    "osName": "iPhone", "osVersion": "18.3.2.22D82",
+                    "timeZone": "UTC", "utcOffsetMinutes": 0
+                }},
+            })),
+            ("ANDROID_VR", json!({
+                "context": {"client": {
+                    "clientName": "ANDROID_VR", "clientVersion": "1.65.10",
+                    "deviceMake": "Oculus", "deviceModel": "Quest 3", "androidSdkVersion": 32,
+                    "userAgent": "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                    "osName": "Android", "osVersion": "12L",
+                    "timeZone": "UTC", "utcOffsetMinutes": 0
+                }},
+            })),
+            ("TVHTML5_SIMPLY", json!({
+                "context": {"client": {
+                    "clientName": "TVHTML5_SIMPLY", "clientVersion": "1.0",
+                    "userAgent": "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+                    "osName": "Cobalt", "osVersion": "22",
+                    "timeZone": "UTC", "utcOffsetMinutes": 0
+                }},
+            })),
+        ] {
+            let mut expected = expected;
+            expected["videoId"] = json!("vid123");
+            expected["playbackContext"] =
+                json!({"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS"}});
+            expected["contentCheckOk"] = json!(true);
+            expected["racyCheckOk"] = json!(true);
+            let body = build_player_request_body("vid123", &client_named(name), None);
+            assert_eq!(body, expected, "client {name}");
+            assert!(body.pointer("/context/client/hl").is_none());
+            assert!(body.pointer("/context/client/gl").is_none());
+        }
+    }
+
+    #[test]
+    fn player_request_body_visitor_data_and_params() {
+        let mut profile = client_named("VISIONOS");
+        let with_vd = build_player_request_body("v", &profile, Some("Cgt12345"));
         assert_eq!(
             with_vd.pointer("/context/client/visitorData").and_then(Value::as_str),
             Some("Cgt12345")
         );
+        assert!(build_player_request_body("v", &profile, Some("  ")).pointer("/context/client/visitorData").is_none());
+        assert!(with_vd.get("params").is_none());
+        profile.params = Some("2AMB".into());
         assert_eq!(
-            with_vd.pointer("/context/client/clientName").and_then(Value::as_str),
-            Some("VISIONOS")
+            build_player_request_body("v", &profile, None).get("params").and_then(Value::as_str),
+            Some("2AMB")
         );
-        assert_eq!(
-            with_vd.pointer("/videoId").and_then(Value::as_str),
-            Some("dQw4w9WgXcQ")
-        );
+    }
 
-        let without_vd = build_player_request_body("dQw4w9WgXcQ", profile, None);
-        assert!(without_vd.pointer("/context/client/visitorData").is_none());
+    #[test]
+    fn clients_json_parses_sorts_and_rejects_invalid() {
+        let raw = r#"{"clients":[
+            {"name":"B","clientId":"2","version":"1","userAgent":"ua","requires_po_token":false,"order":5},
+            {"name":"IOS","version":"9.9","userAgent":"ua2","requires_po_token":true,"order":1},
+            {"name":"","version":"1","userAgent":"x"},
+            {"name":"UNKNOWN","version":"1","userAgent":"x"}
+        ]}"#;
+        let parsed = parse_clients_json(raw).unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].name, "IOS");
+        assert_eq!(parsed[0].client_id, "5"); // filled from the built-in table
+        assert_eq!(parsed[1].name, "B");
+        assert!(parse_clients_json("not json").is_err());
+        assert!(parse_clients_json(r#"{"clients":[]}"#).is_err());
+    }
 
-        let blank_vd = build_player_request_body("dQw4w9WgXcQ", profile, Some("   "));
-        assert!(blank_vd.pointer("/context/client/visitorData").is_none());
+    /// Serves `response` (a full HTTP response) to every connection on a local port.
+    async fn mock_server(response: &'static str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { return };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let _ = sock.read(&mut buf).await;
+                    let _ = sock.write_all(response.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        format!("http://{addr}/player")
+    }
+
+    const HTTP_400: &str = "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: 62\r\nConnection: close\r\n\r\n{\"error\":{\"code\":400,\"message\":\"Request contains invalid argument\"}}";
+
+    #[tokio::test]
+    async fn player_400_fails_all_clients_within_deadline() {
+        let url = mock_server(HTTP_400).await;
+        let http = Client::new();
+        let profiles = builtin_clients();
+        let started = std::time::Instant::now();
+        let res: PluginResult<()> = tokio::time::timeout(
+            RESOLVE_DEADLINE,
+            race_player_clients_with(&http, &profiles, "vid", None, move |http_c, vid, profile, _ck| {
+                let url = url.clone();
+                async move {
+                    let body = build_player_request_body(&vid, &profile, None);
+                    let resp = http_c
+                        .post(&url)
+                        .json(&body)
+                        .send()
+                        .await
+                        .map_err(|e| PluginError::Network(e.to_string()))?;
+                    parse_http_json(resp).await.map(|_| ())
+                }
+            }),
+        )
+        .await
+        .expect("race must finish within the resolve deadline");
+        assert!(res.is_err());
+        assert!(started.elapsed() < RESOLVE_DEADLINE);
+        assert!(res.unwrap_err().to_string().contains("400"));
+    }
+
+    #[tokio::test]
+    async fn clients_refresh_fails_on_error_invalid_json_and_oversize() {
+        let http = Client::new();
+        let dir = std::env::temp_dir().join(format!("vesper-yt-clients-fail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ms = std::time::Duration::from_millis(500);
+        assert!(clients::refresh_remote(&http, "http://127.0.0.1:1/x", Some(&dir), ms).await.is_err());
+        let url = mock_server("HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nnot json").await;
+        assert!(clients::refresh_remote(&http, &url, Some(&dir), std::time::Duration::from_secs(2)).await.is_err());
+        let big = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", 70_000, "x".repeat(70_000));
+        let url = mock_server(Box::leak(big.into_boxed_str())).await;
+        let err = clients::refresh_remote(&http, &url, Some(&dir), std::time::Duration::from_secs(2)).await.unwrap_err();
+        assert!(err.contains("too large"));
+        assert!(!dir.join(clients::CLIENTS_CACHE_FILE).exists(), "cache must not be written on failure");
+        let (local, fresh) = clients::load_local(Some(&dir), std::time::Duration::from_secs(60));
+        assert_eq!(local, builtin_clients());
+        assert!(!fresh);
+    }
+
+    #[tokio::test]
+    async fn clients_refresh_writes_cache_and_load_local_reads_it() {
+        let dir = std::env::temp_dir().join(format!("vesper-yt-clients-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let http = Client::new();
+        let body = r#"{"clients":[{"name":"VISIONOS","clientId":"101","version":"7.7","userAgent":"ua"}]}"#;
+        let resp: &'static str = Box::leak(format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()
+        ).into_boxed_str());
+        let url = mock_server(resp).await;
+        let got = clients::refresh_remote(&http, &url, Some(&dir), std::time::Duration::from_secs(2)).await.unwrap();
+        assert_eq!(got[0].version, "7.7");
+        let (local, fresh) = clients::load_local(Some(&dir), std::time::Duration::from_secs(60));
+        assert_eq!(local[0].version, "7.7");
+        assert!(fresh);
+        let (local, fresh) = clients::load_local(Some(&dir), std::time::Duration::ZERO);
+        assert_eq!(local[0].version, "7.7");
+        assert!(!fresh);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn active_clients_does_not_block_on_hanging_remote_and_retries_sooner_than_ttl() {
+        // Server accepts but never responds.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            loop {
+                if let Ok((sock, _)) = listener.accept().await {
+                    held.push(sock);
+                }
+            }
+        });
+        let mut client = InnerTubeClient::new().unwrap();
+        client.clients_url = format!("http://{addr}/yt-clients.json");
+        let started = std::time::Instant::now();
+        let got = client.active_clients().await;
+        assert!(started.elapsed() < std::time::Duration::from_millis(500));
+        assert_eq!(got, usable_clients(&builtin_clients()));
+        {
+            let st = client.clients.read().await;
+            assert!(st.refreshing);
+            assert!(st.last_ok.is_none());
+        }
+        // Failure state: not refreshing, last attempt recent -> no immediate retry, but due after the retry interval.
+        let mut st = ClientsState::default();
+        st.last_attempt = Some(std::time::Instant::now());
+        assert!(!st.needs_refresh());
+        st.last_attempt = Some(std::time::Instant::now() - clients::CLIENTS_RETRY_INTERVAL - std::time::Duration::from_secs(1));
+        assert!(st.needs_refresh());
+        assert!(clients::CLIENTS_RETRY_INTERVAL < clients::CLIENTS_CACHE_TTL);
     }
 
     #[test]

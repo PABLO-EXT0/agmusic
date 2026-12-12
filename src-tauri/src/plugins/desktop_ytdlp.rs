@@ -250,6 +250,7 @@ pub async fn resolve_via_desktop_ytdlp(
         .map_err(|err| PluginError::Network(err.to_string()))?;
 
     let mut cmd = tokio::process::Command::new(&bin);
+    cmd.kill_on_drop(true);
     cmd.args([
         "-f",
         "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best",
@@ -278,7 +279,13 @@ pub async fn resolve_via_desktop_ytdlp(
     let output = tokio::time::timeout(Duration::from_secs(30), cmd.output())
         .await
         .map_err(|_| PluginError::Network("yt-dlp stream resolution timed out".into()))?
-        .map_err(|err| PluginError::Network(format!("failed to run yt-dlp: {err}")))?;
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                PluginError::Network("yt-dlp is not installed or not on PATH".into())
+            } else {
+                PluginError::Network(format!("failed to run yt-dlp: {err}"))
+            }
+        })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
