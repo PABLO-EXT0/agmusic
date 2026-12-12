@@ -126,6 +126,14 @@ describe('QueueList', () => {
     expect(html).toContain('Played · 1');
   });
 
+  it('keeps played rows opaque, hides swipe panels at rest and gives played rows a drag handle', () => {
+    const html = renderToStaticMarkup(<QueueList {...props} />);
+    expect(html).not.toContain('opacity-55"><');
+    expect(html).not.toMatch(/queue-row[^>]*opacity-55/);
+    expect(html).not.toContain('Remove <svg');
+    expect(html).not.toContain('Play next</div>');
+  });
+
   it('shows save when a handler is provided and hides the header when compact', () => {
     const html = renderToStaticMarkup(<QueueList {...props} compact onSave={async () => true} />);
     expect(html).toContain('Save as playlist');

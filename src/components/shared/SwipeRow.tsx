@@ -39,7 +39,7 @@ export const SwipeRow = forwardRef<HTMLLIElement, SwipeRowProps>(function SwipeR
 
   return (
     <li ref={ref} data-testid={testId} className={`relative overflow-hidden rounded-[var(--r-row)] ${className}`} style={style}>
-      {onSwipePlayNext && (
+      {onSwipePlayNext && offset > 0 && (
         <div
           className="absolute inset-y-0 left-0 flex w-28 items-center gap-1.5 bg-[rgba(212,175,106,0.14)] pl-4 text-[13px] font-medium text-[#D4AF6A]"
           aria-hidden="true"
@@ -47,7 +47,7 @@ export const SwipeRow = forwardRef<HTMLLIElement, SwipeRowProps>(function SwipeR
           {playNextLabel}
         </div>
       )}
-      {onSwipeRemove && (
+      {onSwipeRemove && offset < 0 && (
         <div
           className="absolute inset-y-0 right-0 flex w-28 items-center justify-end gap-1.5 bg-[rgba(217,107,107,0.16)] pr-4 text-[13px] font-medium text-[#D96B6B]"
           aria-hidden="true"

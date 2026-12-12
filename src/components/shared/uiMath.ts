@@ -166,6 +166,30 @@ export function dragTargetIndex(from: number, dy: number, rowHeight: number, min
   return Math.min(max, Math.max(min, from + Math.round(dy / rowHeight)));
 }
 
+export interface RowRect {
+  top: number;
+  bottom: number;
+}
+
+/**
+ * Final queue index for a played track dropped at pointer `y` over the Up next rows (`rects`, in order,
+ * the first one being queue index `firstIndex`). Dropping in the upper half of a row puts it before that
+ * row, otherwise after it; below every row means the end. Null when above the list or nothing is listed.
+ * The result is the `to` of a reorder (from < current), so it is always >= firstIndex - 1 (= the current track's
+ * index after the move, i.e. "play next").
+ */
+export function playedDropIndex(rects: RowRect[], y: number, firstIndex: number): number | null {
+  if (rects.length === 0 || y < rects[0].top) {
+    return null;
+  }
+  for (let k = 0; k < rects.length; k++) {
+    if (y < (rects[k].top + rects[k].bottom) / 2) {
+      return firstIndex + k - 1;
+    }
+  }
+  return firstIndex + rects.length - 1;
+}
+
 /** Vertical shift (in rows) of row `i` while `from` is dragged over `to`. */
 export function dragShiftRows(i: number, from: number, to: number): number {
   if (i === from || from === to) {

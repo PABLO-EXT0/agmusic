@@ -19,10 +19,17 @@ interface ReorderHandleProps {
   onMove: (from: number, to: number) => void;
   onRemove?: () => void;
   onStart?: () => void;
+  /**
+   * Custom drop resolver (pointer clientY, current dy) -> target index, or null for "no drop here".
+   * Replaces the row-height based target. Used to drag a played track down into Up next.
+   */
+  resolveTarget?: (clientY: number, dy: number) => number | null;
+  /** ArrowDown action when the handle cannot step by one row (played rows: requeue as play next). */
+  onRequeue?: () => void;
 }
 
 /** Drag handle for reordering a list row by pointer (touch or mouse) or with the arrow keys. */
-export function ReorderHandle({ label, index, min, max, getRowHeight, onDragMove, onMove, onRemove, onStart }: ReorderHandleProps) {
+export function ReorderHandle({ label, index, min, max, getRowHeight, onDragMove, onMove, onRemove, onStart, resolveTarget, onRequeue }: ReorderHandleProps) {
   const start = useRef<{ y: number; id: number; h: number } | null>(null);
   return (
     <button
@@ -42,14 +49,16 @@ export function ReorderHandle({ label, index, min, max, getRowHeight, onDragMove
         const d = start.current;
         if (d && d.id === e.pointerId) {
           const dy = e.clientY - d.y;
-          onDragMove(dy, { from: index, to: dragTargetIndex(index, dy, d.h, min, max), h: d.h });
+          const to = resolveTarget ? (resolveTarget(e.clientY, dy) ?? index) : dragTargetIndex(index, dy, d.h, min, max);
+          onDragMove(dy, { from: index, to, h: d.h });
         }
       }}
       onPointerUp={(e) => {
         const d = start.current;
         start.current = null;
         if (!d || d.id !== e.pointerId) return;
-        const to = dragTargetIndex(index, e.clientY - d.y, d.h, min, max);
+        const dy = e.clientY - d.y;
+        const to = resolveTarget ? (resolveTarget(e.clientY, dy) ?? index) : dragTargetIndex(index, dy, d.h, min, max);
         onDragMove(0, null);
         if (to !== index) onMove(index, to);
       }}
@@ -58,7 +67,15 @@ export function ReorderHandle({ label, index, min, max, getRowHeight, onDragMove
         onDragMove(0, null);
       }}
       onKeyDown={(e) => {
-        if (e.key === 'ArrowUp' && index > min) {
+        if (onRequeue) {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            onRequeue();
+          } else if ((e.key === 'Delete' || e.key === 'Backspace') && onRemove) {
+            e.preventDefault();
+            onRemove();
+          }
+        } else if (e.key === 'ArrowUp' && index > min) {
           e.preventDefault();
           onMove(index, index - 1);
         } else if (e.key === 'ArrowDown' && index < max) {

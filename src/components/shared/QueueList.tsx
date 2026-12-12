@@ -8,7 +8,7 @@ import { formatDurationMs } from './format';
 import { ReorderHandle, type DragState } from './ReorderHandle';
 import { Snackbar } from './Snackbar';
 import { SwipeRow } from './SwipeRow';
-import { dragShiftRows, formatRemainingLong, playNextTarget, summarizeQueue } from './uiMath';
+import { dragShiftRows, formatRemainingLong, playedDropIndex, playNextTarget, summarizeQueue } from './uiMath';
 
 export type QueueArtKind = 'current' | 'track';
 
@@ -73,6 +73,7 @@ export function QueueList(props: QueueListProps) {
   const [showPlayed, setShowPlayed] = useState(false);
   const [drag, setDrag] = useState<DragState | null>(null);
   const keyRef = useRef(0);
+  const upNextRef = useRef<HTMLUListElement>(null);
 
   const summary = summarizeQueue(queue, current, positionMs);
   const playedCount = current !== null ? Math.max(0, current) : 0;
@@ -101,6 +102,25 @@ export function QueueList(props: QueueListProps) {
     [current, onReorder],
   );
 
+  /** Drop slot (final queue index) for a played track dragged to pointer `y`; null outside Up next. */
+  const playedDropTarget = (y: number): number | null => {
+    const rows = Array.from(upNextRef.current?.children ?? []);
+    return playedDropIndex(
+      rows.map((r) => r.getBoundingClientRect()),
+      y,
+      upNextStart,
+    );
+  };
+
+  const draggingPlayed = drag !== null && current !== null && drag.from < current;
+  /** Row that shows the drop line while a played track is dragged over Up next. */
+  const dropLine = (index: number): 'top' | 'bottom' | undefined => {
+    if (!draggingPlayed || !drag || drag.to === drag.from || current === null) return undefined;
+    if (drag.to === current && index === upNextStart) return 'top';
+    if (drag.to > current && index === drag.to) return 'bottom';
+    return undefined;
+  };
+
   const renderRow = (track: Track, index: number, opts: { draggable: boolean; played?: boolean }) => (
     <QueueRow
       key={`${track.pluginId}:${track.id}:${index}`}
@@ -110,7 +130,10 @@ export function QueueList(props: QueueListProps) {
       draggable={opts.draggable}
       dragMin={upNextStart}
       dragMax={queue.length - 1}
-      shiftPx={drag ? dragShiftRows(index, drag.from, drag.to) * drag.h : 0}
+      dropLine={dropLine(index)}
+      resolveTarget={opts.played ? (y) => playedDropTarget(y) : undefined}
+      onRequeue={opts.played && current !== null ? () => playNext(index) : undefined}
+      shiftPx={drag && !draggingPlayed ? dragShiftRows(index, drag.from, drag.to) * drag.h : 0}
       renderArt={renderArt}
       onDrag={setDrag}
       onPlay={() => onPlayIndex(index)}
@@ -202,7 +225,7 @@ export function QueueList(props: QueueListProps) {
               </button>
               {showPlayed && (
                 <ul className="space-y-0.5">
-                  {queue.slice(0, playedCount).map((t, i) => renderRow(t, i, { draggable: false, played: true }))}
+                  {queue.slice(0, playedCount).map((t, i) => renderRow(t, i, { draggable: true, played: true }))}
                 </ul>
               )}
             </div>
@@ -225,7 +248,7 @@ export function QueueList(props: QueueListProps) {
               {summary.left} {summary.left === 1 ? 'track' : 'tracks'}
             </span>
           </div>
-          <ul className="mt-1 space-y-0.5" aria-label="Up next">
+          <ul ref={upNextRef} className="mt-1 space-y-0.5" aria-label="Up next">
             {queue.slice(upNextStart).map((t, i) => renderRow(t, upNextStart + i, { draggable: true }))}
           </ul>
         </>
@@ -306,9 +329,13 @@ interface QueueRowProps {
   onRemove: () => void;
   onPlayNext: () => void;
   onMove: (from: number, to: number) => void;
+  dropLine?: 'top' | 'bottom';
+  /** Played rows: pointer Y -> drop slot in Up next (or null). */
+  resolveTarget?: (clientY: number) => number | null;
+  onRequeue?: () => void;
 }
 
-function QueueRow({ track, index, played, draggable, dragMin, dragMax, shiftPx, renderArt, onDrag, onPlay, onRemove, onPlayNext, onMove }: QueueRowProps) {
+function QueueRow({ track, index, played, draggable, dragMin, dragMax, shiftPx, dropLine, resolveTarget, onRequeue, renderArt, onDrag, onPlay, onRemove, onPlayNext, onMove }: QueueRowProps) {
   const [dragDy, setDragDy] = useState<number | null>(null);
   const rowRef = useRef<HTMLLIElement>(null);
   const dragging = dragDy !== null;
@@ -318,22 +345,34 @@ function QueueRow({ track, index, played, draggable, dragMin, dragMax, shiftPx, 
       ref={rowRef}
       onSwipeRemove={onRemove}
       onSwipePlayNext={played ? undefined : onPlayNext}
-      className={dragging ? 'z-10' : ''}
+      className={`${dragging ? 'z-10' : ''} ${dropLine === 'top' ? 'shadow-[inset_0_2px_0_#D4AF6A]' : dropLine === 'bottom' ? 'shadow-[inset_0_-2px_0_#D4AF6A]' : ''}`}
       style={{
         transform: dragging ? `translateY(${dragDy}px)` : shiftPx ? `translateY(${shiftPx}px)` : undefined,
         transition: dragging ? 'none' : 'transform var(--dur-fast) var(--ease-vesper)',
       }}
-      surfaceClassName={`${dragging ? '!bg-[#1C1B18] shadow-[var(--shadow-pop)]' : 'hover:bg-[#131210]'} ${played ? 'opacity-55' : ''}`}
+      surfaceClassName={`${dragging ? '!bg-[#1C1B18] shadow-[var(--shadow-pop)]' : 'hover:bg-[#131210]'} `}
     >
       <button type="button" onClick={onPlay} className="press flex min-w-0 flex-1 items-center gap-3 rounded-[var(--r-row)] p-2 text-left">
+        <span className={`flex min-w-0 flex-1 items-center gap-3 ${played ? 'opacity-55' : ''}`}>
         {renderArt(track, 'track', 'h-11 w-11 shrink-0 rounded-[10px]')}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[15px] font-semibold text-[#F4F1EA]">{track.title}</span>
           <span className="block truncate text-[13px] text-[#A09A8E]">{track.artists.join(', ')}</span>
         </span>
         <span className="hidden pr-1 text-xs tabular-nums text-[#6D685E] md:block">{formatDurationMs(track.durationMs)}</span>
+        </span>
       </button>
-      {draggable && (
+      {played && (
+        <button
+          type="button"
+          aria-label={`Remove ${track.title} from queue`}
+          onClick={onRemove}
+          className="flex h-11 w-9 shrink-0 items-center justify-center text-[#6D685E] hover:text-[#D96B6B] active:text-[#D96B6B]"
+        >
+          <X className="h-4 w-4" strokeWidth={1.6} />
+        </button>
+      )}
+      {draggable && !played && (
         <button
           type="button"
           aria-label={`Remove ${track.title} from queue`}
@@ -345,10 +384,12 @@ function QueueRow({ track, index, played, draggable, dragMin, dragMax, shiftPx, 
       )}
       {draggable ? (
         <ReorderHandle
-          label={`Reorder ${track.title}`}
+          label={played ? `Move ${track.title} to up next` : `Reorder ${track.title}`}
           index={index}
-          min={dragMin}
-          max={dragMax}
+          min={played ? index : dragMin}
+          max={played ? index : dragMax}
+          resolveTarget={resolveTarget ? (y) => resolveTarget(y) : undefined}
+          onRequeue={onRequeue}
           getRowHeight={() => rowRef.current?.offsetHeight ?? 0}
           onStart={() => pulse('tap')}
           onDragMove={(dy, d) => {
