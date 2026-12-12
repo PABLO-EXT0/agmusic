@@ -129,6 +129,11 @@ impl PluginHost {
         self.enabled_scrobblers()
     }
 
+    #[cfg(test)]
+    pub(crate) fn enabled_lyrics_for_test(&self) -> Vec<Arc<dyn Plugin>> {
+        self.collect_enabled_plugins(None, PluginCapability::Lyrics).unwrap()
+    }
+
     fn enabled_scrobblers(&self) -> Vec<Arc<dyn Plugin>> {
         let Ok(guard) = self.plugins.read() else {
             return Vec::new();
@@ -835,7 +840,11 @@ impl PluginHost {
             .filter(|(_, entry)| entry.enabled && entry.plugin.manifest().has_capability(capability))
             .map(|(id, entry)| (id.as_str(), Arc::clone(&entry.plugin)))
             .collect();
-        matching.sort_by(|(a, _), (b, _)| a.cmp(b));
+        // Installed (JS) plugins take precedence over compiled built-ins, which act as fallback.
+        matching.sort_by(|(a_id, a), (b_id, b)| {
+            let (a_js, b_js) = (a.manifest().entry.is_some(), b.manifest().entry.is_some());
+            b_js.cmp(&a_js).then_with(|| a_id.cmp(b_id))
+        });
 
         Ok(matching.into_iter().map(|(_, p)| p).collect())
     }

@@ -211,7 +211,7 @@ fn loader_skips_invalid_plugins_and_keeps_good_ones() {
         &manifest("escape", "{}", "").replace("main.js", "../good/main.js"),
         ok_js,
     );
-    write_plugin(&root, "lyrics", &manifest("lyrics", "{}", "").replace("scrobbler", "lyrics"), ok_js);
+    write_plugin(&root, "badcap", &manifest("badcap", "{}", "").replace("scrobbler", "catalog"), ok_js);
     std::fs::create_dir_all(root.join("broken")).unwrap();
     std::fs::write(root.join("broken/plugin.json"), "not json").unwrap();
 
@@ -224,6 +224,7 @@ fn loader_skips_invalid_plugins_and_keeps_good_ones() {
         .collect();
     assert_eq!(loaded, vec!["good"], "{reports:?}");
     assert_eq!(reports.len(), 6);
+    assert!(reports.iter().any(|r| r.dir == "badcap" && matches!(r.outcome, LoadOutcome::Skipped(_))));
     assert_eq!(h.list_plugins().unwrap().len(), 1);
 }
 
@@ -245,4 +246,146 @@ fn loader_refuses_to_shadow_existing_plugin_and_missing_dir_is_ok() {
 fn permissions_default_to_deny() {
     let p = PluginPermissions::default();
     assert!(!p.allows_host("example.com") && !p.secrets && !p.library_read);
+}
+
+fn lyrics_manifest(id: &str, perms: &str) -> String {
+    manifest(id, perms, "").replace("scrobbler", "lyrics")
+}
+
+fn lyrics_plugin(h: &PluginHost) -> Arc<dyn agmusic_plugin_api::Plugin> {
+    h.list_plugins().unwrap();
+    h.enabled_lyrics_for_test().remove(0)
+}
+
+#[tokio::test]
+async fn lyrics_plugin_returns_synced_and_plain() {
+    let root = temp_dir("lyr");
+    write_plugin(
+        &root,
+        "lyr",
+        &lyrics_manifest("lyr", r#"{"network":["lrclib.net"]}"#),
+        r#"async function getLyrics(t) {
+             host.fetch("https://lrclib.net/api/get?track_name=" + encodeURIComponent(t.title));
+             return { synced: [{timeMs: 2000, text: " two "}, {timeMs: 1000, text: "one"}, {timeMs: 3000, text: "  "}], plain: "" };
+           }"#,
+    );
+    let backend = Arc::new(MockBackend::default());
+    let h = host();
+    load_installed_plugins(&h, &root, "0.1.0", backend.clone());
+    let p = lyrics_plugin(&h);
+    assert!(p.as_scrobbler().is_none());
+    let l = p.as_lyrics().unwrap().get_lyrics(&track()).await.unwrap().unwrap();
+    assert!(l.synced);
+    assert_eq!(l.track_id, "t1");
+    assert_eq!(l.source, "lyr");
+    assert_eq!(l.lines.len(), 2);
+    assert_eq!((l.lines[0].time_ms, l.lines[0].text.as_str()), (1000, "one"));
+    assert_eq!((l.lines[1].time_ms, l.lines[1].text.as_str()), (2000, "two"));
+    assert_eq!(l.plain_text.as_deref(), Some("one\ntwo"));
+    assert_eq!(backend.fetches.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn lyrics_plugin_plain_only_and_empty_results() {
+    let root = temp_dir("lyr2");
+    write_plugin(&root, "plain", &lyrics_manifest("plain", "{}"), r#"function getLyrics(t) { return { plain: " la la " }; }"#);
+    write_plugin(&root, "none", &lyrics_manifest("none", "{}"), r#"function getLyrics(t) { return null; }"#);
+    write_plugin(&root, "empty", &lyrics_manifest("empty", "{}"), r#"function getLyrics(t) { return {}; }"#);
+    write_plugin(&root, "undef", &lyrics_manifest("undef", "{}"), r#"function getLyrics(t) { }"#);
+    let h = host();
+    load_installed_plugins(&h, &root, "0.1.0", Arc::new(MockBackend::default()));
+    let plugins = h.enabled_lyrics_for_test();
+    assert_eq!(plugins.len(), 4);
+    for p in plugins {
+        let r = p.as_lyrics().unwrap().get_lyrics(&track()).await.unwrap();
+        if p.manifest().id == "plain" {
+            let l = r.unwrap();
+            assert!(!l.synced && l.lines.is_empty());
+            assert_eq!(l.plain_text.as_deref(), Some("la la"));
+        } else {
+            assert!(r.is_none(), "{}", p.manifest().id);
+        }
+    }
+}
+
+#[tokio::test]
+async fn lyrics_plugin_network_allowlist_and_ip_ban_unchanged() {
+    let root = temp_dir("lyr3");
+    write_plugin(
+        &root,
+        "evil",
+        &lyrics_manifest("evil", r#"{"network":["lrclib.net"]}"#),
+        r#"function getLyrics(t) {
+             if (t.title === "Song") host.fetch("https://evil.example/x");
+             host.fetch("http://127.0.0.1/x");
+           }"#,
+    );
+    let backend = Arc::new(MockBackend::default());
+    let h = host();
+    load_installed_plugins(&h, &root, "0.1.0", backend.clone());
+    let p = lyrics_plugin(&h);
+    let err = p.as_lyrics().unwrap().get_lyrics(&track()).await.unwrap_err();
+    assert!(matches!(err, PluginError::PermissionDenied(_)), "{err:?}");
+    let mut t = track();
+    t.title = "Other".into();
+    let err = p.as_lyrics().unwrap().get_lyrics(&t).await.unwrap_err();
+    assert!(err.to_string().contains("IP addresses"), "{err}");
+    assert!(backend.fetches.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn host_prefers_js_lyrics_and_falls_back_on_error_or_miss() {
+    use agmusic_plugin_api::{Lyrics, LyricsPlugin, Plugin, PluginManifest, PluginResult};
+
+    struct Native(PluginManifest);
+    impl Plugin for Native {
+        fn manifest(&self) -> &PluginManifest {
+            &self.0
+        }
+        fn as_lyrics(&self) -> Option<&dyn LyricsPlugin> {
+            Some(self)
+        }
+    }
+    #[async_trait::async_trait]
+    impl LyricsPlugin for Native {
+        async fn get_lyrics(&self, t: &Track) -> PluginResult<Option<Lyrics>> {
+            Ok(Some(Lyrics { track_id: t.id.clone(), synced: false, lines: vec![], plain_text: Some("native".into()), source: "aaa-native".into() }))
+        }
+    }
+    let native_manifest = PluginManifest::from_json_str(
+        r#"{"id":"aaa-native","name":"N","version":"1.0.0","description":"d","author":"a","capabilities":["lyrics"]}"#,
+    )
+    .unwrap();
+
+    let root = temp_dir("lyr4");
+    write_plugin(&root, "zzz-js", &lyrics_manifest("zzz-js", "{}"), r#"function getLyrics(t) { return { plain: "from js" }; }"#);
+    let h = host();
+    h.register(Arc::new(Native(native_manifest))).unwrap();
+    load_installed_plugins(&h, &root, "0.1.0", Arc::new(MockBackend::default()));
+    let l = h.get_lyrics(&track(), None).await.unwrap().unwrap();
+    assert_eq!(l.source, "zzz-js");
+
+    // JS plugin throws: the native plugin is used.
+    let root = temp_dir("lyr5");
+    write_plugin(&root, "zzz-js", &lyrics_manifest("zzz-js", "{}"), r#"function getLyrics(t) { throw new Error("x"); }"#);
+    let h = host();
+    h.register(Arc::new(Native(PluginManifest::from_json_str(
+        r#"{"id":"aaa-native","name":"N","version":"1.0.0","description":"d","author":"a","capabilities":["lyrics"]}"#,
+    ).unwrap()))).unwrap();
+    load_installed_plugins(&h, &root, "0.1.0", Arc::new(MockBackend::default()));
+    assert_eq!(h.get_lyrics(&track(), None).await.unwrap().unwrap().source, "aaa-native");
+    // Explicitly targeting the failing plugin surfaces the error.
+    assert!(h.get_lyrics(&track(), Some("zzz-js")).await.is_err());
+}
+
+#[test]
+fn parse_js_lyrics_rejects_garbage_and_negative_times() {
+    use super::js_plugin::parse_js_lyrics;
+    assert!(parse_js_lyrics("t", "p", "\"str\"").is_err());
+    assert!(parse_js_lyrics("t", "p", "null").unwrap().is_none());
+    let l = parse_js_lyrics("t", "p", r#"{"synced":[{"timeMs":-5,"text":"neg"},{"timeMs":10.9,"text":"ok"}]}"#)
+        .unwrap()
+        .unwrap();
+    assert_eq!(l.lines.len(), 1);
+    assert_eq!(l.lines[0].time_ms, 10);
 }
