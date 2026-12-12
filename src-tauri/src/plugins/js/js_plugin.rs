@@ -10,6 +10,8 @@ use serde::Deserialize;
 use super::sandbox::{run_plugin_call, HostBackend};
 
 const MAX_LYRIC_LINES: usize = 5_000;
+/// Max characters kept per synced lyric line.
+const MAX_LYRIC_LINE_CHARS: usize = 500;
 const MAX_PLAIN_CHARS: usize = 200_000;
 
 /// A plugin implemented by a JavaScript entry file running in the QuickJS sandbox.
@@ -115,7 +117,7 @@ pub(super) fn parse_js_lyrics(track_id: &str, source: &str, json: &str) -> Plugi
         .into_iter()
         .filter(|l| l.time_ms.is_finite() && l.time_ms >= 0.0 && !l.text.trim().is_empty())
         .take(MAX_LYRIC_LINES)
-        .map(|l| LyricLine { time_ms: l.time_ms as u64, text: l.text.trim().to_string(), translation: None })
+        .map(|l| LyricLine { time_ms: l.time_ms as u64, text: l.text.trim().chars().take(MAX_LYRIC_LINE_CHARS).collect(), translation: None })
         .collect();
     lines.sort_by_key(|l| l.time_ms);
 

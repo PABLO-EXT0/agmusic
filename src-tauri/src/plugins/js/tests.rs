@@ -389,3 +389,12 @@ fn parse_js_lyrics_rejects_garbage_and_negative_times() {
     assert_eq!(l.lines.len(), 1);
     assert_eq!(l.lines[0].time_ms, 10);
 }
+
+#[test]
+fn parse_js_lyrics_clips_long_lines() {
+    use super::js_plugin::parse_js_lyrics;
+    let long = "a".repeat(5000);
+    let json = format!(r#"{{"synced":[{{"timeMs":1,"text":"{long}"}}]}}"#);
+    let l = parse_js_lyrics("t", "p", &json).unwrap().unwrap();
+    assert_eq!(l.lines[0].text.chars().count(), 500);
+}
