@@ -317,7 +317,7 @@ export function App() {
   }
 
   return (
-    <div className="pt-safe flex h-dvh w-full max-w-full flex-col overflow-hidden bg-[#0A0A09] text-[#F4F1EA]">
+    <div className="pt-safe px-safe flex h-dvh w-full max-w-full flex-col overflow-hidden bg-[#0A0A09] text-[#F4F1EA]">
       {!inTauri && (
         <div className="flex items-center gap-2 border-b border-[rgba(212,163,89,0.3)] bg-[#131210] px-4 py-2 text-xs text-[#A09A8E]">
           <Info className="h-4 w-4 shrink-0 text-[#D4A359]" strokeWidth={1.5} />
@@ -360,7 +360,11 @@ export function App() {
           />
         )}
 
-        <main className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto bg-[#0A0A09]">
+        <main
+          className={`min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-[#0A0A09] ${
+            showRemotePanel ? 'flex flex-col' : ''
+          }`}
+        >
           {isMobileLayout && (
             <header className="flex items-center justify-between border-b border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-4 py-3">
               <VesperMark size={20} />

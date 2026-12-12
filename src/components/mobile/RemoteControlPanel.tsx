@@ -38,7 +38,7 @@ export function RemoteControlPanel() {
   const name = hostName ?? 'your computer';
 
   return (
-    <div className="flex min-h-0 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       <div role="tablist" className="grid grid-cols-3 border-b border-[rgba(244,241,234,0.08)] bg-[#0E0D0B]">
         {(['now', 'queue', 'library'] as const).map((t) => (
           <button
@@ -47,7 +47,7 @@ export function RemoteControlPanel() {
             role="tab"
             aria-selected={tab === t}
             onClick={() => setTab(t)}
-            className={`py-3 text-sm font-medium ${
+            className={`min-h-11 py-3 text-sm font-medium transition-colors active:opacity-60 ${
               tab === t ? 'border-b-2 border-[#D4AF6A] text-[#D4AF6A]' : 'text-[#6D685E]'
             }`}
           >
@@ -94,7 +94,11 @@ export function RemoteControlPanel() {
         </div>
       )}
 
-      <div className={live ? '' : 'pointer-events-none opacity-50'}>
+      <div
+        className={`min-h-0 flex-1 overflow-y-auto overscroll-contain transition-opacity ${
+          live ? '' : 'pointer-events-none opacity-50'
+        }`}
+      >
         {tab === 'now' ? <RemoteNowPlaying /> : tab === 'queue' ? <RemoteQueue /> : <RemoteLibrary />}
       </div>
     </div>

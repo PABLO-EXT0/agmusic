@@ -48,7 +48,7 @@ export function BottomNav({
               type="button"
               onClick={() => onSelectTab(id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`relative flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-[8px] text-[11px] font-medium transition-colors ${
+              className={`relative flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-[8px] text-[11px] font-medium transition active:scale-95 ${
                 isActive
                   ? 'bg-[#1C1B18] text-[#D4AF6A]'
                   : 'text-[#6D685E] hover:text-[#A09A8E] active:bg-[#131210]'
