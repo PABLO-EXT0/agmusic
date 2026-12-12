@@ -68,27 +68,35 @@ export function RemoteNowPlaying() {
   const RepeatIcon = playback.repeatMode === 'one' ? Repeat1 : Repeat;
 
   const side =
-    'flex h-11 w-11 items-center justify-center rounded-full transition active:scale-90 active:bg-[#1C1B18]';
+    'flex h-10 w-10 items-center justify-center rounded-full transition active:scale-90 active:bg-[#1C1B18]';
 
   return (
-    <div className="mx-auto flex w-full max-w-md flex-col gap-5 p-5">
-      <RemoteArt
-        kind="current"
-        id={track?.id}
-        alt={track?.title ?? ''}
-        className="mx-auto aspect-square w-[min(100%,38dvh)] rounded-[8px] bg-[#131210]"
-        iconClassName="h-12 w-12"
-      />
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-md flex-col gap-2 px-5 pb-1 pt-2">
+      {showLyrics ? (
+        <div className="min-h-24 flex-1 overflow-y-auto overscroll-contain">
+          <RemoteLyrics trackId={track?.id} positionMs={positionMs} load={getLyrics} />
+        </div>
+      ) : (
+        <div className="flex min-h-24 flex-1 items-center justify-center [container-type:size]">
+          <RemoteArt
+            kind="current"
+            id={track?.id}
+            alt={track?.title ?? ''}
+            className="aspect-square w-[min(100cqw,100cqh)] shrink-0 rounded-[8px] bg-[#131210]"
+            iconClassName="h-12 w-12"
+          />
+        </div>
+      )}
 
-      <div className="min-w-0 space-y-1">
-        <h3 className="truncate text-lg font-semibold text-[#F4F1EA]">
+      <div className="min-w-0 shrink-0 space-y-0.5">
+        <h3 className="truncate text-base font-semibold text-[#F4F1EA]">
           {track ? track.title : 'Nothing playing'}
         </h3>
-        <p className="truncate text-sm text-[#A09A8E]">{track ? track.artists.join(', ') : ' '}</p>
+        <p className="truncate text-sm leading-tight text-[#A09A8E]">{track ? track.artists.join(', ') : ' '}</p>
         {playback.error && <p className="text-xs text-[#D96B6B]">{playback.error}</p>}
       </div>
 
-      <div className="space-y-2">
+      <div className="shrink-0 space-y-1">
         <input
           type="range"
           aria-label="Seek playback position"
@@ -120,7 +128,7 @@ export function RemoteNowPlaying() {
         </div>
       </div>
 
-      <div className="flex items-center justify-between">
+      <div className="flex shrink-0 items-center justify-between">
         <button
           type="button"
           aria-label="Shuffle"
@@ -143,7 +151,7 @@ export function RemoteNowPlaying() {
             triggerHaptic('medium');
             void toggle();
           }}
-          className="flex h-16 w-16 items-center justify-center rounded-full bg-[#F4F1EA] text-[#0A0A09] active:bg-[#EAE5DA]"
+          className="flex h-14 w-14 items-center justify-center rounded-full bg-[#F4F1EA] text-[#0A0A09] active:bg-[#EAE5DA]"
         >
           {loading ? (
             <Loader2 className="h-6 w-6 animate-spin" strokeWidth={1.5} />
@@ -169,7 +177,7 @@ export function RemoteNowPlaying() {
 
       <RemoteTrackActions />
 
-      <div className="flex items-center gap-3">
+      <div className="flex shrink-0 items-center gap-3 py-1">
         <button
           type="button"
           aria-label={playback.volume === 0 ? 'Unmute' : 'Mute'}
@@ -200,16 +208,13 @@ export function RemoteNowPlaying() {
         type="button"
         aria-pressed={showLyrics}
         onClick={() => setShowLyrics((v) => !v)}
-        className={`flex min-h-11 items-center justify-center gap-2 rounded-[8px] text-sm active:bg-[#1C1B18] ${
+        className={`flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-[8px] text-sm active:bg-[#1C1B18] ${
           showLyrics ? 'text-[#D4AF6A]' : 'text-[#A09A8E]'
         }`}
       >
         <Mic2 className="h-4 w-4" strokeWidth={1.5} />
         Lyrics
       </button>
-      {showLyrics && (
-        <RemoteLyrics trackId={track?.id} positionMs={positionMs} load={getLyrics} />
-      )}
     </div>
   );
 }

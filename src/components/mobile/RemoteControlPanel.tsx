@@ -47,7 +47,7 @@ export function RemoteControlPanel() {
             role="tab"
             aria-selected={tab === t}
             onClick={() => setTab(t)}
-            className={`min-h-11 py-3 text-sm font-medium transition-colors active:opacity-60 ${
+            className={`min-h-9 py-2 text-[13px] font-medium transition-colors active:opacity-60 ${
               tab === t ? 'border-b-2 border-[#D4AF6A] text-[#D4AF6A]' : 'text-[#6D685E]'
             }`}
           >
@@ -57,7 +57,7 @@ export function RemoteControlPanel() {
       </div>
 
       {error && (
-        <div className="flex items-center justify-between gap-2 bg-[#131210] px-4 py-2 text-xs text-[#D96B6B]">
+        <div className="flex items-center justify-between gap-2 bg-[#131210] px-4 py-1 text-xs text-[#D96B6B]">
           <span className="min-w-0 truncate">{error}</span>
           <button type="button" onClick={clearError} className="shrink-0 text-[#A09A8E]">
             Dismiss
@@ -68,7 +68,7 @@ export function RemoteControlPanel() {
       {!live && (
         <div
           role="status"
-          className="flex items-center justify-between gap-2 bg-[#131210] px-4 py-2 text-xs text-[#A09A8E]"
+          className="flex items-center justify-between gap-2 bg-[#131210] px-4 py-1 text-xs text-[#A09A8E]"
         >
           <span className="flex min-w-0 items-center gap-2">
             {offline ? (
@@ -95,7 +95,9 @@ export function RemoteControlPanel() {
       )}
 
       <div
-        className={`min-h-0 flex-1 overflow-y-auto overscroll-contain transition-opacity ${
+        className={`min-h-0 flex-1 transition-opacity ${
+          tab === 'now' ? 'overflow-hidden' : 'overflow-y-auto overscroll-contain'
+        } ${
           live ? '' : 'pointer-events-none opacity-50'
         }`}
       >
