@@ -15,10 +15,10 @@ import { useEffect, useRef, useState } from 'react';
 import { RemoteArt } from './RemoteArt';
 import { RemoteLyrics } from './RemoteLyrics';
 import { RemoteTrackActions } from './RemoteTrackActions';
-import { RemoteWaveform } from './RemoteWaveform';
-import { RemoteSheet, sheetAction } from './RemoteSheet';
+import { Waveform } from '../shared/Waveform';
+import { ActionSheet, sheetAction } from '../shared/ActionSheet';
 import { useLivePositionMs } from './useRemoteLive';
-import { remoteHaptic } from './remoteHaptics';
+import { pulse } from '../../utils/pulse';
 import {
   applySeekDelta,
   classifyArtSwipe,
@@ -27,7 +27,7 @@ import {
   isDoubleTap,
   SEEK_STEP_MS,
   type TapPoint,
-} from './remoteMath';
+} from '../shared/uiMath';
 import { useNavigationStore } from '../../stores/useNavigationStore';
 import { useRemoteControlStore } from '../../stores/useRemoteControlStore';
 import type { RepeatMode } from '../../types';
@@ -125,7 +125,7 @@ export function RemoteNowPlaying() {
     const swipe = classifyArtSwipe(dx, dy);
     if (swipe) {
       lastTap.current = null;
-      remoteHaptic('skip');
+      pulse('skip');
       void (swipe === 'next' ? next() : prev());
       return;
     }
@@ -136,7 +136,7 @@ export function RemoteNowPlaying() {
       const rect = e.currentTarget.getBoundingClientRect();
       const delta = doubleTapSeekDelta(e.clientX, rect.left, rect.width);
       if (durationMs > 0) {
-        remoteHaptic('tap');
+        pulse('tap');
         void seek(applySeekDelta(livePosition, delta, durationMs));
         flashKey.current += 1;
         setFlash({
@@ -188,7 +188,7 @@ export function RemoteNowPlaying() {
           type="button"
           aria-label="More"
           onClick={() => {
-            remoteHaptic('sheet');
+            pulse('sheet');
             setMenu(true);
           }}
           className="press flex h-10 w-10 items-center justify-center rounded-full text-[#A09A8E] active:bg-[#1C1B18]"
@@ -262,7 +262,7 @@ export function RemoteNowPlaying() {
       </div>
 
       <div className="shrink-0 px-1">
-        <RemoteWaveform
+        <Waveform
           trackId={track?.id}
           positionMs={positionMs}
           durationMs={durationMs}
@@ -282,7 +282,7 @@ export function RemoteNowPlaying() {
           aria-label="Shuffle"
           aria-pressed={playback.shuffle}
           onClick={() => {
-            remoteHaptic('tap');
+            pulse('tap');
             void toggleShuffle();
           }}
           className={`${side} ${playback.shuffle ? 'text-[#D4AF6A]' : 'text-[#A09A8E]'}`}
@@ -293,7 +293,7 @@ export function RemoteNowPlaying() {
           type="button"
           aria-label="Previous"
           onClick={() => {
-            remoteHaptic('skip');
+            pulse('skip');
             void prev();
           }}
           className={`${side} text-[#F4F1EA]`}
@@ -304,7 +304,7 @@ export function RemoteNowPlaying() {
           type="button"
           aria-label={playing ? 'Pause' : 'Play'}
           onClick={() => {
-            remoteHaptic('play');
+            pulse('play');
             void toggle();
           }}
           className="press flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-[#E6C585] to-[#C69B4F] text-[#14110A] shadow-[0_12px_30px_-8px_rgba(212,175,106,0.6),0_0_0_6px_rgba(212,175,106,0.1)] [@media(min-height:720px)]:h-[72px] [@media(min-height:720px)]:w-[72px]"
@@ -321,7 +321,7 @@ export function RemoteNowPlaying() {
           type="button"
           aria-label="Next"
           onClick={() => {
-            remoteHaptic('skip');
+            pulse('skip');
             void next();
           }}
           className={`${side} text-[#F4F1EA]`}
@@ -333,7 +333,7 @@ export function RemoteNowPlaying() {
           aria-label={`Repeat ${playback.repeatMode}`}
           aria-pressed={repeatOn}
           onClick={() => {
-            remoteHaptic('tap');
+            pulse('tap');
             void setRepeat(NEXT_REPEAT[playback.repeatMode]);
           }}
           className={`${side} ${repeatOn ? 'text-[#D4AF6A]' : 'text-[#A09A8E]'}`}
@@ -388,7 +388,7 @@ export function RemoteNowPlaying() {
       )}
 
       {menu && (
-        <RemoteSheet label="Remote options" onClose={() => setMenu(false)}>
+        <ActionSheet label="Remote options" onClose={() => setMenu(false)}>
           <button
             type="button"
             className={sheetAction}
@@ -419,7 +419,7 @@ export function RemoteNowPlaying() {
           >
             Disconnect
           </button>
-        </RemoteSheet>
+        </ActionSheet>
       )}
     </div>
   );

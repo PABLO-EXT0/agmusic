@@ -5,16 +5,17 @@ import type { RemoteBrowseKind, RemoteLibrarySource, Track } from '../../types';
 import { formatDurationMs } from '../shared/format';
 import { RemoteArt } from './RemoteArt';
 import { RemotePlaylistPicker } from './RemotePlaylistPicker';
-import { remoteHaptic } from './remoteHaptics';
-import { RemoteSheet, sheetAction } from './RemoteSheet';
-import { RemoteSnackbar } from './RemoteSnackbar';
+import { pulse } from '../../utils/pulse';
+import { ActionSheet, ActionSheetHeader, ActionSheetItem } from '../shared/ActionSheet';
+import { FilterChips } from '../shared/FilterChips';
+import { Snackbar } from '../shared/Snackbar';
 import {
   addRecentSearch,
   clearRecentSearches,
   loadRecentSearches,
   removeRecentSearch,
 } from './recentSearches';
-import { useLongPress } from './useLongPress';
+import { useLongPress } from '../shared/useLongPress';
 
 export const SEARCH_DEBOUNCE_MS = 350;
 const PAGE = 25;
@@ -70,7 +71,7 @@ export function matchesQuery(query: string, ...haystack: string[]): boolean {
 
 function TrackRow({ track, onOpenSheet, onPlay }: { track: Track; onOpenSheet: OpenSheet; onPlay: (t: Track) => void }) {
   const lp = useLongPress(() => {
-    remoteHaptic('sheet');
+    pulse('sheet');
     onOpenSheet({ kind: 'track', track });
   });
   return (
@@ -96,7 +97,7 @@ function TrackRow({ track, onOpenSheet, onPlay }: { track: Track; onOpenSheet: O
         type="button"
         aria-label={`Actions for ${track.title}`}
         onClick={() => {
-          remoteHaptic('sheet');
+          pulse('sheet');
           onOpenSheet({ kind: 'track', track });
         }}
         className="press mr-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[rgba(244,241,234,0.14)] bg-[#131210] text-[#D4AF6A] active:bg-[#24221E]"
@@ -210,7 +211,7 @@ function toBrowseItems(what: RemoteBrowseKind, data: unknown[]): BrowseItem[] {
 
 function AlbumTile({ item, onOpen, onOpenSheet }: { item: BrowseItem; onOpen: () => void; onOpenSheet: OpenSheet }) {
   const lp = useLongPress(() => {
-    remoteHaptic('sheet');
+    pulse('sheet');
     onOpenSheet({ kind: 'collection', item });
   });
   return (
@@ -305,7 +306,7 @@ function BrowseSection({
 
 function ItemRow({ item, onOpen, onOpenSheet }: { item: BrowseItem; onOpen: () => void; onOpenSheet: OpenSheet }) {
   const lp = useLongPress(() => {
-    remoteHaptic('sheet');
+    pulse('sheet');
     onOpenSheet({ kind: 'collection', item });
   });
   return (
@@ -334,7 +335,7 @@ function ItemRow({ item, onOpen, onOpenSheet }: { item: BrowseItem; onOpen: () =
         type="button"
         aria-label={`Actions for ${item.title}`}
         onClick={() => {
-          remoteHaptic('sheet');
+          pulse('sheet');
           onOpenSheet({ kind: 'collection', item });
         }}
         className="press mr-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[rgba(244,241,234,0.14)] bg-[#131210] text-[#D4AF6A] active:bg-[#24221E]"
@@ -464,7 +465,7 @@ function CollectionTracks({
           type="button"
           aria-label={`Actions for all of ${item.title}`}
           onClick={() => {
-            remoteHaptic('sheet');
+            pulse('sheet');
             onOpenSheet({ kind: 'collection', item });
           }}
           className="press mr-1 flex h-11 w-11 items-center justify-center rounded-full border border-[rgba(244,241,234,0.14)] bg-[#131210] text-[#D4AF6A]"
@@ -478,7 +479,7 @@ function CollectionTracks({
 }
 
 /** Bottom sheet with the actions for a track or a whole album/playlist/artist. */
-function ActionSheet({ target, onClose, notify }: { target: SheetTarget; onClose: () => void; notify: Notify }) {
+function RemoteActionSheet({ target, onClose, notify }: { target: SheetTarget; onClose: () => void; notify: Notify }) {
   const enqueue = useRemoteControlStore((s) => s.enqueue);
   const playNow = useRemoteControlStore((s) => s.playNow);
   const setLike = useRemoteControlStore((s) => s.setLike);
@@ -497,61 +498,63 @@ function ActionSheet({ target, onClose, notify }: { target: SheetTarget; onClose
   }
 
   const run = (fn: () => Promise<unknown> | void, message: string) => {
-    remoteHaptic('tap');
+    pulse('tap');
     void fn();
     notify(message);
     onClose();
   };
 
   return (
-    <RemoteSheet label={`Actions for ${title}`} onClose={onClose}>
-      <div className="flex items-center gap-4 border-b border-[rgba(244,241,234,0.08)] px-2 pb-3">
-        {isTrack ? (
-          <RemoteArt kind="track" pluginId={target.track.pluginId} id={target.track.id} className="h-12 w-12 shrink-0 rounded-[12px]" />
-        ) : (
-          <RemoteArt
-            kind={target.item.artKind}
-            pluginId={target.item.pluginId}
-            id={target.item.id}
-            className="h-12 w-12 shrink-0 rounded-[12px]"
-          />
-        )}
-        <div className="min-w-0">
-          <p className="truncate text-base font-semibold text-[#F4F1EA]">{title}</p>
-          <p className="truncate text-sm text-[#A09A8E]">{subtitle}</p>
-        </div>
-      </div>
+    <ActionSheet label={`Actions for ${title}`} onClose={onClose}>
+      <ActionSheetHeader
+        title={title}
+        subtitle={subtitle}
+        art={
+          isTrack ? (
+            <RemoteArt kind="track" pluginId={target.track.pluginId} id={target.track.id} className="h-12 w-12 shrink-0 rounded-[12px]" />
+          ) : (
+            <RemoteArt
+              kind={target.item.artKind}
+              pluginId={target.item.pluginId}
+              id={target.item.id}
+              className="h-12 w-12 shrink-0 rounded-[12px]"
+            />
+          )
+        }
+      />
       <div className="pt-2">
-        <button
-          type="button"
-          className={`${sheetAction} bg-[rgba(212,175,106,0.14)] text-[#D4AF6A]`}
+        <ActionSheetItem
+          tone="primary"
+          icon={<Play className="h-5 w-5" strokeWidth={1.6} fill="currentColor" />}
+          label="Play now"
           onClick={() => run(() => playNow(source), `Playing ${title}`)}
-        >
-          <Play className="h-5 w-5" strokeWidth={1.6} fill="currentColor" />
-          Play now
-        </button>
-        <button type="button" className={sheetAction} onClick={() => run(() => enqueue(source, 'next'), 'Playing next')}>
-          <ListStart className="h-5 w-5 text-[#A09A8E]" strokeWidth={1.6} />
-          Play next
-        </button>
-        <button type="button" className={sheetAction} onClick={() => run(() => enqueue(source, 'end'), 'Added to queue')}>
-          <ListEnd className="h-5 w-5 text-[#A09A8E]" strokeWidth={1.6} />
-          Add to queue
-        </button>
+        />
+        <ActionSheetItem
+          icon={<ListStart className="h-5 w-5 text-[#A09A8E]" strokeWidth={1.6} />}
+          label="Play next"
+          onClick={() => run(() => enqueue(source, 'next'), 'Playing next')}
+        />
+        <ActionSheetItem
+          icon={<ListEnd className="h-5 w-5 text-[#A09A8E]" strokeWidth={1.6} />}
+          label="Add to queue"
+          onClick={() => run(() => enqueue(source, 'end'), 'Added to queue')}
+        />
         {isTrack && ref && (
           <>
-            <button type="button" className={sheetAction} onClick={() => run(() => setLike(true, ref), 'Liked')}>
-              <Heart className="h-5 w-5 text-[#A09A8E]" strokeWidth={1.6} />
-              Like
-            </button>
-            <button type="button" className={sheetAction} onClick={() => setPicking(true)}>
-              <ListPlus className="h-5 w-5 text-[#A09A8E]" strokeWidth={1.6} />
-              Add to playlist
-            </button>
+            <ActionSheetItem
+              icon={<Heart className="h-5 w-5 text-[#A09A8E]" strokeWidth={1.6} />}
+              label="Like"
+              onClick={() => run(() => setLike(true, ref), 'Liked')}
+            />
+            <ActionSheetItem
+              icon={<ListPlus className="h-5 w-5 text-[#A09A8E]" strokeWidth={1.6} />}
+              label="Add to playlist"
+              onClick={() => setPicking(true)}
+            />
           </>
         )}
       </div>
-    </RemoteSheet>
+    </ActionSheet>
   );
 }
 
@@ -585,7 +588,7 @@ export function RemoteLibrary() {
   const onPlay = useCallback(
     (t: Track) => {
       remember();
-      remoteHaptic('play');
+      pulse('play');
       setNote(`Playing ${t.title}`);
       void playNow({ kind: 'track', plugin_id: t.pluginId, id: t.id });
     },
@@ -641,27 +644,16 @@ export function RemoteLibrary() {
         </label>
       </form>
 
-      <div role="tablist" aria-label="Library filters" className="-mx-3 mt-3 flex gap-2 overflow-x-auto px-3 pb-1 [scrollbar-width:none]">
-        {FILTERS.map((f) => (
-          <button
-            key={f.id}
-            type="button"
-            role="tab"
-            aria-selected={filter === f.id}
-            onClick={() => {
-              setFilter(f.id);
-              setOpen(null);
-            }}
-            className={`press h-[38px] shrink-0 rounded-full border px-4 text-sm ${
-              filter === f.id
-                ? 'border-[rgba(212,175,106,0.36)] bg-[rgba(212,175,106,0.14)] font-semibold text-[#D4AF6A]'
-                : 'border-[rgba(244,241,234,0.08)] bg-[#131210] text-[#A09A8E]'
-            }`}
-          >
-            {f.label}
-          </button>
-        ))}
-      </div>
+      <FilterChips
+        label="Library filters"
+        options={FILTERS}
+        value={filter}
+        className="mt-3"
+        onChange={(id) => {
+          setFilter(id);
+          setOpen(null);
+        }}
+      />
 
       {showRecents && (
         <section aria-label="Recent searches" className="mt-3">
@@ -734,11 +726,11 @@ export function RemoteLibrary() {
         ) : null}
       </div>
 
-      {sheet && <ActionSheet target={sheet} onClose={() => setSheet(null)} notify={setNote} />}
+      {sheet && <RemoteActionSheet target={sheet} onClose={() => setSheet(null)} notify={setNote} />}
 
       {note && (
         <div className="pointer-events-none sticky bottom-2 z-20 mt-2">
-          <RemoteSnackbar message={note} onDismiss={() => setNote(null)} durationMs={2500} />
+          <Snackbar message={note} onDismiss={() => setNote(null)} durationMs={2500} />
         </div>
       )}
     </div>

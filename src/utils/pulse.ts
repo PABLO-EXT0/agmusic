@@ -1,4 +1,4 @@
-import { triggerHaptic } from '../../utils/haptics';
+import { triggerHaptic } from './haptics';
 
 type Pulse = 'tap' | 'play' | 'skip' | 'sheet' | 'remove';
 
@@ -11,7 +11,7 @@ const PATTERNS: Record<Pulse, number | number[]> = {
   remove: [10, 40, 10],
 };
 
-export function remoteHaptic(kind: Pulse): void {
+export function pulse(kind: Pulse): void {
   const pattern = PATTERNS[kind];
   if (Array.isArray(pattern)) {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {

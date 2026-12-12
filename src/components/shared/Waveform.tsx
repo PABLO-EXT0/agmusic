@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
-import { applySeekDelta, generateWaveform, playedBars, seekFromPointer, WAVE_BARS } from './remoteMath';
+import { applySeekDelta, generateWaveform, playedBars, seekFromPointer, WAVE_BARS } from './uiMath';
 
-interface RemoteWaveformProps {
+interface WaveformProps {
   trackId?: string;
   positionMs: number;
   durationMs: number;
@@ -9,13 +9,15 @@ interface RemoteWaveformProps {
   onSeek: (ms: number) => void;
   /** Called while scrubbing so the parent can show the scrub time. */
   onScrub?: (ms: number | null) => void;
+  /** Height utility class; defaults to the phone size. */
+  heightClass?: string;
 }
 
 /**
  * Seek bar drawn as waveform bars. The bar heights are decorative (derived from the track id);
  * position, scrubbing and keyboard seeking are exact.
  */
-export function RemoteWaveform({ trackId, positionMs, durationMs, disabled, onSeek, onScrub }: RemoteWaveformProps) {
+export function Waveform({ trackId, positionMs, durationMs, disabled, onSeek, onScrub, heightClass = 'h-9' }: WaveformProps) {
   const bars = useMemo(() => generateWaveform(trackId ?? '', WAVE_BARS), [trackId]);
   const ref = useRef<HTMLDivElement>(null);
   const [scrub, setScrub] = useState<number | null>(null);
@@ -41,7 +43,7 @@ export function RemoteWaveform({ trackId, positionMs, durationMs, disabled, onSe
       aria-valuemax={durationMs || 0}
       aria-valuenow={Math.round(shown)}
       aria-disabled={disabled || undefined}
-      className="flex h-9 w-full items-center gap-[2px] outline-none focus-visible:ring-1 focus-visible:ring-[#D4AF6A]"
+      className={`flex ${heightClass} w-full cursor-pointer items-center gap-[2px] outline-none focus-visible:ring-1 focus-visible:ring-[#D4AF6A]`}
       style={{ touchAction: 'none', opacity: disabled ? 0.4 : 1 }}
       onPointerDown={(e) => {
         if (disabled || !durationMs) return;

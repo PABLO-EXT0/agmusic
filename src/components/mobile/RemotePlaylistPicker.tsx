@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useRemoteControlStore } from '../../stores/useRemoteControlStore';
 import type { RemoteTrackRef, UserPlaylist } from '../../types';
-import { remoteHaptic } from './remoteHaptics';
-import { RemoteSheet } from './RemoteSheet';
+import { pulse } from '../../utils/pulse';
+import { ActionSheet } from '../shared/ActionSheet';
 
 /** Sheet listing the desktop's playlists; picking one adds `track` (default: the current track). */
 export function RemotePlaylistPicker({
@@ -29,7 +29,7 @@ export function RemotePlaylistPicker({
     };
   }, [browse]);
   return (
-    <RemoteSheet label="Add to playlist" onClose={onClose}>
+    <ActionSheet label="Add to playlist" onClose={onClose}>
       <h3 className="px-2 pb-2 text-base font-semibold text-[#F4F1EA]">Add to playlist</h3>
       {playlists === null ? (
         <p className="p-3 text-sm text-[#6D685E]">Loading playlists...</p>
@@ -42,7 +42,7 @@ export function RemotePlaylistPicker({
               <button
                 type="button"
                 onClick={() => {
-                  remoteHaptic('tap');
+                  pulse('tap');
                   void addToPlaylist(p.id, track);
                   onDone?.(p);
                   onClose();
@@ -56,6 +56,6 @@ export function RemotePlaylistPicker({
           ))}
         </ul>
       )}
-    </RemoteSheet>
+    </ActionSheet>
   );
 }

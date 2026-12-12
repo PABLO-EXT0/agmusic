@@ -19,7 +19,7 @@ import {
   summarizeQueue,
   undoInsertIndex,
   WAVE_BARS,
-} from '../remoteMath';
+} from '../uiMath';
 
 const trk = (id: string, secs: number): Track => ({ id, pluginId: 'p', title: id, artists: [], durationMs: secs * 1000 });
 

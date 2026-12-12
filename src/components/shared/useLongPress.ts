@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import { exceedsLongPressSlop, LONG_PRESS_MS } from './remoteMath';
+import { exceedsLongPressSlop, LONG_PRESS_MS } from './uiMath';
 
 /**
  * Pointer handlers that fire `onLongPress` after a held press. Moving past the slop cancels it,

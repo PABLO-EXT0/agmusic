@@ -1,10 +1,10 @@
 import { Heart, ListPlus, Mic2, Moon, Volume2, X } from 'lucide-react';
 import { useState } from 'react';
 import { useRemoteControlStore } from '../../stores/useRemoteControlStore';
-import { remoteHaptic } from './remoteHaptics';
+import { pulse } from '../../utils/pulse';
 import { formatSleepTimer } from './remoteUi';
 import { RemotePlaylistPicker } from './RemotePlaylistPicker';
-import { RemoteSheet } from './RemoteSheet';
+import { ActionSheet } from '../shared/ActionSheet';
 
 export const SLEEP_PRESETS = [15, 30, 45, 60, 90] as const;
 
@@ -47,7 +47,7 @@ export function RemoteTrackActions({
           aria-pressed={liked}
           disabled={!hasTrack}
           onClick={() => {
-            remoteHaptic('tap');
+            pulse('tap');
             void setLike(!liked);
           }}
           className={`${chip} ${liked ? chipOn : chipOff}`}
@@ -59,7 +59,7 @@ export function RemoteTrackActions({
           aria-label="Add to playlist"
           disabled={!hasTrack}
           onClick={() => {
-            remoteHaptic('sheet');
+            pulse('sheet');
             setPanel('playlist');
           }}
           className={`${chip} ${chipOff}`}
@@ -71,7 +71,7 @@ export function RemoteTrackActions({
           aria-label="Sleep timer"
           aria-pressed={!!sleepLabel}
           onClick={() => {
-            remoteHaptic('sheet');
+            pulse('sheet');
             setPanel('sleep');
           }}
           className={`${chip} ${sleepLabel ? chipOn : chipOff}`}
@@ -102,7 +102,7 @@ export function RemoteTrackActions({
       {panel === 'playlist' && <RemotePlaylistPicker onClose={close} />}
 
       {panel === 'sleep' && (
-        <RemoteSheet label="Sleep timer" onClose={close}>
+        <ActionSheet label="Sleep timer" onClose={close}>
           <h3 className="px-2 pb-2 text-base font-semibold text-[#F4F1EA]">Sleep timer</h3>
           <div className="flex flex-wrap gap-2 px-1 pb-2">
             {SLEEP_PRESETS.map((m) => (
@@ -142,7 +142,7 @@ export function RemoteTrackActions({
               </button>
             )}
           </div>
-        </RemoteSheet>
+        </ActionSheet>
       )}
     </div>
   );
