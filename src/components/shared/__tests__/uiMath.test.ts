@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Track } from '../../../types';
 import {
+  playedDropIndex,
   applySeekDelta,
   classifyArtSwipe,
   clampRowSwipe,
@@ -128,5 +129,26 @@ describe('queue math', () => {
   it('long press slop', () => {
     expect(exceedsLongPressSlop(3, 4)).toBe(false);
     expect(exceedsLongPressSlop(10, 10)).toBe(true);
+  });
+});
+
+describe('playedDropIndex', () => {
+  const rects = [
+    { top: 100, bottom: 150 },
+    { top: 150, bottom: 200 },
+    { top: 200, bottom: 250 },
+  ];
+  it('returns null above the list or when empty', () => {
+    expect(playedDropIndex(rects, 99, 5)).toBeNull();
+    expect(playedDropIndex([], 120, 5)).toBeNull();
+  });
+  it('drops before a row in its upper half (play next for the first row)', () => {
+    expect(playedDropIndex(rects, 110, 5)).toBe(4);
+    expect(playedDropIndex(rects, 160, 5)).toBe(5);
+  });
+  it('drops after a row in its lower half and at the end', () => {
+    expect(playedDropIndex(rects, 140, 5)).toBe(5);
+    expect(playedDropIndex(rects, 240, 5)).toBe(7);
+    expect(playedDropIndex(rects, 999, 5)).toBe(7);
   });
 });
