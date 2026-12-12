@@ -200,6 +200,9 @@ pub const SYNCABLE_SETTING_KEYS: &[&str] = &[
     "hide_video_songs",
     "hide_shorts",
     "library_sort",
+    "ui_density",
+    "ui_art_crop",
+    "ui_reduce_motion",
     "playlist_custom_orders",
 ];
 

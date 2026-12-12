@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ArrowUpCircle,
+  Palette,
   BatteryCharging,
   CheckCircle2,
   Cloud,
@@ -144,6 +145,57 @@ function ToggleRow({
   );
 }
 
+interface AppearanceControlProps<T extends string> {
+  label: string;
+  hint: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+}
+
+/** Labeled segmented control used by the Appearance section. */
+function AppearanceControl<T extends string>({
+  label,
+  hint,
+  value,
+  options,
+  onChange,
+}: AppearanceControlProps<T>) {
+  return (
+    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+      <div className="min-w-0">
+        <p className="text-sm font-medium text-[#F4F1EA]">{label}</p>
+        <p className="text-xs text-[#A09A8E]">{hint}</p>
+      </div>
+      <div
+        role="radiogroup"
+        aria-label={label}
+        className="flex shrink-0 gap-1 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-1"
+      >
+        {options.map((opt) => {
+          const selected = opt.value === value;
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              onClick={() => onChange(opt.value)}
+              className={`press min-h-[44px] flex-1 rounded-[8px] border px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-[#D4AF6A] sm:min-h-[36px] ${
+                selected
+                  ? 'border-[rgba(212,175,106,0.36)] bg-[rgba(212,175,106,0.14)] text-[#D4AF6A]'
+                  : 'border-transparent text-[#A09A8E] hover:text-[#F4F1EA]'
+              }`}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 /** Application settings view organized into logical groups including High-bitrate source (extension). */
 export function SettingsView() {
   const queryClient = useQueryClient();
@@ -151,6 +203,12 @@ export function SettingsView() {
   const inTauri = isTauriRuntime();
   const setActiveTab = useNavigationStore((s) => s.setActiveTab);
 
+  const density = useSettingsStore((s) => s.density);
+  const artCrop = useSettingsStore((s) => s.artCrop);
+  const reduceMotion = useSettingsStore((s) => s.reduceMotion);
+  const setDensity = useSettingsStore((s) => s.setDensity);
+  const setArtCrop = useSettingsStore((s) => s.setArtCrop);
+  const setReduceMotion = useSettingsStore((s) => s.setReduceMotion);
   const wifiQuality = useSettingsStore((s) => s.wifiQuality);
   const cellularQuality = useSettingsStore((s) => s.cellularQuality);
   const downloadQuality = useSettingsStore((s) => s.downloadQuality);
@@ -475,6 +533,47 @@ export function SettingsView() {
           Audio quality, high-bitrate extension sources, system tools, account sync, and plugins
         </p>
       </div>
+
+      {/* Appearance */}
+      <section className="space-y-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">
+        <div className="flex items-center gap-2">
+          <Palette className="h-4 w-4 text-[#D4AF6A]" strokeWidth={1.5} />
+          <h2 className="text-base font-semibold text-[#F4F1EA]">Appearance</h2>
+        </div>
+
+        <AppearanceControl
+          label="List density"
+          hint="Row height and spacing. Text size and touch targets stay the same."
+          value={density}
+          onChange={(v) => void setDensity(v)}
+          options={[
+            { value: 'compact', label: 'Compact' },
+            { value: 'comfortable', label: 'Comfortable' },
+            { value: 'spacious', label: 'Spacious' },
+          ]}
+        />
+        <AppearanceControl
+          label="Artwork crop"
+          hint="Fill trims the black bars from YouTube thumbnails. Square album art is never cropped."
+          value={artCrop}
+          onChange={(v) => void setArtCrop(v)}
+          options={[
+            { value: 'fill', label: 'Fill' },
+            { value: 'off', label: 'Off' },
+          ]}
+        />
+        <AppearanceControl
+          label="Reduce motion"
+          hint="System follows your device setting. On removes slides, staggers and scaling."
+          value={reduceMotion}
+          onChange={(v) => void setReduceMotion(v)}
+          options={[
+            { value: 'system', label: 'System' },
+            { value: 'on', label: 'On' },
+            { value: 'off', label: 'Off' },
+          ]}
+        />
+      </section>
 
       {/* 1. Audio Quality & Playback */}
       <section className="rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 md:p-5">

@@ -2,6 +2,7 @@ import { ListMusic, Pause, Play, Shuffle } from 'lucide-react';
 import { usePlayerStore } from '../../stores/usePlayerStore';
 import { formatDurationMs } from './format';
 import { QueuePanel } from './QueuePanel';
+import { Art } from './Art';
 
 /** Dedicated editorial Queue screen accessible from Sidebar, PlayerBar, and Mobile navigation. */
 export function QueueView() {
@@ -66,7 +67,7 @@ export function QueueView() {
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]">
               {currentTrack.artworkUrl ? (
-                <img
+                <Art
                   src={currentTrack.artworkUrl}
                   alt={currentTrack.title}
                   className="h-full w-full object-cover"

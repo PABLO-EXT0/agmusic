@@ -59,6 +59,8 @@ import { SelectTracksButton } from './BulkSelectionBar';
 import { ListeningStatsView } from './ListeningStatsView';
 import { PullToRefresh } from './PullToRefresh';
 import { TrackRow } from './TrackRow';
+import { Art } from './Art';
+import { SkeletonRow } from './Skeleton';
 
 type LibraryTab =
   | 'liked'
@@ -1392,7 +1394,7 @@ export function LibraryView() {
               )}
 
               {userPlaylistTracksQuery.isLoading ? (
-                <p className="text-sm text-[#A09A8E]">Loading tracks</p>
+                <SkeletonRow count={5} />
               ) : activeUserPlaylistTracks.length === 0 ? (
                 <p className="rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-4 py-8 text-center text-sm text-[#A09A8E]">
                   This playlist is empty. Use the track menu to add tracks.
@@ -1700,7 +1702,7 @@ export function LibraryView() {
                 <div className="flex items-center gap-3">
                   <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]">
                     {selectedRemotePlaylist.artworkUrl ? (
-                      <img
+                      <Art
                         src={selectedRemotePlaylist.artworkUrl}
                         alt={selectedRemotePlaylist.title}
                         className="h-full w-full object-cover"
@@ -1744,10 +1746,7 @@ export function LibraryView() {
               )}
 
               {remotePlaylistTracksQuery.isLoading ? (
-                <div className="flex items-center justify-center gap-2 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-4 py-10 text-sm text-[#A09A8E]">
-                  <Loader2 className="h-4 w-4 animate-spin text-[#D4AF6A]" strokeWidth={1.5} />
-                  <span>Loading YouTube playlist tracks</span>
-                </div>
+                <SkeletonRow count={6} />
               ) : remotePlaylistTracksQuery.isError ? (
                 <div className="rounded-[10px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] p-4 text-xs text-[#D96B6B]">
                   {toErrorMessage(remotePlaylistTracksQuery.error)}
@@ -1928,10 +1927,7 @@ export function LibraryView() {
                     </button>
                   </div>
                 ) : remotePlaylistsQuery.isLoading ? (
-                  <div className="flex items-center justify-center gap-2 py-8 text-xs text-[#A09A8E]">
-                    <Loader2 className="h-4 w-4 animate-spin text-[#D4AF6A]" strokeWidth={1.5} />
-                    <span>Fetching YouTube playlists</span>
-                  </div>
+                  <SkeletonRow count={4} />
                 ) : remotePlaylistsQuery.isError ? (
                   <div className="rounded-[10px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] p-3 text-xs text-[#D96B6B]">
                     {toErrorMessage(remotePlaylistsQuery.error)}
@@ -1986,7 +1982,7 @@ export function LibraryView() {
                           >
                             <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]">
                               {playlist.artworkUrl ? (
-                                <img
+                                <Art
                                   src={playlist.artworkUrl}
                                   alt={playlist.title}
                                   className="h-full w-full object-cover"
@@ -2273,7 +2269,7 @@ export function LibraryView() {
                               >
                                 <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]">
                                   {playlist.artworkUrl ? (
-                                    <img
+                                    <Art
                                       src={playlist.artworkUrl}
                                       alt={playlist.title}
                                       className="h-full w-full object-cover"
@@ -2342,7 +2338,7 @@ export function LibraryView() {
                         <div className="flex min-w-0 items-center gap-3">
                           <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]">
                             {entry.playlist.artworkUrl ? (
-                              <img
+                              <Art
                                 src={entry.playlist.artworkUrl}
                                 alt={entry.playlist.title}
                                 className="h-full w-full object-cover"
@@ -2804,7 +2800,7 @@ export function LibraryView() {
                   >
                     <div className="mb-2.5 flex aspect-square items-center justify-center overflow-hidden rounded-[4px] bg-[#1C1B18]">
                       {album.artworkUrl ? (
-                        <img
+                        <Art
                           src={album.artworkUrl}
                           alt={album.title}
                           loading="lazy"
@@ -2849,7 +2845,7 @@ export function LibraryView() {
                   >
                     <div className="mb-2.5 flex h-16 w-16 items-center justify-center overflow-hidden rounded-full border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]">
                       {artist.artworkUrl ? (
-                        <img
+                        <Art
                           src={artist.artworkUrl}
                           alt={artist.name}
                           loading="lazy"

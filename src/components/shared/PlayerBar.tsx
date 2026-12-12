@@ -37,6 +37,7 @@ import { EqualizerModal } from './EqualizerModal';
 import { formatDurationMs, formatStreamQualityBadge } from './format';
 import { PlaybackLogsModal } from './PlaybackLogsModal';
 import { VideoStage } from './VideoStage';
+import { Art } from './Art';
 
 const MINI_SWIPE_THRESHOLD_PX = 60;
 
@@ -247,7 +248,7 @@ export function PlayerBar() {
     <>
       <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#131210]">
         {track?.artworkUrl ? (
-          <img
+          <Art
             src={track.artworkUrl}
             alt={track.title}
             className="h-full w-full object-cover"
@@ -324,7 +325,8 @@ export function PlayerBar() {
         </section>
       )}
 
-      <footer className="border-t border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3 py-2.5 md:px-4 md:py-3">
+      <footer className="relative isolate border-t border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3 py-2.5 md:px-4 md:py-3">
+        {track && <div aria-hidden="true" className="art-glow" />}
         <div className="mx-auto flex max-w-7xl flex-col gap-2.5 md:flex-row md:items-center md:justify-between md:gap-3">
           {/* Track metadata & mobile sheet trigger */}
           <div className="flex min-w-0 items-center justify-between gap-2 md:min-w-0 md:flex-1 md:max-w-[260px] xl:max-w-[320px]">
@@ -492,14 +494,15 @@ export function PlayerBar() {
                   void togglePlayPause();
                 }}
                 disabled={!track && playback.queue.length === 0}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-[#F4F1EA] text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-40"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-[#F4F1EA] text-[#0A0A09] press transition-colors hover:bg-[#EAE5DA] disabled:opacity-40"
               >
                 {isLoading ? (
                   <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} />
-                ) : isPlaying ? (
-                  <Pause className="h-4 w-4 fill-current" strokeWidth={1.5} />
                 ) : (
-                  <Play className="h-4 w-4 translate-x-0.5 fill-current" strokeWidth={1.5} />
+                  <span className="pp-icon" data-playing={isPlaying ? '1' : '0'}>
+                    <Play className="h-4 w-4 translate-x-0.5 fill-current" strokeWidth={1.5} />
+                    <Pause className="h-4 w-4 fill-current" strokeWidth={1.5} />
+                  </span>
                 )}
               </button>
 

@@ -17,6 +17,8 @@ import type { Album } from '../../types';
 import { formatDurationMs } from './format';
 import { SelectTracksButton } from './BulkSelectionBar';
 import { TrackRow } from './TrackRow';
+import { Art } from './Art';
+import { SkeletonRow } from './Skeleton';
 
 export interface AlbumDetailViewProps {
   pluginId: string;
@@ -77,7 +79,7 @@ export function AlbumDetailView({
       <div className="flex flex-col gap-5 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 sm:flex-row sm:items-end sm:p-6">
         <div className="mx-auto flex h-44 w-44 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] sm:mx-0 sm:h-48 sm:w-48">
           {album?.artworkUrl ? (
-            <img
+            <Art
               src={album.artworkUrl}
               alt={album.title}
               className="h-full w-full object-cover"
@@ -173,14 +175,7 @@ export function AlbumDetailView({
       {/* Tracklist */}
       <section className="space-y-2">
         {albumQuery.isLoading ? (
-          <div className="space-y-2 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4">
-            {Array.from({ length: 5 }).map((_, idx) => (
-              <div
-                key={idx}
-                className="h-12 rounded-[8px] bg-[#1C1B18]"
-              />
-            ))}
-          </div>
+          <SkeletonRow count={6} />
         ) : albumQuery.isError ? (
           <p className="rounded-[10px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-3 text-sm text-[#D96B6B]">
             {(albumQuery.error as Error).message}

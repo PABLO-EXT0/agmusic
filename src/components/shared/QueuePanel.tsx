@@ -10,6 +10,7 @@ import {
 import { type TouchEvent, useRef, useState } from 'react';
 import { usePlayerStore } from '../../stores/usePlayerStore';
 import { formatDurationMs } from './format';
+import { Art } from './Art';
 
 const SWIPE_REMOVE_THRESHOLD_PX = 70;
 
@@ -185,7 +186,7 @@ export function QueuePanel() {
 
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[6px] bg-[#1C1B18] border border-[rgba(244,241,234,0.08)]">
                   {track.artworkUrl ? (
-                    <img
+                    <Art
                       src={track.artworkUrl}
                       alt={track.title}
                       className="h-full w-full object-cover"

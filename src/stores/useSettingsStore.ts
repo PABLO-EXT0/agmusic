@@ -69,6 +69,25 @@ const SETTING_HIDE_EXPLICIT = 'hide_explicit';
 const SETTING_HIDE_VIDEO_SONGS = 'hide_video_songs';
 const SETTING_HIDE_SHORTS = 'hide_shorts';
 const SETTING_LIBRARY_SORT = 'library_sort';
+const SETTING_UI_DENSITY = 'ui_density';
+const SETTING_UI_ART_CROP = 'ui_art_crop';
+const SETTING_UI_REDUCE_MOTION = 'ui_reduce_motion';
+
+export type UiDensity = 'compact' | 'comfortable' | 'spacious';
+export type ArtCropMode = 'off' | 'fill';
+export type ReduceMotionMode = 'system' | 'on' | 'off';
+
+function parseDensity(value: string | null): UiDensity {
+  return value === 'compact' || value === 'spacious' ? value : 'comfortable';
+}
+
+function parseArtCrop(value: string | null): ArtCropMode {
+  return value === 'off' ? 'off' : 'fill';
+}
+
+function parseReduceMotion(value: string | null): ReduceMotionMode {
+  return value === 'on' || value === 'off' ? value : 'system';
+}
 
 const DEFAULT_EXTENSION_CONFIG: ExtensionConfig = {
   preferFirst: false,
@@ -250,6 +269,9 @@ export interface SettingsStoreState {
   hideVideoSongs: boolean;
   hideShorts: boolean;
   librarySort: LibrarySortOption;
+  density: UiDensity;
+  artCrop: ArtCropMode;
+  reduceMotion: ReduceMotionMode;
   audioDevices: AudioOutputDevice[];
   cacheStats: CacheStats | null;
   hasYtmusicCookie: boolean;
@@ -296,6 +318,9 @@ export interface SettingsStoreState {
   setHideVideoSongs: (enabled: boolean) => Promise<void>;
   setHideShorts: (enabled: boolean) => Promise<void>;
   setLibrarySort: (sort: LibrarySortOption) => Promise<void>;
+  setDensity: (density: UiDensity) => Promise<void>;
+  setArtCrop: (mode: ArtCropMode) => Promise<void>;
+  setReduceMotion: (mode: ReduceMotionMode) => Promise<void>;
   isTrackHidden: (track: Track) => boolean;
   getEffectiveStreamQuality: () => StreamQuality;
   signInYtmusic: () => Promise<boolean>;
@@ -378,6 +403,9 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
     hideVideoSongs: false,
     hideShorts: false,
     librarySort: 'recent',
+    density: 'comfortable',
+    artCrop: 'fill',
+    reduceMotion: 'system',
     audioDevices: [],
     cacheStats: null,
     hasYtmusicCookie: false,
@@ -419,6 +447,9 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
           hideVideoRaw,
           hideShortsRaw,
           librarySortRaw,
+          densityRaw,
+          artCropRaw,
+          reduceMotionRaw,
           cookiePresent,
         ] = await Promise.all([
           getSetting(SETTING_WIFI_QUALITY),
@@ -446,6 +477,9 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
           getSetting(SETTING_HIDE_VIDEO_SONGS),
           getSetting(SETTING_HIDE_SHORTS),
           getSetting(SETTING_LIBRARY_SORT),
+          getSetting(SETTING_UI_DENSITY),
+          getSetting(SETTING_UI_ART_CROP),
+          getSetting(SETTING_UI_REDUCE_MOTION),
           hasYtmusicCookieIpc(),
         ]);
 
@@ -481,6 +515,9 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
           hideVideoSongs,
           hideShorts,
           librarySort: parseLibrarySort(librarySortRaw),
+          density: parseDensity(densityRaw),
+          artCrop: parseArtCrop(artCropRaw),
+          reduceMotion: parseReduceMotion(reduceMotionRaw),
           hasYtmusicCookie: Boolean(cookiePresent),
           isTrackHidden: buildTrackHiddenFn({
             blockedArtists,
@@ -957,6 +994,21 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => {
     setLibrarySort: async (sort) => {
       set({ librarySort: sort, error: null });
       await persistSetting(SETTING_LIBRARY_SORT, sort);
+    },
+
+    setDensity: async (density) => {
+      set({ density, error: null });
+      await persistSetting(SETTING_UI_DENSITY, density);
+    },
+
+    setArtCrop: async (mode) => {
+      set({ artCrop: mode, error: null });
+      await persistSetting(SETTING_UI_ART_CROP, mode);
+    },
+
+    setReduceMotion: async (mode) => {
+      set({ reduceMotion: mode, error: null });
+      await persistSetting(SETTING_UI_REDUCE_MOTION, mode);
     },
 
     getEffectiveStreamQuality: () => {

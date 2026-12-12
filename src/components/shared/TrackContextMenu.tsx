@@ -26,6 +26,7 @@ import { useSettingsStore } from '../../stores/useSettingsStore';
 import { useToastStore } from '../../stores/useToastStore';
 import { mediaKey } from '../../stores/utils';
 import { formatDurationMs } from './format';
+import { Art } from './Art';
 
 /** Mobile bottom-sheet / desktop modal context menu for track actions. */
 export function TrackContextMenu() {
@@ -197,7 +198,7 @@ export function TrackContextMenu() {
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#131210]">
               {track.artworkUrl ? (
-                <img
+                <Art
                   src={track.artworkUrl}
                   alt={track.title}
                   className="h-full w-full object-cover"

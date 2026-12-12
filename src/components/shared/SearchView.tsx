@@ -33,6 +33,8 @@ import { formatDurationMs } from './format';
 import { SelectTracksButton } from './BulkSelectionBar';
 import { PullToRefresh } from './PullToRefresh';
 import { TrackRow } from './TrackRow';
+import { Art } from './Art';
+import { SkeletonRow } from './Skeleton';
 
 const SEARCH_TYPES: { id: SearchType; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -66,7 +68,7 @@ function AlbumGrid({
         >
           <div className="mb-2.5 flex aspect-square items-center justify-center overflow-hidden rounded-[4px] bg-[#1C1B18]">
             {album.artworkUrl ? (
-              <img
+              <Art
                 src={album.artworkUrl}
                 alt={album.title}
                 loading="lazy"
@@ -114,7 +116,7 @@ function ArtistGrid({
         >
           <div className="mb-2.5 flex h-16 w-16 items-center justify-center overflow-hidden rounded-full border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]">
             {artist.artworkUrl ? (
-              <img
+              <Art
                 src={artist.artworkUrl}
                 alt={artist.name}
                 loading="lazy"
@@ -159,7 +161,7 @@ function PlaylistGrid({
         >
           <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]">
             {playlist.artworkUrl ? (
-              <img
+              <Art
                 src={playlist.artworkUrl}
                 alt={playlist.title}
                 loading="lazy"
@@ -852,7 +854,7 @@ export function SearchView() {
             <div className="flex items-center gap-4 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4">
               <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]">
                 {selectedPlaylist.artworkUrl ? (
-                  <img
+                  <Art
                     src={selectedPlaylist.artworkUrl}
                     alt={selectedPlaylist.title}
                     className="h-full w-full object-cover"
@@ -874,7 +876,7 @@ export function SearchView() {
             </div>
 
             {playlistTracksQuery.isLoading ? (
-              <p className="text-sm text-[#A09A8E]">Loading playlist tracks</p>
+              <SkeletonRow count={6} />
             ) : playlistTracksQuery.isError ? (
               <p className="rounded-[10px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-3 text-sm text-[#D96B6B]">
                 {(playlistTracksQuery.error as Error).message}

@@ -44,6 +44,7 @@ import { formatDurationMs, formatStreamQualityBadge } from '../shared/format';
 import { PlaybackLogsModal } from '../shared/PlaybackLogsModal';
 import { QueuePanel } from '../shared/QueuePanel';
 import { VideoStage } from '../shared/VideoStage';
+import { Art } from '../shared/Art';
 
 type DrawerTab = 'none' | 'lyrics' | 'queue';
 
@@ -377,8 +378,9 @@ export function NowPlayingSheet() {
             ? 'none'
             : 'transform 200ms var(--ease-vesper)',
       }}
-      className="pt-safe pb-safe fixed inset-0 z-50 flex flex-col bg-[#0A0A09] text-[#F4F1EA]"
+      className="np-sheet pt-safe pb-safe fixed inset-0 isolate z-50 flex flex-col bg-[#0A0A09] text-[#F4F1EA]"
     >
+      <div aria-hidden="true" className="art-glow" />
       {/* Top bar: Chevron + segmented Song | Video pill + Menu */}
       <header
         onTouchStart={handleSwipeStart}
@@ -471,7 +473,7 @@ export function NowPlayingSheet() {
                 ) : (
                   <div className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210]">
                     {track?.artworkUrl ? (
-                      <img
+                      <Art
                         src={track.artworkUrl}
                         alt={track.title}
                         className="h-full w-full object-cover"
@@ -607,14 +609,15 @@ export function NowPlayingSheet() {
                   void togglePlayPause();
                 }}
                 disabled={!track && playback.queue.length === 0}
-                className="flex h-13 w-13 shrink-0 items-center justify-center rounded-full bg-[#F4F1EA] text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-40"
+                className="flex h-13 w-13 shrink-0 items-center justify-center rounded-full bg-[#F4F1EA] text-[#0A0A09] press transition-colors hover:bg-[#EAE5DA] disabled:opacity-40"
               >
                 {isLoading ? (
                   <Loader2 className="h-6 w-6 animate-spin" strokeWidth={1.5} />
-                ) : isPlaying ? (
-                  <Pause className="h-6 w-6 fill-current" strokeWidth={1.5} />
                 ) : (
-                  <Play className="h-6 w-6 translate-x-0.5 fill-current" strokeWidth={1.5} />
+                  <span className="pp-icon" data-playing={isPlaying ? '1' : '0'}>
+                    <Play className="h-6 w-6 translate-x-0.5 fill-current" strokeWidth={1.5} />
+                    <Pause className="h-6 w-6 fill-current" strokeWidth={1.5} />
+                  </span>
                 )}
               </button>
 

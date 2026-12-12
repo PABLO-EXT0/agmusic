@@ -72,6 +72,17 @@ export function App() {
   const loadSettings = useSettingsStore((s) => s.loadSettings);
   const loadExtensionConfig = useSettingsStore((s) => s.loadExtensionConfig);
   const clearSettingsError = useSettingsStore((s) => s.clearError);
+  const density = useSettingsStore((s) => s.density);
+  const artCrop = useSettingsStore((s) => s.artCrop);
+  const reduceMotion = useSettingsStore((s) => s.reduceMotion);
+
+  // Appearance settings are exposed as data-* attributes on <html> and consumed by index.css.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.density = density;
+    root.dataset.artCrop = artCrop;
+    root.dataset.reduceMotion = reduceMotion;
+  }, [density, artCrop, reduceMotion]);
 
   const syncConfigured = useSyncStore((s) => s.status.configured);
   const syncError = useSyncStore((s) => s.error);
@@ -243,6 +254,12 @@ export function App() {
     clearUpdateError();
   }
 
+  const screenKey = detailRoute
+    ? detailRoute.kind === 'album'
+      ? `album:${detailRoute.albumId}`
+      : `artist:${detailRoute.artistId}`
+    : activeTab;
+
   function renderMainContent() {
     if (detailRoute?.kind === 'album') {
       return (
@@ -387,7 +404,13 @@ export function App() {
 
           {isAndroid && <RemoteBanner />}
 
-          {showRemotePanel ? <RemoteControlPanel /> : renderMainContent()}
+          {showRemotePanel ? (
+            <RemoteControlPanel />
+          ) : (
+            <div key={screenKey} className="screen-in min-h-full">
+              {renderMainContent()}
+            </div>
+          )}
         </main>
       </div>
 

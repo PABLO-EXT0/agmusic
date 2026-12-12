@@ -2,6 +2,7 @@ import { Music2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useRemoteControlStore } from '../../stores/useRemoteControlStore';
 import type { RemoteArtKind } from '../../types';
+import { Art } from '../shared/Art';
 
 interface RemoteArtProps {
   kind: RemoteArtKind;
@@ -38,7 +39,7 @@ export function RemoteArt({ kind, pluginId, id, className = '', iconClassName = 
       className={`flex items-center justify-center overflow-hidden border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] ${className}`}
     >
       {showImg ? (
-        <img
+        <Art
           src={url}
           alt={alt}
           loading="lazy"

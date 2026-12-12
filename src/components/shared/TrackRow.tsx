@@ -10,7 +10,7 @@ import {
   Trash2,
   Volume2,
 } from 'lucide-react';
-import { memo, useEffect, useRef } from 'react';
+import { memo, useEffect, useRef, type CSSProperties } from 'react';
 import { useDownloadStore } from '../../stores/useDownloadStore';
 import { useLibraryStore } from '../../stores/useLibraryStore';
 import { useNavigationStore } from '../../stores/useNavigationStore';
@@ -20,6 +20,7 @@ import { mediaKey } from '../../stores/utils';
 import type { Track } from '../../types';
 import { triggerHaptic } from '../../utils/haptics';
 import { formatDurationMs } from './format';
+import { Art } from './Art';
 
 export interface TrackRowProps {
   track: Track;
@@ -158,13 +159,14 @@ export const TrackRow = memo(function TrackRow({
       onTouchMove={clearLongPress}
       onTouchEnd={clearLongPress}
       onTouchCancel={clearLongPress}
-      className={`group flex min-h-[44px] items-center justify-between gap-2 rounded-[8px] border px-2 transition-colors ${
-        compact ? 'py-1.5' : 'py-2'
+      style={{ '--i': Math.min(index ?? 0, 12) } as CSSProperties}
+      className={`tr-row group flex items-center justify-between gap-2 rounded-[8px] border px-2 ${
+        compact ? 'py-1' : 'py-1.5'
       } ${
         selectionMode && isSelected
           ? 'border-[rgba(212,175,106,0.45)] bg-[rgba(212,175,106,0.12)]'
           : isActive
-            ? 'border-[rgba(212,175,106,0.36)] bg-[#1C1B18]'
+            ? 'tr-row-active border-[rgba(212,175,106,0.36)] bg-[#1C1B18]'
             : 'border-transparent hover:border-[rgba(244,241,234,0.06)] hover:bg-[#1C1B18]/75'
       }`}
     >
@@ -172,7 +174,8 @@ export const TrackRow = memo(function TrackRow({
         type="button"
         aria-pressed={selectionMode ? isSelected : undefined}
         onClick={handleRowPlay}
-        className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left"
+        style={{ columnGap: 'var(--row-gap)' }}
+        className="flex min-h-[44px] min-w-0 flex-1 items-center text-left"
       >
         {selectionMode && (
           <span
@@ -198,12 +201,14 @@ export const TrackRow = memo(function TrackRow({
 
         {showArtwork && (
           <div
-            className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] ${
-              compact ? 'h-10 w-10' : 'h-11 w-11'
-            }`}
+            style={{
+              width: compact ? 'max(32px, calc(var(--row-h) - 16px))' : 'max(32px, calc(var(--row-h) - 12px))',
+              height: compact ? 'max(32px, calc(var(--row-h) - 16px))' : 'max(32px, calc(var(--row-h) - 12px))',
+            }}
+            className="relative flex shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18]"
           >
             {track.artworkUrl ? (
-              <img
+              <Art
                 src={track.artworkUrl}
                 alt={track.title}
                 loading="lazy"
