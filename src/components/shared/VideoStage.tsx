@@ -204,7 +204,7 @@ export function VideoStage({ className = '' }: VideoStageProps) {
   if (!track) {
     return (
       <div
-        className={`flex aspect-video w-full flex-col items-center justify-center rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0A0A09] px-4 text-center ${className}`}
+        className={`flex aspect-video w-full flex-col items-center justify-center rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0A0A09] px-4 text-center ${className}`}
       >
         <Film className="mb-2 h-5 w-5 text-[#6D685E]" strokeWidth={1.5} />
         <p className="text-xs text-[#A09A8E]">Start a track to watch its video feed</p>
@@ -215,7 +215,7 @@ export function VideoStage({ className = '' }: VideoStageProps) {
   if (videoLoading) {
     return (
       <div
-        className={`flex aspect-video w-full flex-col items-center justify-center gap-2 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0A0A09] px-4 text-center ${className}`}
+        className={`flex aspect-video w-full flex-col items-center justify-center gap-2 rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0A0A09] px-4 text-center ${className}`}
       >
         <Loader2
           className="h-5 w-5 animate-spin text-[#D4AF6A]"
@@ -232,7 +232,7 @@ export function VideoStage({ className = '' }: VideoStageProps) {
   if (effectiveError || !videoInfo) {
     return (
       <div
-        className={`flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0A0A09] px-4 text-center ${className}`}
+        className={`flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0A0A09] px-4 text-center ${className}`}
       >
         <p className="max-w-xs text-xs text-[#A09A8E]">
           {effectiveError ?? 'Video stream unavailable for this track'}
@@ -241,7 +241,7 @@ export function VideoStage({ className = '' }: VideoStageProps) {
           <button
             type="button"
             onClick={() => void setMediaMode('video')}
-            className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[rgba(244,241,234,0.12)] bg-[#1C1B18] px-3 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E]"
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[rgba(244,241,234,0.12)] bg-[#1C1B18] px-3 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E]"
           >
             <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
             <span>Retry</span>
@@ -249,7 +249,7 @@ export function VideoStage({ className = '' }: VideoStageProps) {
           <button
             type="button"
             onClick={() => void setMediaMode('song', false)}
-            className="inline-flex h-8 items-center rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 text-xs font-medium text-[#A09A8E] transition-colors hover:text-[#F4F1EA]"
+            className="inline-flex h-8 items-center rounded-full border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 text-xs font-medium text-[#A09A8E] transition-colors hover:text-[#F4F1EA]"
           >
             Back to Song
           </button>
@@ -260,7 +260,7 @@ export function VideoStage({ className = '' }: VideoStageProps) {
 
   return (
     <div
-      className={`relative aspect-video w-full overflow-hidden rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0A0A09] ${className}`}
+      className={`relative aspect-video w-full overflow-hidden rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0A0A09] ${className}`}
     >
       {videoInfo.mode === 'mjpeg' ? (
         canDecodeCanvas ? (

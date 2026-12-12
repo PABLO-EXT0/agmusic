@@ -46,11 +46,11 @@ export function EqualizerModal({ open, onClose }: EqualizerModalProps) {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-[12px] border border-[rgba(244,241,234,0.1)] bg-[#0E0D0B] p-5"
+        className="w-full max-w-lg rounded-[var(--r-card)] border border-[rgba(244,241,234,0.1)] bg-[#0E0D0B] p-5"
       >
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] text-[#D4AF6A]">
+            <div className="flex h-9 w-9 items-center justify-center rounded-full border border-[rgba(244,241,234,0.08)] bg-[#131210] text-[#D4AF6A]">
               <Sliders className="h-4 w-4" strokeWidth={1.5} />
             </div>
             <div>
@@ -66,7 +66,7 @@ export function EqualizerModal({ open, onClose }: EqualizerModalProps) {
             type="button"
             aria-label="Close equalizer"
             onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
+            className="flex h-9 w-9 items-center justify-center rounded-full text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
           >
             <X className="h-4 w-4" strokeWidth={1.5} />
           </button>
@@ -80,7 +80,7 @@ export function EqualizerModal({ open, onClose }: EqualizerModalProps) {
                 key={preset}
                 type="button"
                 onClick={() => handlePreset(preset)}
-                className={`rounded-[8px] border px-3 py-1.5 text-xs font-medium transition-colors ${
+                className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
                   active
                     ? 'border-[rgba(212,175,106,0.36)] bg-[#1C1B18] text-[#D4AF6A]'
                     : 'border-[rgba(244,241,234,0.08)] bg-[#131210] text-[#A09A8E] hover:bg-[#1C1B18] hover:text-[#F4F1EA]'
@@ -92,7 +92,7 @@ export function EqualizerModal({ open, onClose }: EqualizerModalProps) {
           })}
         </div>
 
-        <div className="mt-5 grid grid-cols-5 gap-3 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4">
+        <div className="mt-5 grid grid-cols-5 gap-3 rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4">
           {EQ_BAND_LABELS.map((label, idx) => {
             const gain = bands[idx] ?? 0;
             return (
@@ -122,14 +122,14 @@ export function EqualizerModal({ open, onClose }: EqualizerModalProps) {
           <button
             type="button"
             onClick={() => handlePreset('Flat')}
-            className="rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-3.5 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E]"
+            className="rounded-full border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-3.5 py-2 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E]"
           >
             Reset flat
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-[8px] bg-[#F4F1EA] px-4 py-2 text-xs font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA]"
+            className="rounded-full bg-[#D4AF6A] px-4 py-2 text-xs font-semibold text-[#14110A] transition-colors hover:bg-[#E0BD7C]"
           >
             Done
           </button>

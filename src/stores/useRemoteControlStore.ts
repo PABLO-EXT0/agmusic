@@ -21,6 +21,7 @@ import type {
   RemoteDataPayload,
   RemoteLibrarySource,
   RemoteQueuePosition,
+  RemoteTrackRef,
   RepeatMode,
   SleepTimerState,
   Track,
@@ -34,6 +35,7 @@ const HOSTS_KEY = 'vesper.remote.hosts';
 const ACTIVE_KEY = 'vesper.remote.active';
 const AUTHED_KEY = 'vesper.remote.authed';
 const MODE_KEY = 'vesper.remote.mode';
+const KEEP_AWAKE_KEY = 'vesper.remote.keepAwake';
 const DEVICE_NAME = 'Vesper phone';
 
 export interface RemoteHost {
@@ -79,6 +81,9 @@ interface RemoteControlState {
   staleNotice: boolean;
   error: string | null;
   pairing: boolean;
+  /** Keep the screen on while the remote panel is open (default off). */
+  keepAwake: boolean;
+  setKeepAwake: (on: boolean) => void;
 
   loadHosts: () => void;
   pair: (target: PairingTarget) => Promise<boolean>;
@@ -105,10 +110,19 @@ interface RemoteControlState {
   removeAt: (index: number) => Promise<void>;
   reorder: (from: number, to: number) => Promise<void>;
   clearQueue: () => Promise<void>;
+  /** Removes every track before the current one. Resolves false if the desktop did not confirm. */
+  clearPlayed: () => Promise<boolean>;
+  /** Re-inserts a removed track at its old index (enqueue at end, then reorder). */
+  restoreRemoved: (track: Track, index: number) => Promise<boolean>;
+  /** Queues `source` right after the current track and starts it. */
+  playNow: (source: RemoteLibrarySource) => Promise<void>;
+  /** Creates a desktop playlist from the queue. Resolves false on failure (error is set). */
+  saveQueueAsPlaylist: (name: string) => Promise<boolean>;
 
   volumeStep: (delta: number) => Promise<void>;
-  setLike: (liked: boolean) => Promise<void>;
-  addToPlaylist: (playlistId: string) => Promise<void>;
+  /** `track` targets a track other than the current one (needs the `target_track` feature). */
+  setLike: (liked: boolean, track?: RemoteTrackRef) => Promise<void>;
+  addToPlaylist: (playlistId: string, track?: RemoteTrackRef) => Promise<void>;
   enqueue: (source: RemoteLibrarySource, position?: RemoteQueuePosition) => Promise<void>;
   setSleepTimer: (timer: number | 'endOfTrack') => Promise<void>;
   cancelSleepTimer: () => Promise<void>;
@@ -202,6 +216,14 @@ export function setRemoteClientFactory(factory: ClientFactory | null): void {
   clientFactory = factory ?? ((options) => new RemoteClient(options));
 }
 
+/** Test/dev hook: installs a stand-in client (the `?remoteMock=1` preview and unit tests). */
+export function setRemoteClientForMock(c: RemoteClient | null): void {
+  client = c;
+}
+
+export const FEATURE_TARGET_TRACK = 'target_track';
+export const FEATURE_SAVE_QUEUE = 'save_queue_playlist';
+
 /** Estimated live position (ms), extrapolating from the last snapshot while playing. */
 export function estimatePositionMs(snap: RemoteSnapshot, now: number = Date.now()): number {
   const base = snap.positionMs;
@@ -265,6 +287,30 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
       }
     }
   };
+
+  /** Resolves true once a server `state` newer than `prevRevision` arrived (or it already has). */
+  const waitForRevisionChange = (prevRevision: number, timeoutMs = 4000): Promise<boolean> =>
+    new Promise((resolve) => {
+      const changed = () => {
+        const s = get();
+        return !!s.snapshot && !s.dirty && s.snapshot.revision !== prevRevision;
+      };
+      if (changed()) {
+        resolve(true);
+        return;
+      }
+      const timer = setTimeout(() => {
+        unsub();
+        resolve(false);
+      }, timeoutMs);
+      const unsub = useRemoteControlStore.subscribe(() => {
+        if (changed()) {
+          clearTimeout(timer);
+          unsub();
+          resolve(true);
+        }
+      });
+    });
 
   /** Runs a data query; on failure sets `error` and resolves null. */
   const query_ = async <T>(fn: (c: RemoteClient) => Promise<T>): Promise<T | null> => {
@@ -366,6 +412,11 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
     staleNotice: false,
     error: null,
     pairing: false,
+    keepAwake: readStore(KEEP_AWAKE_KEY) === '1',
+    setKeepAwake: (on) => {
+      writeStore(KEEP_AWAKE_KEY, on ? '1' : null);
+      set({ keepAwake: on });
+    },
 
     loadHosts: () => {
       set({ hosts: readHosts(), activeHostId: readStore(ACTIVE_KEY) });
@@ -575,6 +626,109 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
         (c) => c.clearQueue(),
         (s) => ({ ...s, queue: [], currentIndex: null }),
       ),
+    clearPlayed: async () => {
+      // Each removal changes the queue revision, so wait for the desktop's state between edits.
+      let guard = 0;
+      for (;;) {
+        const snap = get().snapshot;
+        const current = snap?.currentIndex ?? null;
+        if (!snap || current === null || current <= 0 || guard++ > 500) {
+          return true;
+        }
+        const rev = snap.revision;
+        const errBefore = get().error;
+        // A stale flag left over from earlier must not read as a failure of this removal.
+        set({ staleNotice: false });
+        await get().removeAt(0);
+        if (get().staleNotice || get().error !== errBefore) {
+          return false;
+        }
+        if (!(await waitForRevisionChange(rev))) {
+          return false;
+        }
+      }
+    },
+    restoreRemoved: async (track, index) => {
+      const snap = get().snapshot;
+      if (!snap) {
+        return false;
+      }
+      const rev = snap.revision;
+      const sameTrack = (t: Track) => t.id === track.id && t.pluginId === track.pluginId;
+      const countBefore = snap.queue.filter(sameTrack).length;
+      const errBefore = get().error;
+      await get().enqueue({ kind: 'track', plugin_id: track.pluginId, id: track.id }, 'end');
+      if (get().error !== errBefore || !(await waitForRevisionChange(rev))) {
+        return false;
+      }
+      const fresh = get().snapshot;
+      if (!fresh) {
+        return false;
+      }
+      // Locate the re-enqueued copy by id rather than assuming it landed last.
+      let from = -1;
+      const matches = fresh.queue.reduce<number[]>((acc, t, i) => (sameTrack(t) ? [...acc, i] : acc), []);
+      if (matches.length > countBefore) {
+        from = matches[matches.length - 1];
+      }
+      if (from < 0) {
+        return false;
+      }
+      const to = Math.max(0, Math.min(index, fresh.queue.length - 1));
+      if (to === from) {
+        return true;
+      }
+      const reorderErrBefore = get().error;
+      set({ staleNotice: false });
+      await get().reorder(from, to);
+      return !get().staleNotice && get().error === reorderErrBefore;
+    },
+    playNow: async (source) => {
+      const snap = get().snapshot;
+      if (!snap) {
+        return;
+      }
+      const rev = snap.revision;
+      const before = snap.queue;
+      const errBefore = get().error;
+      await get().enqueue(source, 'next');
+      if (get().error !== errBefore || !(await waitForRevisionChange(rev))) {
+        return;
+      }
+      const fresh = get().snapshot;
+      if (!fresh) {
+        return;
+      }
+      let target: number;
+      if (snap.currentIndex !== null) {
+        // 'next' inserts right after the playing track.
+        target = snap.currentIndex + 1;
+      } else {
+        // Nothing is playing: do not assume where the desktop put it; find the first new entry.
+        if (fresh.queue.length <= before.length) {
+          return;
+        }
+        target = fresh.queue.findIndex(
+          (t, i) => i >= before.length || t.id !== before[i].id || t.pluginId !== before[i].pluginId,
+        );
+        if (target < 0) {
+          return;
+        }
+      }
+      if (target >= fresh.queue.length) {
+        return;
+      }
+      await get().playIndex(target);
+    },
+    saveQueueAsPlaylist: async (name) => {
+      if (!get().features.includes(FEATURE_SAVE_QUEUE)) {
+        set({ error: 'Update Vesper on your computer to save the queue as a playlist.' });
+        return false;
+      }
+      const errBefore = get().error;
+      await run((c) => c.saveQueueAsPlaylist(name));
+      return get().error === errBefore;
+    },
     volumeStep: (delta) =>
       run(
         (c) => c.volumeStep(delta),
@@ -586,12 +740,26 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => {
           },
         }),
       ),
-    setLike: (liked) =>
-      run(
+    setLike: (liked, track) => {
+      if (track) {
+        if (!get().features.includes(FEATURE_TARGET_TRACK)) {
+          set({ error: 'Update Vesper on your computer to like songs from the library.' });
+          return Promise.resolve();
+        }
+        return run((c) => c.setLike(liked, track));
+      }
+      return run(
         (c) => c.setLike(liked),
         (s) => ({ ...s, liked }),
-      ),
-    addToPlaylist: (playlistId) => run((c) => c.addToPlaylist(playlistId)),
+      );
+    },
+    addToPlaylist: (playlistId, track) => {
+      if (track && !get().features.includes(FEATURE_TARGET_TRACK)) {
+        set({ error: 'Update Vesper on your computer to add songs from the library to playlists.' });
+        return Promise.resolve();
+      }
+      return run((c) => (track ? c.addToPlaylist(playlistId, track) : c.addToPlaylist(playlistId)));
+    },
     // The queue changes on the desktop; its next `state` push carries the new queue and revision.
     enqueue: (source, position = 'end') => run((c) => c.enqueue(source, position)),
     setSleepTimer: (timer) =>

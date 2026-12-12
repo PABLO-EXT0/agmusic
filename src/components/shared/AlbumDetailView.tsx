@@ -69,15 +69,15 @@ export function AlbumDetailView({
       <button
         type="button"
         onClick={onBack}
-        className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3.5 py-2 text-sm font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
+        className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3.5 py-2 text-sm font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
       >
         <ArrowLeft className="h-4 w-4" strokeWidth={1.5} />
         <span>Back</span>
       </button>
 
       {/* Album header */}
-      <div className="flex flex-col gap-5 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 sm:flex-row sm:items-end sm:p-6">
-        <div className="mx-auto flex h-44 w-44 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] sm:mx-0 sm:h-48 sm:w-48">
+      <div className="flex flex-col gap-5 rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-4 sm:flex-row sm:items-end sm:p-6">
+        <div className="mx-auto flex h-44 w-44 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] sm:mx-0 sm:h-48 sm:w-48">
           {album?.artworkUrl ? (
             <Art
               src={album.artworkUrl}
@@ -116,7 +116,7 @@ export function AlbumDetailView({
               type="button"
               disabled={tracks.length === 0}
               onClick={() => void play(tracks[0], tracks)}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] bg-[#F4F1EA] px-5 py-2 text-sm font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-40"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-full bg-[#D4AF6A] px-5 py-2 text-sm font-semibold text-[#14110A] transition-colors hover:bg-[#E0BD7C] disabled:opacity-40"
             >
               <Play className="h-4 w-4 fill-current" strokeWidth={1.5} />
               <span>Play all</span>
@@ -127,7 +127,7 @@ export function AlbumDetailView({
                 type="button"
                 aria-pressed={isSaved}
                 onClick={() => void toggleSaveAlbum(album)}
-                className={`inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border px-4 py-2 text-sm font-medium transition-colors ${
+                className={`inline-flex min-h-[40px] items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium transition-colors ${
                   isSaved
                     ? 'border-[rgba(212,175,106,0.36)] bg-[rgba(212,175,106,0.14)] text-[#D4AF6A]'
                     : 'border-[rgba(244,241,234,0.08)] bg-[#1C1B18] text-[#F4F1EA] hover:bg-[#24221E]'
@@ -160,7 +160,7 @@ export function AlbumDetailView({
                     downloadQuality,
                   )
                 }
-                className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-4 py-2 text-sm font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:opacity-40"
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-4 py-2 text-sm font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:opacity-40"
               >
                 <Download className="h-4 w-4" strokeWidth={1.5} />
                 <span>Download album</span>
@@ -177,15 +177,15 @@ export function AlbumDetailView({
         {albumQuery.isLoading ? (
           <SkeletonRow count={6} />
         ) : albumQuery.isError ? (
-          <p className="rounded-[10px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-3 text-sm text-[#D96B6B]">
+          <p className="rounded-[var(--r-row)] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-3 text-sm text-[#D96B6B]">
             {(albumQuery.error as Error).message}
           </p>
         ) : tracks.length === 0 ? (
-          <p className="rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-4 py-8 text-center text-sm text-[#A09A8E]">
+          <p className="rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-4 py-8 text-center text-sm text-[#A09A8E]">
             No tracks returned for this album
           </p>
         ) : (
-          <div className="rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2">
+          <div className="rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2">
             {tracks.map((track, idx) => (
               <TrackRow
                 key={`${track.pluginId}:${track.id}:${idx}`}

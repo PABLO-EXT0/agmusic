@@ -130,11 +130,11 @@ export function PairPhoneModal({ open, onClose }: PairPhoneModalProps) {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex w-full flex-col overflow-hidden rounded-t-[16px] border border-[rgba(244,241,234,0.1)] bg-[#0E0D0B] sm:max-w-sm sm:rounded-[12px]"
+        className="flex w-full flex-col overflow-hidden rounded-t-[16px] border border-[rgba(244,241,234,0.1)] bg-[#0E0D0B] sm:max-w-sm sm:rounded-[var(--r-card)]"
       >
         <div className="flex items-center justify-between gap-3 border-b border-[rgba(244,241,234,0.08)] px-4 py-3.5">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] text-[#D4AF6A]">
+            <div className="flex h-9 w-9 items-center justify-center rounded-full border border-[rgba(244,241,234,0.08)] bg-[#131210] text-[#D4AF6A]">
               <Smartphone className="h-4 w-4" strokeWidth={1.5} />
             </div>
             <h2 className="text-base font-semibold text-[#F4F1EA]">Pair new phone</h2>
@@ -143,7 +143,7 @@ export function PairPhoneModal({ open, onClose }: PairPhoneModalProps) {
             type="button"
             aria-label="Close pairing dialog"
             onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
+            className="flex h-9 w-9 items-center justify-center rounded-full text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
           >
             <X className="h-4 w-4" strokeWidth={1.5} />
           </button>
@@ -162,7 +162,7 @@ export function PairPhoneModal({ open, onClose }: PairPhoneModalProps) {
 
           {!creating && pairing && (
             <>
-              <div className={`rounded-[8px] bg-[#F4F1EA] p-1 ${expired ? 'opacity-30' : ''}`}>
+              <div className={`rounded-full bg-[#D4AF6A] p-1 ${expired ? 'opacity-30' : ''}`}>
                 {qrUrl ? (
                   <img src={qrUrl} alt="Pairing QR code" className="h-60 w-60" />
                 ) : (
@@ -187,7 +187,7 @@ export function PairPhoneModal({ open, onClose }: PairPhoneModalProps) {
                   type="button"
                   aria-label="Copy pairing code"
                   onClick={() => void handleCopy()}
-                  className="flex h-8 w-8 items-center justify-center rounded-[8px] text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
+                  className="flex h-8 w-8 items-center justify-center rounded-full text-[#A09A8E] transition-colors hover:bg-[#1C1B18] hover:text-[#F4F1EA]"
                 >
                   <Copy className="h-4 w-4" strokeWidth={1.5} />
                 </button>
@@ -204,7 +204,7 @@ export function PairPhoneModal({ open, onClose }: PairPhoneModalProps) {
             type="button"
             disabled={creating}
             onClick={() => void generate()}
-            className="inline-flex h-9 items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-4 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:opacity-40"
+            className="inline-flex h-9 items-center gap-2 rounded-full border border-[rgba(244,241,234,0.08)] bg-[#1C1B18] px-4 text-xs font-medium text-[#F4F1EA] transition-colors hover:bg-[#24221E] disabled:opacity-40"
           >
             <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
             Generate new code

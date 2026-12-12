@@ -4,6 +4,7 @@ import type {
   RemoteBrowseKind,
   RemoteDataPayload,
   RemoteLibrarySource,
+  RemoteTrackRef,
   RemoteQueuePosition,
   RepeatMode,
   SleepTimerState,
@@ -66,8 +67,9 @@ export type RemoteCommand =
   | { type: 'browse'; what: RemoteBrowseKind; offset?: number; limit?: number }
   | { type: 'get_tracks'; source: RemoteLibrarySource; offset?: number; limit?: number }
   | { type: 'enqueue'; source: RemoteLibrarySource; position: RemoteQueuePosition }
-  | { type: 'set_like'; liked: boolean }
-  | { type: 'add_to_playlist'; playlist_id: string }
+  | { type: 'set_like'; liked: boolean; track?: RemoteTrackRef }
+  | { type: 'add_to_playlist'; playlist_id: string; track?: RemoteTrackRef }
+  | { type: 'save_queue_as_playlist'; name: string }
   | { type: 'set_sleep_timer'; minutes?: number; end_of_track?: boolean }
   | { type: 'cancel_sleep_timer' };
 
@@ -346,6 +348,7 @@ export class RemoteClient {
   private artCache = new Map<string, Promise<string | null>>();
   /** Index into `addresses` of the last address that completed a handshake. */
   private startOffset = 0;
+  private serverFeatures: string[] = [];
 
   constructor(options: RemoteClientOptions) {
     this.opts = {
@@ -425,9 +428,25 @@ export class RemoteClient {
   // Library / extras (additive to v1). Arguments are validated locally too; the desktop re-validates.
   volumeStep = (delta: number) =>
     this.send({ type: 'volume_step', delta: Math.min(1, Math.max(-1, delta)) });
-  setLike = (liked: boolean) => this.send({ type: 'set_like', liked });
-  addToPlaylist = (playlistId: string) =>
-    this.send({ type: 'add_to_playlist', playlist_id: playlistId });
+  /** Without `track` this targets the current track; with it needs the `target_track` feature. */
+  setLike = (liked: boolean, track?: RemoteTrackRef) =>
+    this.send(
+      track && this.supportsTargetTrack()
+        ? { type: 'set_like', liked, track }
+        : { type: 'set_like', liked },
+    );
+  addToPlaylist = (playlistId: string, track?: RemoteTrackRef) =>
+    this.send(
+      track && this.supportsTargetTrack()
+        ? { type: 'add_to_playlist', playlist_id: playlistId, track }
+        : { type: 'add_to_playlist', playlist_id: playlistId },
+    );
+  /** Older desktops ignore `track` and would act on the current song, so it is only sent when announced. */
+  private supportsTargetTrack(): boolean {
+    return this.serverFeatures.includes('target_track');
+  }
+  /** Creates a desktop playlist from the current queue (feature `save_queue_playlist`). */
+  saveQueueAsPlaylist = (name: string) => this.send({ type: 'save_queue_as_playlist', name });
   enqueue = (source: RemoteLibrarySource, position: RemoteQueuePosition = 'end') =>
     this.send({ type: 'enqueue', source, position });
   /** Starts a timer for `minutes` (1..720) or until the end of the current track. */
@@ -633,11 +652,12 @@ export class RemoteClient {
         }
         this.setStatus('connected');
         this.startPing();
+        this.serverFeatures = Array.isArray(msg.features) ? msg.features : [];
         this.opts.onHello?.({
           serverName: msg.server_name,
           protocolVersion: msg.protocol_version,
           address: this.currentAddress,
-          features: Array.isArray(msg.features) ? msg.features : [],
+          features: this.serverFeatures,
         });
         break;
       case 'state': {

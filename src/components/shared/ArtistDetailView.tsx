@@ -115,14 +115,14 @@ export function ArtistDetailView({
       <button
         type="button"
         onClick={onBack}
-        className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3.5 py-2 text-sm font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
+        className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3.5 py-2 text-sm font-medium text-[#F4F1EA] transition-colors hover:bg-[#1C1B18]"
       >
         <ArrowLeft className="h-4 w-4" strokeWidth={1.5} />
         <span>Back</span>
       </button>
 
       {/* Artist header */}
-      <div className="flex flex-col items-center gap-5 rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-5 text-center sm:flex-row sm:items-end sm:p-6 sm:text-left">
+      <div className="flex flex-col items-center gap-5 rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-5 text-center sm:flex-row sm:items-end sm:p-6 sm:text-left">
         <div className="flex h-32 w-32 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[rgba(244,241,234,0.1)] bg-[#1C1B18] sm:h-36 sm:w-36">
           {artist?.artworkUrl ? (
             <Art
@@ -153,7 +153,7 @@ export function ArtistDetailView({
               type="button"
               disabled={topTracks.length === 0}
               onClick={() => void play(topTracks[0], topTracks)}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-[8px] bg-[#F4F1EA] px-5 py-2 text-sm font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-40"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-full bg-[#D4AF6A] px-5 py-2 text-sm font-semibold text-[#14110A] transition-colors hover:bg-[#E0BD7C] disabled:opacity-40"
             >
               <Play className="h-4 w-4 fill-current" strokeWidth={1.5} />
               <span>Play top songs</span>
@@ -164,7 +164,7 @@ export function ArtistDetailView({
                 type="button"
                 aria-pressed={isSaved}
                 onClick={() => void toggleSaveArtist(artist)}
-                className={`inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border px-4 py-2 text-sm font-medium transition-colors ${
+                className={`inline-flex min-h-[40px] items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium transition-colors ${
                   isSaved
                     ? 'border-[rgba(212,175,106,0.36)] bg-[rgba(212,175,106,0.14)] text-[#D4AF6A]'
                     : 'border-[rgba(244,241,234,0.08)] bg-[#1C1B18] text-[#F4F1EA] hover:bg-[#24221E]'
@@ -184,12 +184,12 @@ export function ArtistDetailView({
 
       {artistQuery.isLoading ? (
         <div className="space-y-2">
-          <div className="h-14 rounded-[10px] bg-[#131210]" />
-          <div className="h-14 rounded-[10px] bg-[#131210]" />
-          <div className="h-14 rounded-[10px] bg-[#131210]" />
+          <div className="h-14 rounded-[var(--r-row)] bg-[#131210]" />
+          <div className="h-14 rounded-[var(--r-row)] bg-[#131210]" />
+          <div className="h-14 rounded-[var(--r-row)] bg-[#131210]" />
         </div>
       ) : artistQuery.isError ? (
-        <p className="rounded-[10px] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-3 text-sm text-[#D96B6B]">
+        <p className="rounded-[var(--r-row)] border border-[rgba(217,107,107,0.35)] bg-[rgba(217,107,107,0.1)] px-4 py-3 text-sm text-[#D96B6B]">
           {(artistQuery.error as Error).message}
         </p>
       ) : (
@@ -200,11 +200,11 @@ export function ArtistDetailView({
               <SelectTracksButton tracks={topTracks} />
             </div>
             {topTracks.length === 0 ? (
-              <p className="rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-4 py-6 text-center text-sm text-[#A09A8E]">
+              <p className="rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-4 py-6 text-center text-sm text-[#A09A8E]">
                 No top songs available
               </p>
             ) : (
-              <div className="rounded-[12px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2">
+              <div className="rounded-[var(--r-card)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2">
                 {topTracks.map((track, idx) => (
                   <TrackRow
                     key={`${track.pluginId}:${track.id}:${idx}`}

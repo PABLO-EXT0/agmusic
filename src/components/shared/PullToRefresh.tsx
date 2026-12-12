@@ -119,7 +119,7 @@ export function PullToRefresh({
           className="flex items-center justify-center overflow-hidden transition-[height] duration-150"
           style={{ height: refreshing ? 40 : Math.max(24, pullPx) }}
         >
-          <span className="inline-flex items-center gap-1.5 rounded-[8px] border border-[rgba(244,241,234,0.1)] bg-[#131210] px-3 py-1 text-xs font-medium text-[#F4F1EA]">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(244,241,234,0.1)] bg-[#131210] px-3 py-1 text-xs font-medium text-[#F4F1EA]">
             {refreshing ? (
               <>
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-[#D4AF6A]" strokeWidth={1.5} />

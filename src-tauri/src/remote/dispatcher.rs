@@ -107,8 +107,11 @@ async fn dispatch_simple(ctrl: &PlaybackController, command: ClientCommand) -> R
         ClientCommand::Enqueue { source, position } => {
             library::enqueue(ctrl, &source, position).await?;
         }
-        ClientCommand::SetLike { liked } => library::set_like(ctrl, liked)?,
-        ClientCommand::AddToPlaylist { playlist_id } => library::add_to_playlist(ctrl, &playlist_id)?,
+        ClientCommand::SetLike { liked, track } => library::set_like(ctrl, liked, track.as_ref())?,
+        ClientCommand::AddToPlaylist { playlist_id, track } => {
+            library::add_to_playlist(ctrl, &playlist_id, track.as_ref())?
+        }
+        ClientCommand::SaveQueueAsPlaylist { name } => library::save_queue_as_playlist(ctrl, &name)?,
         ClientCommand::SetSleepTimer { minutes, end_of_track } => {
             let mode = match (minutes, end_of_track) {
                 (Some(m), false) if (1..=MAX_SLEEP_MINUTES).contains(&m) => SleepTimerMode::Minutes(m),
@@ -325,7 +328,7 @@ mod tests {
 
     // ---- library / extended commands ----
 
-    use crate::remote::protocol::{BrowseKind, DataPayload, LibrarySource, QueuePosition};
+    use crate::remote::protocol::{BrowseKind, DataPayload, LibrarySource, QueuePosition, TrackRef};
 
     async fn start_playing(ctrl: &PlaybackController) {
         let rev = ctrl.queue_revision();
@@ -530,17 +533,17 @@ mod tests {
     #[tokio::test]
     async fn like_unlike_current_track_is_idempotent() {
         let (ctrl, db, tracks) = controller_with_queue().await;
-        let r = dispatch(&ctrl, ClientCommand::SetLike { liked: true }).await;
+        let r = dispatch(&ctrl, ClientCommand::SetLike { liked: true, track: None }).await;
         assert_eq!(code_of(r), error_code::INVALID_ARGUMENT, "nothing playing");
         start_playing(&ctrl).await;
         let cur = ctrl.get_state().unwrap().current_track.unwrap();
         assert_eq!(cur.id, tracks[0].id);
         for _ in 0..2 {
-            dispatch(&ctrl, ClientCommand::SetLike { liked: true }).await.unwrap();
+            dispatch(&ctrl, ClientCommand::SetLike { liked: true, track: None }).await.unwrap();
             assert!(db.is_track_liked(&cur.plugin_id, &cur.id).unwrap());
         }
         for _ in 0..2 {
-            dispatch(&ctrl, ClientCommand::SetLike { liked: false }).await.unwrap();
+            dispatch(&ctrl, ClientCommand::SetLike { liked: false, track: None }).await.unwrap();
             assert!(!db.is_track_liked(&cur.plugin_id, &cur.id).unwrap());
         }
     }
@@ -549,16 +552,35 @@ mod tests {
     async fn add_current_track_to_playlist() {
         let (ctrl, db, _t) = controller_with_queue().await;
         let pl = db.create_user_playlist("Fav", None).unwrap();
-        let r = dispatch(&ctrl, ClientCommand::AddToPlaylist { playlist_id: pl.id.clone() }).await;
+        let r = dispatch(&ctrl, ClientCommand::AddToPlaylist { playlist_id: pl.id.clone(), track: None }).await;
         assert_eq!(code_of(r), error_code::INVALID_ARGUMENT, "nothing playing");
         start_playing(&ctrl).await;
-        let r = dispatch(&ctrl, ClientCommand::AddToPlaylist { playlist_id: "missing".into() }).await;
+        let r = dispatch(&ctrl, ClientCommand::AddToPlaylist { playlist_id: "missing".into(), track: None }).await;
         assert_eq!(code_of(r), error_code::NOT_FOUND);
-        let r = dispatch(&ctrl, ClientCommand::AddToPlaylist { playlist_id: String::new() }).await;
+        let r = dispatch(&ctrl, ClientCommand::AddToPlaylist { playlist_id: String::new(), track: None }).await;
         assert_eq!(code_of(r), error_code::INVALID_ARGUMENT);
-        dispatch(&ctrl, ClientCommand::AddToPlaylist { playlist_id: pl.id.clone() }).await.unwrap();
-        dispatch(&ctrl, ClientCommand::AddToPlaylist { playlist_id: pl.id.clone() }).await.unwrap();
+        dispatch(&ctrl, ClientCommand::AddToPlaylist { playlist_id: pl.id.clone(), track: None }).await.unwrap();
+        dispatch(&ctrl, ClientCommand::AddToPlaylist { playlist_id: pl.id.clone(), track: None }).await.unwrap();
         assert_eq!(db.get_user_playlist_tracks(&pl.id).unwrap().len(), 1, "no duplicates");
+    }
+
+    #[tokio::test]
+    async fn save_queue_creates_playlist_and_targeted_like() {
+        let (ctrl, db, tracks) = controller_with_queue().await;
+        let r = dispatch(&ctrl, ClientCommand::SaveQueueAsPlaylist { name: "  ".into() }).await;
+        assert_eq!(code_of(r), error_code::INVALID_ARGUMENT);
+        dispatch(&ctrl, ClientCommand::SaveQueueAsPlaylist { name: "Road trip".into() }).await.unwrap();
+        let pls = db.list_user_playlists().unwrap();
+        let pl = pls.iter().find(|p| p.title == "Road trip").expect("playlist created");
+        assert_eq!(db.get_user_playlist_tracks(&pl.id).unwrap().len(), tracks.len());
+        // Targeted like works without anything playing; unknown track is not_found.
+        let t = &tracks[1];
+        let target = Some(TrackRef { plugin_id: t.plugin_id.clone(), id: t.id.clone() });
+        dispatch(&ctrl, ClientCommand::SetLike { liked: true, track: target }).await.unwrap();
+        assert!(db.is_track_liked(&t.plugin_id, &t.id).unwrap());
+        let missing = Some(TrackRef { plugin_id: "p".into(), id: "nope".into() });
+        let r = dispatch(&ctrl, ClientCommand::SetLike { liked: true, track: missing }).await;
+        assert_eq!(code_of(r), error_code::NOT_FOUND);
     }
 
     #[tokio::test]

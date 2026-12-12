@@ -35,14 +35,14 @@ function ApprovalDialog({
       aria-label="Plugin permissions"
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4"
     >
-      <div className="max-h-[90vh] w-full max-w-md space-y-3 overflow-y-auto rounded-t-[12px] border border-[rgba(244,241,234,0.12)] bg-[#131210] p-4 sm:rounded-[12px]">
+      <div className="max-h-[90vh] w-full max-w-md space-y-3 overflow-y-auto rounded-t-[12px] border border-[rgba(244,241,234,0.12)] bg-[#131210] p-4 sm:rounded-[var(--r-card)]">
         <h3 className="text-sm font-semibold text-[#F4F1EA]">
           {kind === 'install'
             ? `Install ${entry.name} v${entry.version}?`
             : `${entry.name} requests new permissions`}
         </h3>
         {!entry.verified && (
-          <p className="flex items-start gap-2 rounded-[8px] border border-[rgba(212,175,106,0.36)] bg-[rgba(212,175,106,0.1)] p-2 text-xs text-[#D4AF6A]">
+          <p className="flex items-start gap-2 rounded-[var(--r-row)] border border-[rgba(212,175,106,0.36)] bg-[rgba(212,175,106,0.1)] p-2 text-xs text-[#D4AF6A]">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
             Unverified: this plugin comes from a third-party repository. Only install it if you trust the source.
           </p>
@@ -108,7 +108,7 @@ export function PluginStoreTab() {
             onChange={(e) => s.setQuery(e.target.value)}
             placeholder="Search plugins"
             aria-label="Search plugins"
-            className="h-9 w-full rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] pl-8 pr-3 text-xs text-[#F4F1EA] placeholder:text-[#6D685E] focus:outline-none"
+            className="h-9 w-full rounded-full border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] pl-8 pr-3 text-xs text-[#F4F1EA] placeholder:text-[#6D685E] focus:outline-none"
           />
         </div>
         <button type="button" className={btn} disabled={s.loading} onClick={() => void s.checkUpdates()}>
@@ -118,7 +118,7 @@ export function PluginStoreTab() {
       </div>
 
       {s.restartRequired && (
-        <div role="status" className="flex items-center justify-between gap-2 rounded-[8px] border border-[rgba(212,175,106,0.36)] bg-[rgba(212,175,106,0.1)] p-3 text-xs text-[#D4AF6A]">
+        <div role="status" className="flex items-center justify-between gap-2 rounded-[var(--r-row)] border border-[rgba(212,175,106,0.36)] bg-[rgba(212,175,106,0.1)] p-3 text-xs text-[#D4AF6A]">
           <span>Restart Vesper to finish applying plugin changes.</span>
           <button type="button" aria-label="Dismiss" onClick={s.dismissRestart}>
             <X className="h-3.5 w-3.5" strokeWidth={1.5} />
@@ -126,7 +126,7 @@ export function PluginStoreTab() {
         </div>
       )}
       {s.error && (
-        <div role="alert" className="flex items-start justify-between gap-2 rounded-[8px] border border-[rgba(220,90,90,0.4)] bg-[rgba(220,90,90,0.1)] p-3 text-xs text-[#E08A8A]">
+        <div role="alert" className="flex items-start justify-between gap-2 rounded-[var(--r-row)] border border-[rgba(220,90,90,0.4)] bg-[rgba(220,90,90,0.1)] p-3 text-xs text-[#E08A8A]">
           <span className="min-w-0 break-words">{s.error}</span>
           <button type="button" aria-label="Dismiss error" onClick={s.clearError}>
             <X className="h-3.5 w-3.5" strokeWidth={1.5} />
@@ -135,7 +135,7 @@ export function PluginStoreTab() {
       )}
 
       {visible.length === 0 ? (
-        <div className="rounded-[10px] border border-dashed border-[rgba(244,241,234,0.12)] bg-[#0E0D0B] p-8 text-center text-xs text-[#6D685E]">
+        <div className="rounded-[var(--r-row)] border border-dashed border-[rgba(244,241,234,0.12)] bg-[#0E0D0B] p-8 text-center text-xs text-[#6D685E]">
           {s.loading ? 'Loading store...' : s.query ? 'No plugins match your search' : 'No plugins available'}
         </div>
       ) : (
@@ -144,7 +144,7 @@ export function PluginStoreTab() {
             const busy = s.busyId === e.id;
             const hasUpdate = !!e.updateAvailable;
             return (
-              <div key={`${e.repoUrl}|${e.id}`} className="space-y-3 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-4">
+              <div key={`${e.repoUrl}|${e.id}`} className="space-y-3 rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-sm font-semibold text-[#F4F1EA]">{e.name}</h3>
                   <span className="rounded-[4px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-2 py-0.5 text-[11px] tabular-nums text-[#A09A8E]">
@@ -213,7 +213,7 @@ export function PluginStoreTab() {
         </div>
       )}
 
-      <section className="space-y-2 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-4">
+      <section className="space-y-2 rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-4">
         <h3 className="text-sm font-semibold text-[#F4F1EA]">Repositories</h3>
         <ul className="space-y-1.5">
           {s.repos.map((r) => (
@@ -246,7 +246,7 @@ export function PluginStoreTab() {
             onChange={(e) => setRepoUrl(e.target.value)}
             placeholder="https://example.com/index.json"
             aria-label="Repository URL"
-            className="h-9 min-w-0 flex-1 basis-48 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 text-xs text-[#F4F1EA] placeholder:text-[#6D685E] focus:outline-none"
+            className="h-9 min-w-0 flex-1 basis-48 rounded-full border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 text-xs text-[#F4F1EA] placeholder:text-[#6D685E] focus:outline-none"
           />
           <button type="submit" className={btn} disabled={!repoUrl.trim()}>
             Add repository

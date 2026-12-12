@@ -372,6 +372,25 @@ describe('library and extras API', () => {
     await expect(p).resolves.toBeUndefined();
   });
 
+  it('omits `track` on like / playlist unless the desktop announced target_track', () => {
+    const ref = { plugin_id: 'p', id: 't' };
+    const old = ready();
+    void old.client.setLike(true, ref);
+    expect(last(old.ws).track).toBeUndefined();
+    void old.client.addToPlaylist('pl', ref);
+    expect(last(old.ws).track).toBeUndefined();
+
+    const { client } = make({});
+    client.connect();
+    const ws = FakeWS.instances[FakeWS.instances.length - 1];
+    ws.open();
+    ws.recv({ ...hello, features: ['target_track'] });
+    void client.setLike(true, ref);
+    expect(last(ws)).toMatchObject({ type: 'set_like', track: ref });
+    void client.addToPlaylist('pl', ref);
+    expect(last(ws)).toMatchObject({ type: 'add_to_playlist', track: ref });
+  });
+
   it('validates and sends the sleep timer', async () => {
     const { client, ws } = ready();
     void client.setSleepTimer(15.4);

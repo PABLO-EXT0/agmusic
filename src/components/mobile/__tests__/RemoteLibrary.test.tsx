@@ -13,6 +13,7 @@ const state = {
   search: vi.fn(),
   browse: vi.fn(),
   getTracks: vi.fn(),
+  playNow: vi.fn(),
   setLike: vi.fn(),
   addToPlaylist: vi.fn(),
   setSleepTimer: vi.fn(),
@@ -27,10 +28,10 @@ import { RemoteLibrary } from '../RemoteLibrary';
 import { RemoteTrackActions } from '../RemoteTrackActions';
 
 describe('RemoteLibrary', () => {
-  it('renders a search box and the browse sections', () => {
+  it('renders a search box and the filter chips', () => {
     const html = renderToStaticMarkup(<RemoteLibrary />);
     expect(html).toContain('Search the desktop library');
-    for (const label of ['Playlists', 'Saved', 'Albums', 'Artists']) {
+    for (const label of ['Songs', 'Albums', 'Artists', 'Playlists', 'Liked']) {
       expect(html).toContain(label);
     }
   });

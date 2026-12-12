@@ -7,6 +7,7 @@ import {
 } from "../../services/remoteClient";
 import { useRemoteControlStore } from "../../stores/useRemoteControlStore";
 import { RemoteQrScanner } from "./RemoteQrScanner";
+import { wakeLockSupported } from "./useWakeLock";
 
 const INPUT =
   "w-full rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-3 py-2.5 text-sm text-[#F4F1EA] placeholder:text-[#6D685E] focus:border-[rgba(212,175,106,0.5)] focus:outline-none";
@@ -22,6 +23,8 @@ export function RemotePhoneSection() {
   const connect = useRemoteControlStore((s) => s.connect);
   const setMode = useRemoteControlStore((s) => s.setMode);
   const forgetHost = useRemoteControlStore((s) => s.forgetHost);
+  const keepAwake = useRemoteControlStore((s) => s.keepAwake);
+  const setKeepAwake = useRemoteControlStore((s) => s.setKeepAwake);
 
   const [scanning, setScanning] = useState(false);
   const [host, setHost] = useState("");
@@ -104,7 +107,7 @@ export function RemotePhoneSection() {
                     type="button"
                     aria-label={`Forget ${h.name}`}
                     onClick={() => void forgetHost(h.id)}
-                    className="flex h-8 w-8 items-center justify-center rounded-[8px] text-[#A09A8E] active:bg-[#24221E]"
+                    className="-m-1.5 flex h-11 w-11 items-center justify-center rounded-[8px] text-[#A09A8E] active:bg-[#24221E]"
                   >
                     <Trash2 className="h-4 w-4" strokeWidth={1.5} />
                   </button>
@@ -175,6 +178,25 @@ export function RemotePhoneSection() {
           </button>
         </div>
       </div>
+
+      <label className="flex min-h-11 items-center justify-between gap-3 rounded-[8px] bg-[#0E0D0B] px-3 py-2">
+        <span className="min-w-0">
+          <span className="block text-sm text-[#F4F1EA]">Keep screen on while remote is open</span>
+          <span className="block text-xs text-[#6D685E]">
+            {wakeLockSupported()
+              ? "Stops the screen from timing out in Remote mode. Uses more battery."
+              : "Not supported by this device's browser engine; the screen will time out as usual."}
+          </span>
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          aria-label="Keep screen on while remote is open"
+          checked={keepAwake}
+          onChange={(e) => setKeepAwake(e.target.checked)}
+          className="h-5 w-5 shrink-0 accent-[#D4AF6A]"
+        />
+      </label>
 
       {(localError || error) && (
         <p className="text-xs text-[#D96B6B]">{localError ?? error}</p>

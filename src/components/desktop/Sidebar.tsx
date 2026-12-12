@@ -150,19 +150,12 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
               type="button"
               onClick={() => onSelectTab(id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`relative flex h-9 w-full items-center justify-between rounded-[8px] px-3 text-sm font-medium transition-colors ${
+              className={`press relative flex h-10 w-full items-center justify-between rounded-full px-3.5 text-sm font-medium transition-colors ${
                 isActive
-                  ? 'bg-[#1C1B18] text-[#F4F1EA]'
+                  ? 'bg-[rgba(212,175,106,0.14)] text-[#D4AF6A]'
                   : 'text-[#A09A8E] hover:bg-[#131210] hover:text-[#F4F1EA]'
               }`}
             >
-              {isActive && (
-                <span
-                  aria-hidden="true"
-                  className="absolute bottom-1.5 left-0 top-1.5 w-[2px] rounded-full bg-[#D4AF6A]"
-                />
-              )}
-
               <span className="flex items-center gap-2.5">
                 <Icon
                   className={`h-4 w-4 ${isActive ? 'text-[#D4AF6A]' : 'text-[#6D685E]'}`}
@@ -218,7 +211,7 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
                     y: event.clientY,
                   });
                 }}
-                className="flex h-8 w-full items-center justify-between gap-2 rounded-[6px] px-3 text-left text-xs text-[#A09A8E] transition-colors hover:bg-[#131210] hover:text-[#F4F1EA]"
+                className="flex h-8 w-full items-center justify-between gap-2 rounded-full px-3 text-left text-xs text-[#A09A8E] transition-colors hover:bg-[#131210] hover:text-[#F4F1EA]"
               >
                 <span className="truncate">{playlist.title}</span>
                 <span className="shrink-0 tabular-nums text-[#6D685E]">
@@ -238,14 +231,14 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
             left: menuPos?.left ?? menu.x,
             top: menuPos?.top ?? menu.y,
           }}
-          className="fixed z-50 w-44 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-1 shadow-lg"
+          className="v-menu fixed z-50 w-48 p-1"
           onClick={(event) => event.stopPropagation()}
         >
           <button
             type="button"
             role="menuitem"
             onClick={() => void queuePlaylist(menu.id, menu.title, 'enqueue')}
-            className="flex h-8 w-full items-center rounded-[6px] px-3 text-left text-xs text-[#F4F1EA] hover:bg-[#1C1B18]"
+            className="flex h-9 w-full items-center rounded-[10px] px-3 text-left text-xs text-[#F4F1EA] transition-colors hover:bg-[#24221E]"
           >
             Add to queue
           </button>
@@ -253,7 +246,7 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
             type="button"
             role="menuitem"
             onClick={() => void queuePlaylist(menu.id, menu.title, 'next')}
-            className="flex h-8 w-full items-center rounded-[6px] px-3 text-left text-xs text-[#F4F1EA] hover:bg-[#1C1B18]"
+            className="flex h-9 w-full items-center rounded-[10px] px-3 text-left text-xs text-[#F4F1EA] transition-colors hover:bg-[#24221E]"
           >
             Play next
           </button>
@@ -272,7 +265,7 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
             id="catalog-select"
             value={activeCatalogPluginId ?? ''}
             onChange={(e) => setActiveCatalogPlugin(e.target.value || null)}
-            className="w-full appearance-none rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 py-2 text-xs text-[#F4F1EA] outline-none focus:border-[rgba(212,175,106,0.5)]"
+            className="w-full appearance-none rounded-full border border-[rgba(244,241,234,0.08)] bg-[#131210] px-3 py-2 text-xs text-[#F4F1EA] outline-none focus:border-[rgba(212,175,106,0.5)]"
           >
             {enabledCatalogs.map((plugin) => (
               <option key={plugin.manifest.id} value={plugin.manifest.id}>
@@ -284,7 +277,7 @@ export function Sidebar({ activeTab, onSelectTab, queueCount }: SidebarProps) {
       )}
 
       <div className="mt-auto pt-4">
-        <div className="space-y-2 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-3 text-xs">
+        <div className="space-y-2 rounded-[var(--r-row)] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-3 text-xs">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[#6D685E]">Catalog</span>
             <span className="truncate font-medium text-[#F4F1EA]">

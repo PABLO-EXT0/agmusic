@@ -122,6 +122,7 @@ export function App() {
 
   // Phone remote mode (Android): mirror and control a paired desktop instead of local playback.
   const remoteMode = useRemoteControlStore((s) => s.mode === 'remote' && s.activeHostId !== null);
+  const remoteStatus = useRemoteControlStore((s) => s.status);
   const restoreRemote = useRemoteControlStore((s) => s.restore);
   const showRemotePanel = isAndroid && remoteMode && activeTab !== 'settings';
   useEffect(() => {
@@ -365,10 +366,10 @@ export function App() {
             showRemotePanel ? 'flex flex-col' : ''
           }`}
         >
-          {isMobileLayout && (
+          {isMobileLayout && !showRemotePanel && (
             <header className="flex shrink-0 items-center justify-between border-b border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-4 py-1.5">
               <VesperMark size={20} />
-              <span className="rounded-[4px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-2 py-0.5 text-[11px] text-[#A09A8E]">
+              <span className="rounded-full border border-[rgba(244,241,234,0.08)] bg-[#131210] px-2.5 py-0.5 text-[11px] text-[#A09A8E]">
                 {isAndroid ? 'Android' : isLinuxDesktop ? 'Linux' : 'Desktop'}
               </span>
             </header>
@@ -385,7 +386,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => void setOfflineMode(false)}
-                className="shrink-0 rounded-[6px] bg-[#F4F1EA] px-2.5 py-1 text-[11px] font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA]"
+                className="shrink-0 rounded-full bg-[#D4AF6A] px-2.5 py-1 text-[11px] font-semibold text-[#14110A] transition-colors hover:bg-[#E0BD7C]"
               >
                 Go online
               </button>
@@ -406,7 +407,7 @@ export function App() {
                   type="button"
                   disabled={updateInstalling}
                   onClick={() => void installUpdate()}
-                  className="inline-flex items-center gap-1 rounded-[6px] bg-[#F4F1EA] px-2.5 py-1 text-[11px] font-semibold text-[#0A0A09] transition-colors hover:bg-[#EAE5DA] disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-full bg-[#D4AF6A] px-2.5 py-1 text-[11px] font-semibold text-[#14110A] transition-colors hover:bg-[#E0BD7C] disabled:opacity-50"
                 >
                   {updateInstalling && (
                     <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.5} />
@@ -425,7 +426,7 @@ export function App() {
             </div>
           )}
 
-          {isAndroid && <RemoteBanner />}
+          {isAndroid && (!showRemotePanel || remoteStatus === 'unauthorized') && <RemoteBanner />}
 
           {showRemotePanel ? (
             <RemoteControlPanel />
@@ -439,7 +440,7 @@ export function App() {
 
       {!showRemotePanel && <PlayerBar />}
 
-      {isMobileLayout && (
+      {isMobileLayout && !showRemotePanel && (
         <BottomNav
           activeTab={activeTab}
           onSelectTab={setActiveTab}
