@@ -138,7 +138,7 @@ export function QueueList(props: QueueListProps) {
         </header>
       )}
 
-      <div className="-mx-3 flex gap-2 overflow-x-auto px-5 pb-1 pt-3 [scrollbar-width:none] md:mx-0 md:px-0">
+      <div className="flex flex-wrap gap-2 px-2 pb-1 pt-3 md:px-0">
         {onSave && (
           <button
             type="button"

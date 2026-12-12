@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 
 interface ActionSheetProps {
   label: string;
@@ -23,7 +24,8 @@ export function ActionSheet({ label, onClose, children }: ActionSheetProps) {
     ref.current?.focus();
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
-  return (
+  // Portal to <body> so a parent stacking context (isolate, overflow) can never put the sheet under the tab bar.
+  const sheet = (
     <div className="fixed inset-0 z-[60] flex flex-col justify-end md:items-center md:justify-center md:p-6">
       <button type="button" aria-label="Close" tabIndex={-1} onClick={onClose} className="scrim absolute inset-0 bg-black/60" />
       <div
@@ -32,13 +34,14 @@ export function ActionSheet({ label, onClose, children }: ActionSheetProps) {
         aria-modal="true"
         aria-label={label}
         tabIndex={-1}
-        className="np-sheet pb-safe sheet-surface relative max-h-[85%] w-full overflow-y-auto overscroll-contain rounded-t-[var(--r-sheet)] border border-b-0 px-4 pb-4 pt-2 outline-none md:max-w-md md:rounded-[var(--r-card)] md:border md:pt-4"
+        className="np-sheet sheet-surface relative max-h-[85%] w-full overflow-y-auto overscroll-contain rounded-t-[var(--r-sheet)] border border-b-0 px-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] pt-2 outline-none md:max-w-md md:rounded-[var(--r-card)] md:border md:pt-4"
       >
         <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-[rgba(244,241,234,0.2)] md:hidden" aria-hidden="true" />
         {children}
       </div>
     </div>
   );
+  return typeof document === 'undefined' ? sheet : createPortal(sheet, document.body);
 }
 
 export const sheetAction =

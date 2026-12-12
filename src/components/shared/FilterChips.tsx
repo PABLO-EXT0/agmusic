@@ -3,18 +3,18 @@ interface FilterChipsProps<T extends string> {
   options: ReadonlyArray<{ id: T; label: string }>;
   value: T;
   onChange: (id: T) => void;
-  /** Single scrolling row (phones) instead of wrapping (desktop). */
+  /** Single scrolling row instead of wrapping (default: wrap, so no page scrolls sideways). */
   scroll?: boolean;
   className?: string;
 }
 
 /** Pill filter row (tablist). Gold when selected; shared by Library, Search and the remote. */
-export function FilterChips<T extends string>({ label, options, value, onChange, scroll = true, className = '' }: FilterChipsProps<T>) {
+export function FilterChips<T extends string>({ label, options, value, onChange, scroll = false, className = '' }: FilterChipsProps<T>) {
   return (
     <div
       role="tablist"
       aria-label={label}
-      className={`flex gap-2 ${scroll ? '-mx-3 overflow-x-auto px-3 pb-1 pt-[3px] -mt-[3px] [scrollbar-width:none] md:mx-0 md:flex-wrap md:overflow-visible md:px-0' : 'flex-wrap'} ${className}`}
+      className={`flex gap-2 ${scroll ? '-mx-3 overflow-x-auto px-3 pb-1 pt-[3px] -mt-[3px] no-scrollbar md:mx-0 md:flex-wrap md:overflow-visible md:px-0' : 'flex-wrap'} ${className}`}
     >
       {options.map((o) => {
         const on = value === o.id;

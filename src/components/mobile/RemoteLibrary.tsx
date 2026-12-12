@@ -667,7 +667,7 @@ export function RemoteLibrary() {
               Clear
             </button>
           </div>
-          <div className="-mx-3 mt-1.5 flex gap-2 overflow-x-auto px-3 pb-1 [scrollbar-width:none]">
+          <div className="mt-1.5 flex flex-wrap gap-2 px-2 pb-1">
             {recents.map((r) => (
               <span
                 key={r}
