@@ -172,7 +172,7 @@ function AppearanceControl<T extends string>({
         aria-label={label}
         className="flex shrink-0 gap-1 rounded-[10px] border border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] p-1"
       >
-        {options.map((opt) => {
+        {options.map((opt, i) => {
           const selected = opt.value === value;
           return (
             <button
@@ -180,7 +180,29 @@ function AppearanceControl<T extends string>({
               type="button"
               role="radio"
               aria-checked={selected}
+              tabIndex={selected ? 0 : -1}
               onClick={() => onChange(opt.value)}
+              onKeyDown={(e) => {
+                const keys: Record<string, number> = {
+                  ArrowRight: 1,
+                  ArrowDown: 1,
+                  ArrowLeft: -1,
+                  ArrowUp: -1,
+                };
+                let next = -1;
+                if (e.key in keys) {
+                  next = (i + keys[e.key] + options.length) % options.length;
+                } else if (e.key === 'Home') {
+                  next = 0;
+                } else if (e.key === 'End') {
+                  next = options.length - 1;
+                }
+                if (next < 0) return;
+                e.preventDefault();
+                onChange(options[next].value);
+                const radios = e.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="radio"]');
+                radios?.[next]?.focus();
+              }}
               className={`press min-h-[44px] flex-1 rounded-[8px] border px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-[#D4AF6A] sm:min-h-[36px] ${
                 selected
                   ? 'border-[rgba(212,175,106,0.36)] bg-[rgba(212,175,106,0.14)] text-[#D4AF6A]'

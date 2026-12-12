@@ -21,6 +21,7 @@ import { usePlatform } from './hooks/usePlatform';
 import { useRemoteEvents } from './hooks/useRemoteEvents';
 import { useRemoteNativeBridge } from './hooks/useRemoteNativeBridge';
 import { desktopAudioBridge, initDesktopAudioBridge } from './services/desktopAudio';
+import { applyArtworkAmbientCssVar, extractArtworkColor } from './utils/extractArtworkColor';
 import { isTauriRuntime } from './services/tauri';
 import { useDownloadStore } from './stores/useDownloadStore';
 import { useLibraryStore } from './stores/useLibraryStore';
@@ -83,6 +84,24 @@ export function App() {
     root.dataset.artCrop = artCrop;
     root.dataset.reduceMotion = reduceMotion;
   }, [density, artCrop, reduceMotion]);
+
+  // Single app-level source of `--art-ambient-rgb`, derived from the current track's artwork.
+  const ambientArtUrl = usePlayerStore((s) => s.playback.currentTrack?.artworkUrl);
+  const ambientSeed = usePlayerStore((s) => s.playback.currentTrack?.title);
+  const nowPlayingOpenForGlow = usePlayerStore((s) => s.nowPlayingOpen);
+  useEffect(() => {
+    let cancelled = false;
+    void extractArtworkColor(ambientArtUrl, ambientSeed).then((rgb) => {
+      if (!cancelled) applyArtworkAmbientCssVar(rgb);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [ambientArtUrl, ambientSeed]);
+  // While the Now Playing sheet is open only its own glow layer renders.
+  useEffect(() => {
+    document.documentElement.dataset.npOpen = nowPlayingOpenForGlow ? '1' : '0';
+  }, [nowPlayingOpenForGlow]);
 
   const syncConfigured = useSyncStore((s) => s.status.configured);
   const syncError = useSyncStore((s) => s.error);

@@ -161,7 +161,7 @@ html[data-density="spacious"] {
 }
 
 /* Art crop: trims the black bars of 16:9 YouTube thumbnails shown as 4:3. Set per-image via data-yt. */
-html[data-art-crop="fill"] img[data-yt="1"] {
+html[data-art-crop="fill"] [data-art-box="1"][data-square] img[data-yt="1"] {
   transform: scale(1.34);
 }
 
@@ -195,6 +195,10 @@ html[data-art-crop="fill"] img[data-yt="1"] {
 }
 
 .rise {
+}
+
+/* Entrance plays once per row identity (see TrackRow), so virtualized remounts stay still. */
+.tr-row-enter {
   animation: vesper-rise var(--dur-base) var(--ease-vesper) backwards;
   animation-delay: calc(var(--i, 0) * var(--stagger));
 }
@@ -278,8 +282,12 @@ html[data-art-crop="fill"] img[data-yt="1"] {
   height: 70%;
   z-index: -1;
   pointer-events: none;
-  background: radial-gradient(70% 80% at 50% 0, rgba(var(--art-ambient-rgb), 0.5), transparent 75%);
+  background: radial-gradient(70% 80% at 50% 0, rgba(var(--art-ambient-rgb), 0.75), transparent 75%);
   animation: vesper-glow var(--dur-slow) var(--ease-vesper) backwards;
+}
+
+html[data-np-open="1"] .art-glow:not(.np-glow) {
+  display: none;
 }
 
 @keyframes vesper-glow {
@@ -350,7 +358,7 @@ html[data-art-crop="fill"] img[data-yt="1"] {
 
   html:not([data-reduce-motion="off"]) .np-sheet,
   html:not([data-reduce-motion="off"]) .rise,
-  html:not([data-reduce-motion="off"]) .tr-row,
+  html:not([data-reduce-motion="off"]) .tr-row-enter,
   html:not([data-reduce-motion="off"]) .screen-in {
     animation: none;
   }
@@ -370,7 +378,7 @@ html[data-reduce-motion="on"] *::after {
 html[data-reduce-motion="on"] .sk,
 html[data-reduce-motion="on"] .np-sheet,
 html[data-reduce-motion="on"] .rise,
-html[data-reduce-motion="on"] .tr-row,
+html[data-reduce-motion="on"] .tr-row-enter,
 html[data-reduce-motion="on"] .screen-in {
   animation: none;
 }

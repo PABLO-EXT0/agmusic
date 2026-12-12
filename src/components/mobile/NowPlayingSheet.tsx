@@ -35,10 +35,6 @@ import { usePlayerStore } from '../../stores/usePlayerStore';
 import { useSettingsStore } from '../../stores/useSettingsStore';
 import { mediaKey } from '../../stores/utils';
 import type { SleepTimerMode, SleepTimerState } from '../../types';
-import {
-  applyArtworkAmbientCssVar,
-  extractArtworkColor,
-} from '../../utils/extractArtworkColor';
 import { triggerHaptic } from '../../utils/haptics';
 import { formatDurationMs, formatStreamQualityBadge } from '../shared/format';
 import { PlaybackLogsModal } from '../shared/PlaybackLogsModal';
@@ -157,7 +153,6 @@ export function NowPlayingSheet() {
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
   const [devicesLoading, setDevicesLoading] = useState(false);
-  const [ambientRgb, setAmbientRgb] = useState<string>('44, 38, 28');
   const [dragOffsetY, setDragOffsetY] = useState(0);
 
   const lastRequestedTrackIdRef = useRef<string | null>(null);
@@ -173,20 +168,6 @@ export function NowPlayingSheet() {
   const isPlaying = playback.status === 'playing';
   const isLoading = playback.status === 'loading';
   const sleepBadge = formatSleepBadge(sleepTimer);
-
-  // Extract warm muted dominant RGB triplet for `--art-ambient-rgb` behind active artwork only.
-  useEffect(() => {
-    let cancelled = false;
-    void extractArtworkColor(track?.artworkUrl, track?.title).then((rgb) => {
-      if (!cancelled) {
-        setAmbientRgb(rgb);
-        applyArtworkAmbientCssVar(rgb);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [track?.artworkUrl, track?.title]);
 
   useEffect(() => {
     if (!nowPlayingOpen) {
@@ -380,7 +361,7 @@ export function NowPlayingSheet() {
       }}
       className="np-sheet pt-safe pb-safe fixed inset-0 isolate z-50 flex flex-col bg-[#0A0A09] text-[#F4F1EA]"
     >
-      <div aria-hidden="true" className="art-glow" />
+      <div aria-hidden="true" className="art-glow np-glow" />
       {/* Top bar: Chevron + segmented Song | Video pill + Menu */}
       <header
         onTouchStart={handleSwipeStart}
@@ -464,7 +445,7 @@ export function NowPlayingSheet() {
             >
               <div
                 style={{
-                  backgroundColor: `rgba(${ambientRgb}, 0.42)`,
+                  backgroundColor: 'rgba(var(--art-ambient-rgb), 0.42)',
                 }}
                 className="mx-auto w-full max-w-[300px] rounded-[12px] border border-[rgba(244,241,234,0.08)] p-2.5 transition-colors"
               >

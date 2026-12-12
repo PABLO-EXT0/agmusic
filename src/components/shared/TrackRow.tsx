@@ -10,7 +10,7 @@ import {
   Trash2,
   Volume2,
 } from 'lucide-react';
-import { memo, useEffect, useRef, type CSSProperties } from 'react';
+import { memo, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useDownloadStore } from '../../stores/useDownloadStore';
 import { useLibraryStore } from '../../stores/useLibraryStore';
 import { useNavigationStore } from '../../stores/useNavigationStore';
@@ -38,6 +38,9 @@ export interface TrackRowProps {
 }
 
 const LONG_PRESS_MS = 500;
+const ENTRANCE_CAP = 12;
+/** Track ids whose entrance animation already played, so virtualized remounts do not replay it. */
+const entranceSeen = new Set<string>();
 
 /** Reusable track row with playback, bitrate tag, like toggle, download progress, and long-press menu. */
 export const TrackRow = memo(function TrackRow({
@@ -153,6 +156,12 @@ export const TrackRow = memo(function TrackRow({
     }
   };
 
+  const [animateEntrance] = useState(() => {
+    if (index === undefined || index >= ENTRANCE_CAP || entranceSeen.has(track.id)) return false;
+    entranceSeen.add(track.id);
+    return true;
+  });
+
   return (
     <div
       onTouchStart={handleTouchStart}
@@ -160,7 +169,7 @@ export const TrackRow = memo(function TrackRow({
       onTouchEnd={clearLongPress}
       onTouchCancel={clearLongPress}
       style={{ '--i': Math.min(index ?? 0, 12) } as CSSProperties}
-      className={`tr-row group flex items-center justify-between gap-2 rounded-[8px] border px-2 ${
+      className={`tr-row ${animateEntrance ? 'tr-row-enter' : ''} group flex items-center justify-between gap-2 rounded-[8px] border px-2 ${
         compact ? 'py-1' : 'py-1.5'
       } ${
         selectionMode && isSelected
