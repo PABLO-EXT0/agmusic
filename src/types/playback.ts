@@ -1,7 +1,7 @@
 import type { AudioStream, Track } from './media';
 
 /** Current audio engine status (`agmusic_plugin_api::PlaybackStatus`). */
-export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused';
+export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'error';
 
 /** Queue repeat mode (`agmusic_plugin_api::RepeatMode`). */
 export type RepeatMode = 'off' | 'all' | 'one';

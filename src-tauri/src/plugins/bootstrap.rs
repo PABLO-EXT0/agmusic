@@ -20,6 +20,9 @@ pub fn register_builtin_plugins(
 ) -> AppResult<Arc<YtMusicPlugin>> {
     #[allow(unused_mut)]
     let mut ytmusic = YtMusicPlugin::new()?;
+    if let Some(dir) = app.and_then(|a| tauri::Manager::path(a).app_data_dir().ok()) {
+        ytmusic = ytmusic.with_clients_cache_dir(dir);
+    }
 
     #[cfg(target_os = "android")]
     if let Some(app_handle) = app {

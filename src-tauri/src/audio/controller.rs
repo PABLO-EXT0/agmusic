@@ -41,8 +41,11 @@ const SETTING_DISLIKED_TRACKS: &str = "disliked_tracks";
 const SETTING_HIDE_EXPLICIT: &str = "hide_explicit";
 const SETTING_HIDE_VIDEO_SONGS: &str = "hide_video_songs";
 const SETTING_HIDE_SHORTS: &str = "hide_shorts";
-const PLAYBACK_403_MAX_RETRIES: usize = 3;
-const PLAYBACK_403_RETRY_BACKOFFS_MS: [u64; 3] = [250, 700, 1_500];
+/// A 403 is retried at most once (fresh resolve); repeated 403s mean a PO-token wall, not expiry.
+const PLAYBACK_403_MAX_RETRIES: usize = 1;
+const PLAYBACK_403_RETRY_BACKOFFS_MS: [u64; 1] = [250];
+/// Hard cap on stream resolution so a hung resolver can never leave status stuck on `Loading`.
+const RESOLVE_STREAM_TIMEOUT: Duration = Duration::from_secs(12);
 const MAX_AUTO_SKIP_CONSECUTIVE_FAILURES: usize = 3;
 
 /// Live playback state snapshot returned by [`AudioBackend::get_snapshot`].
@@ -632,7 +635,20 @@ impl PlaybackController {
             )
         };
 
-        if matches!(current_status, PlaybackStatus::Idle | PlaybackStatus::Paused) && !has_stream {
+        if current_status == PlaybackStatus::Loading {
+            // A load is in flight (possibly stuck). Never surface "still loading": cancel it by
+            // restarting playback of the current queue entry, or no-op when there is no queue slot.
+            return match queue_index {
+                Some(idx) => self.play_at_index(idx, None).await,
+                None => self.get_state(),
+            };
+        }
+
+        if matches!(
+            current_status,
+            PlaybackStatus::Idle | PlaybackStatus::Paused | PlaybackStatus::Error
+        ) && !has_stream
+        {
             let mut state = match queue_index {
                 Some(idx) => self.play_at_index(idx, None).await?,
                 None => return Err(AppError::Audio("no active track".into())),
@@ -648,13 +664,11 @@ impl PlaybackController {
                 self.backend.pause().await?;
                 PlaybackStatus::Paused
             }
-            PlaybackStatus::Paused | PlaybackStatus::Idle => {
+            PlaybackStatus::Paused | PlaybackStatus::Idle | PlaybackStatus::Error => {
                 self.backend.resume().await?;
                 PlaybackStatus::Playing
             }
-            PlaybackStatus::Loading => {
-                return Err(AppError::Audio("track is still loading".into()));
-            }
+            PlaybackStatus::Loading => return self.get_state(),
         };
 
         let snapshot = {
@@ -896,7 +910,7 @@ impl PlaybackController {
                 .state
                 .write()
                 .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
-            let idle = guard.status == PlaybackStatus::Idle;
+            let idle = matches!(guard.status, PlaybackStatus::Idle | PlaybackStatus::Error);
             let first_idx = guard.queue.len();
             guard.queue.extend(tracks);
             (guard.clone(), idle.then_some(first_idx))
@@ -919,7 +933,7 @@ impl PlaybackController {
                 .state
                 .write()
                 .map_err(|_| AppError::Audio("playback state lock poisoned".into()))?;
-            let idle = guard.status == PlaybackStatus::Idle;
+            let idle = matches!(guard.status, PlaybackStatus::Idle | PlaybackStatus::Error);
             let insert_idx = match guard.queue_index {
                 Some(idx) => (idx + 1).min(guard.queue.len()),
                 None => 0,
@@ -1810,11 +1824,7 @@ impl PlaybackController {
             }
             return Err(AppError::Audio(msg));
         } else {
-            match self
-                .plugin_host
-                .resolve_stream(&track, effective_quality)
-                .await
-            {
+            match self.resolve_stream_bounded(&track, effective_quality).await {
                 Ok(stream) => stream,
                 Err(err) => {
                     if self.play_generation.load(Ordering::SeqCst) == my_gen {
@@ -1871,11 +1881,7 @@ impl PlaybackController {
                     if self.play_generation.load(Ordering::SeqCst) != my_gen {
                         return self.get_state();
                     }
-                    stream = match self
-                        .plugin_host
-                        .resolve_stream(&track, effective_quality)
-                        .await
-                    {
+                    stream = match self.resolve_stream_bounded(&track, effective_quality).await {
                         Ok(fresh) => fresh,
                         Err(resolve_err) => {
                             if self.play_generation.load(Ordering::SeqCst) == my_gen {
@@ -2090,9 +2096,29 @@ impl PlaybackController {
         }
     }
 
+    /// `plugin_host.resolve_stream` bounded by [`RESOLVE_STREAM_TIMEOUT`].
+    async fn resolve_stream_bounded(
+        &self,
+        track: &Track,
+        quality: StreamQuality,
+    ) -> AppResult<AudioStream> {
+        match tokio::time::timeout(
+            RESOLVE_STREAM_TIMEOUT,
+            self.plugin_host.resolve_stream(track, quality),
+        )
+        .await
+        {
+            Ok(res) => res,
+            Err(_) => Err(AppError::Audio(format!(
+                "timed out resolving a stream for '{}'",
+                track.title
+            ))),
+        }
+    }
+
     fn record_error(&self, message: String) {
         if let Ok(mut guard) = self.state.write() {
-            guard.status = PlaybackStatus::Idle;
+            guard.status = PlaybackStatus::Error;
             guard.error = Some(message);
         }
     }
@@ -2636,7 +2662,7 @@ mod tests {
         assert!(err.to_string().contains("transient failure"));
 
         let failed_state = ctrl.get_state().unwrap();
-        assert_eq!(failed_state.status, PlaybackStatus::Idle);
+        assert_eq!(failed_state.status, PlaybackStatus::Error);
         assert!(failed_state.current_track.is_some());
         assert!(failed_state.current_stream.is_none());
         assert_eq!(failed_state.queue_index, Some(0));
@@ -2855,7 +2881,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn play_retries_multiple_times_and_invalidates_cache_on_403() {
+    async fn play_retries_403_at_most_once_then_errors() {
         use std::sync::atomic::AtomicUsize;
 
         struct CountingResolver {
@@ -2942,20 +2968,16 @@ mod tests {
         });
         let ctrl = PlaybackController::new(host, backend.clone(), db);
         let t1 = sample_track("retry-403", 120_000);
-        let state = ctrl
+        let err = ctrl
             .play_track(t1.clone(), Some(vec![t1]), None)
             .await
-            .unwrap();
-        assert_eq!(state.status, PlaybackStatus::Playing);
-        assert!(state
-            .current_stream
-            .as_ref()
-            .unwrap()
-            .url
-            .ends_with("attempt-3.m4a"));
-        assert_eq!(resolver.calls.load(Ordering::SeqCst), 3);
-        assert_eq!(resolver.rejections.load(Ordering::SeqCst), 2);
-        assert_eq!(backend.loads.load(Ordering::SeqCst), 3);
+            .unwrap_err();
+        assert!(err.to_string().contains("403"));
+        assert_eq!(ctrl.get_state().unwrap().status, PlaybackStatus::Error);
+        // One initial resolve + exactly one re-resolve after the first 403.
+        assert_eq!(resolver.calls.load(Ordering::SeqCst), 2);
+        assert_eq!(resolver.rejections.load(Ordering::SeqCst), 1);
+        assert_eq!(backend.loads.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]
@@ -3200,5 +3222,125 @@ mod tests {
         let advanced = ctrl.get_state().unwrap();
         assert_eq!(advanced.current_track.as_ref().unwrap().id, "cf-2");
         assert!(ctrl.logs().iter().any(|l| l.category == "crossfade"));
+    }
+
+    struct CountingResolver {
+        manifest: PluginManifest,
+        calls: std::sync::atomic::AtomicUsize,
+        fail: bool,
+    }
+
+    #[async_trait]
+    impl Plugin for CountingResolver {
+        fn manifest(&self) -> &PluginManifest {
+            &self.manifest
+        }
+
+        fn as_stream_resolver(&self) -> Option<&dyn StreamResolverPlugin> {
+            Some(self)
+        }
+    }
+
+    #[async_trait]
+    impl StreamResolverPlugin for CountingResolver {
+        async fn resolve_stream(
+            &self,
+            track: &Track,
+            _quality: StreamQuality,
+        ) -> PluginResult<AudioStream> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.fail {
+                return Err(agmusic_plugin_api::PluginError::Network(
+                    "HTTP 400 Bad Request from InnerTube".into(),
+                ));
+            }
+            Ok(AudioStream {
+                url: format!("https://stream.invalid/{}.opus", track.id),
+                mime_type: "audio/webm; codecs=opus".into(),
+                bitrate: 128,
+                expires_at: None,
+                headers: None,
+                resolver_plugin_id: self.manifest.id.clone(),
+                resolved_track_id: Some(track.id.clone()),
+            })
+        }
+    }
+
+    fn counting_setup(
+        plugin_id: &str,
+        fail: bool,
+    ) -> (PlaybackController, Arc<Database>, Arc<CountingResolver>) {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let host = Arc::new(PluginHost::new(Arc::clone(&db)));
+        let resolver = Arc::new(CountingResolver {
+            manifest: PluginManifest {
+                id: plugin_id.into(),
+                name: "Counting".into(),
+                version: "1.0.0".into(),
+                description: "Counting resolver".into(),
+                author: "AGMusic".into(),
+                capabilities: vec![PluginCapability::StreamResolver],
+                icon: None,
+                homepage: None,
+                ..Default::default()
+            },
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            fail,
+        });
+        host.register(resolver.clone()).unwrap();
+        let ctrl = PlaybackController::new(host, Arc::new(SimulatedAudioBackend::default()), Arc::clone(&db));
+        (ctrl, db, resolver)
+    }
+
+    #[tokio::test]
+    async fn resolve_failure_sets_error_status_never_loading() {
+        let (ctrl, _db, resolver) = counting_setup("dummy", true);
+        let t1 = sample_track("1", 180_000);
+        let err = ctrl.play_track(t1.clone(), Some(vec![t1]), None).await.unwrap_err();
+        assert!(err.to_string().contains("400"));
+        let st = ctrl.get_state().unwrap();
+        assert_eq!(st.status, PlaybackStatus::Error);
+        assert!(st.error.as_deref().unwrap().contains("400"));
+        assert!(resolver.calls.load(std::sync::atomic::Ordering::SeqCst) >= 1);
+    }
+
+    #[tokio::test]
+    async fn toggle_play_while_loading_restarts_instead_of_erroring() {
+        let (ctrl, _db, _resolver) = counting_setup("dummy", false);
+        let t1 = sample_track("1", 180_000);
+        ctrl.play_track(t1.clone(), Some(vec![t1]), None).await.unwrap();
+        {
+            let mut g = ctrl.state.write().unwrap();
+            g.status = PlaybackStatus::Loading;
+            g.current_stream = None;
+        }
+        let st = ctrl.toggle_play_pause().await.expect("must not error with 'still loading'");
+        assert_eq!(st.status, PlaybackStatus::Playing);
+
+        // Loading with no queue slot is a no-op, not an error.
+        {
+            let mut g = ctrl.state.write().unwrap();
+            g.status = PlaybackStatus::Loading;
+            g.queue_index = None;
+        }
+        let st = ctrl.toggle_play_pause().await.unwrap();
+        assert_eq!(st.status, PlaybackStatus::Loading);
+    }
+
+    #[tokio::test]
+    async fn downloaded_track_never_calls_resolver_even_for_youtube_plugin() {
+        let temp_file = std::env::temp_dir().join(format!("agmusic-dl-{}.webm", Uuid::new_v4()));
+        std::fs::write(&temp_file, b"audio-bytes").unwrap();
+        // Resolver fails and counts: any call would be observable.
+        let (ctrl, db, resolver) = counting_setup("ytmusic", true);
+        let mut t1 = sample_track("yt1", 180_000);
+        t1.plugin_id = "ytmusic".into();
+        db.upsert_download(&t1, &temp_file.to_string_lossy(), "audio/webm", 192, 11, 11, "completed", None)
+            .unwrap();
+        let st = ctrl.play_track(t1.clone(), Some(vec![t1]), None).await.unwrap();
+        assert_eq!(st.status, PlaybackStatus::Playing);
+        assert_eq!(st.current_stream.as_ref().unwrap().resolver_plugin_id, "offline");
+        assert_eq!(resolver.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let _ = std::fs::remove_file(temp_file);
     }
 }
