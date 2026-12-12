@@ -19,6 +19,7 @@ import { BulkSelectionBar } from './components/shared/BulkSelectionBar';
 import { VesperMark } from './components/shared/VesperMark';
 import { usePlatform } from './hooks/usePlatform';
 import { useRemoteEvents } from './hooks/useRemoteEvents';
+import { usePlaybackVolumeEvents } from './hooks/usePlaybackVolumeEvents';
 import { useRemoteNativeBridge } from './hooks/useRemoteNativeBridge';
 import { desktopAudioBridge, initDesktopAudioBridge } from './services/desktopAudio';
 import { applyArtworkAmbientCssVar, extractArtworkColor } from './utils/extractArtworkColor';
@@ -197,6 +198,7 @@ export function App() {
   }, [inTauri, syncConfigured, syncNow]);
 
   useRemoteEvents(inTauri && !isAndroid);
+  usePlaybackVolumeEvents(inTauri && !isAndroid);
 
   useEffect(() => {
     if (!inTauri || isAndroid) {

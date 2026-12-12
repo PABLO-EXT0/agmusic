@@ -477,14 +477,31 @@ fn open_output_stream_pair(
     })
 }
 
-fn stop_fade_out_sink(actor: &mut AudioActorState) {
+/// Stops the outgoing crossfade sink without touching the incoming sink's fade-in.
+fn finish_fade_out_sink(actor: &mut AudioActorState) {
     if let Some(cancel) = actor.fade_out_cancel.take() {
         cancel.store(true, Ordering::Relaxed);
     }
     if let Some((sink, _, _)) = actor.fade_out_sink.take() {
         sink.stop();
     }
+}
+
+/// Aborts any crossfade in progress (outgoing sink stopped, incoming fade-in cancelled).
+fn stop_fade_out_sink(actor: &mut AudioActorState) {
+    finish_fade_out_sink(actor);
     actor.fade_in = None;
+}
+
+/// Applies a new user volume to the actor and the active sink, cancelling any fade-in ramp
+/// (which would otherwise keep scaling towards the previous volume).
+fn apply_user_volume(actor: &mut AudioActorState, volume: f32) {
+    let clamped = volume.clamp(0.0, 1.0);
+    actor.volume = clamped;
+    actor.fade_in = None;
+    if let Some(sink) = &actor.sink {
+        sink.set_volume(clamped);
+    }
 }
 
 fn step_crossfade(actor: &mut AudioActorState) {
@@ -496,7 +513,10 @@ fn step_crossfade(actor: &mut AudioActorState) {
             (elapsed.as_secs_f32() / dur.as_secs_f32()).clamp(0.0, 1.0)
         };
         if ratio >= 1.0 || old_sink.empty() {
-            stop_fade_out_sink(actor);
+            // Only retire the outgoing sink; the incoming sink's fade-in must keep running until
+            // it reaches the user's volume (clearing it here left the new track stuck at a
+            // partially ramped volume whenever the old track ended before the fade window).
+            finish_fade_out_sink(actor);
         } else {
             old_sink.set_volume(actor.fade_out_initial_vol * (1.0 - ratio));
         }
@@ -613,12 +633,7 @@ fn run_audio_actor(
             }
             AudioActorCmd::SetVolume { volume, reply } => {
                 let res = guard_actor_op(|| {
-                    let clamped = volume.clamp(0.0, 1.0);
-                    actor.volume = clamped;
-                    actor.fade_in = None;
-                    if let Some(sink) = &actor.sink {
-                        sink.set_volume(clamped);
-                    }
+                    apply_user_volume(&mut actor, volume);
                     Ok(())
                 });
                 let _ = reply.send(res);
@@ -1979,6 +1994,59 @@ impl<S: Source<Item = f32>> Source for EqNormalizerSource<S> {
 
 #[cfg(test)]
 mod tests {
+
+    fn idle_sink(volume: f32) -> Sink {
+        let (sink, _out) = Sink::new_idle();
+        sink.set_volume(volume);
+        sink
+    }
+
+    /// Crossfade where the outgoing track ends early: the incoming sink must still ramp to the
+    /// user's volume instead of being stranded at a partially faded level.
+    #[test]
+    fn fade_in_completes_when_outgoing_sink_ends_early() {
+        let mut actor = AudioActorState {
+            volume: 0.8,
+            ..AudioActorState::default()
+        };
+        let dur = Duration::from_millis(200);
+        // Idle sinks report `empty()`, i.e. the outgoing track already finished.
+        actor.fade_out_sink = Some((idle_sink(0.8), Instant::now(), dur));
+        actor.fade_out_initial_vol = 0.8;
+        actor.sink = Some(idle_sink(0.08));
+        actor.fade_in = Some((Instant::now(), dur));
+
+        step_crossfade(&mut actor);
+        assert!(actor.fade_out_sink.is_none());
+        assert!(actor.fade_in.is_some(), "fade-in must outlive the outgoing sink");
+
+        std::thread::sleep(dur + Duration::from_millis(50));
+        step_crossfade(&mut actor);
+        assert!(actor.fade_in.is_none());
+        let vol = actor.sink.as_ref().unwrap().volume();
+        assert!((vol - 0.8).abs() < 1e-6, "got {vol}");
+    }
+
+    /// A volume change (slider or phone remote) mid-crossfade must stick on the incoming sink and
+    /// for every later load (which reads `actor.volume`).
+    #[test]
+    fn volume_change_during_crossfade_is_not_overridden() {
+        let mut actor = AudioActorState {
+            volume: 0.3,
+            ..AudioActorState::default()
+        };
+        let dur = Duration::from_millis(100);
+        actor.fade_out_sink = Some((idle_sink(0.3), Instant::now(), dur));
+        actor.sink = Some(idle_sink(0.03));
+        actor.fade_in = Some((Instant::now(), dur));
+
+        apply_user_volume(&mut actor, 0.9);
+        std::thread::sleep(dur + Duration::from_millis(30));
+        step_crossfade(&mut actor);
+        assert!((actor.volume - 0.9).abs() < 1e-6);
+        assert!((actor.sink.as_ref().unwrap().volume() - 0.9).abs() < 1e-6);
+        assert!(actor.fade_out_sink.is_none());
+    }
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
