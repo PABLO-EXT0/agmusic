@@ -36,6 +36,7 @@ const DEFAULT_STREAM_TTL_SECONDS: i64 = 21_600;
 const LOW_QUALITY_CAP_BPS: u32 = 96_000;
 const MEDIUM_QUALITY_CAP_BPS: u32 = 160_000;
 /// Overall budget for resolving a stream (InnerTube clients plus yt-dlp fallback).
+const YTDLP_MISSING_MSG: &str = "yt-dlp is not installed or not on PATH";
 pub(crate) const RESOLVE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 /// Budget for the InnerTube client race alone, leaving time for the yt-dlp fallback.
 const INNERTUBE_RACE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(4);
@@ -71,6 +72,29 @@ pub(crate) struct VideoFormatCandidate {
     pub itag: Option<u64>,
 }
 
+/// Cached client table plus refresh bookkeeping. Remote refreshes happen in the background.
+#[derive(Default)]
+struct ClientsState {
+    all: Vec<PlayerClientProfile>,
+    loaded: bool,
+    last_ok: Option<std::time::Instant>,
+    last_attempt: Option<std::time::Instant>,
+    refreshing: bool,
+}
+
+impl ClientsState {
+    fn needs_refresh(&self) -> bool {
+        if self.refreshing {
+            return false;
+        }
+        if self.last_ok.is_some_and(|t| t.elapsed() < clients::CLIENTS_CACHE_TTL) {
+            return false;
+        }
+        self.last_attempt
+            .map_or(true, |t| t.elapsed() >= clients::CLIENTS_RETRY_INTERVAL)
+    }
+}
+
 /// Pure Rust InnerTube HTTP client for YouTube Music catalog and audio stream resolution.
 pub(crate) struct InnerTubeClient {
     http: Client,
@@ -78,7 +102,7 @@ pub(crate) struct InnerTubeClient {
     cookie: RwLock<Option<String>>,
     stream_fallback: RwLock<Option<StreamFallbackFn>>,
     bot_wall_until: RwLock<Option<std::time::Instant>>,
-    clients: RwLock<Option<(std::time::Instant, Vec<PlayerClientProfile>)>>,
+    clients: std::sync::Arc<RwLock<ClientsState>>,
     clients_cache_dir: RwLock<Option<std::path::PathBuf>>,
     clients_url: String,
 }
@@ -97,7 +121,7 @@ impl InnerTubeClient {
             cookie: RwLock::new(None),
             stream_fallback: RwLock::new(None),
             bot_wall_until: RwLock::new(None),
-            clients: RwLock::new(None),
+            clients: std::sync::Arc::new(RwLock::new(ClientsState::default())),
             clients_cache_dir: RwLock::new(None),
             clients_url: clients::REMOTE_CLIENTS_URL.to_string(),
         })
@@ -143,31 +167,55 @@ impl InnerTubeClient {
         self
     }
 
-    /// Sets the directory used to cache the remote `yt-clients.json`.
+    /// Sets the directory used to cache the remote `yt-clients.json` and kicks off a
+    /// background refresh.
     pub(crate) async fn set_clients_cache_dir(&self, dir: Option<std::path::PathBuf>) {
         *self.clients_cache_dir.write().await = dir;
-        *self.clients.write().await = None;
+        *self.clients.write().await = ClientsState::default();
+        let _ = self.active_clients().await;
     }
 
-    /// Returns the clients usable without a PO token, refreshing the remote config at most
-    /// once per [`clients::CLIENTS_CACHE_TTL`]. Never fails: falls back to the built-in table.
+    /// Returns the clients usable without a PO token. Never touches the network on the caller's
+    /// path: uses the disk cache or built-in table, and refreshes the remote config in a
+    /// background task when stale (retrying after [`clients::CLIENTS_RETRY_INTERVAL`] on failure).
     pub(crate) async fn active_clients(&self) -> Vec<PlayerClientProfile> {
-        if let Some((at, all)) = self.clients.read().await.as_ref() {
-            if at.elapsed() < clients::CLIENTS_CACHE_TTL {
-                return clients::usable_clients(all);
-            }
-        }
         let dir = self.clients_cache_dir.read().await.clone();
-        let all = clients::load_clients(
-            &self.http,
-            &self.clients_url,
-            dir.as_deref(),
-            clients::CLIENTS_CACHE_TTL,
-            clients::CLIENTS_FETCH_TIMEOUT,
-        )
-        .await;
-        let usable = clients::usable_clients(&all);
-        *self.clients.write().await = Some((std::time::Instant::now(), all));
+        let (usable, spawn) = {
+            let mut st = self.clients.write().await;
+            if !st.loaded {
+                let (all, fresh) = clients::load_local(dir.as_deref(), clients::CLIENTS_CACHE_TTL);
+                st.all = all;
+                st.loaded = true;
+                if fresh {
+                    st.last_ok = Some(std::time::Instant::now());
+                }
+            }
+            let spawn = st.needs_refresh();
+            if spawn {
+                st.refreshing = true;
+                st.last_attempt = Some(std::time::Instant::now());
+            }
+            (clients::usable_clients(&st.all), spawn)
+        };
+        if spawn {
+            let state = self.clients.clone();
+            let http = self.http.clone();
+            let url = self.clients_url.clone();
+            tokio::spawn(async move {
+                let res =
+                    clients::refresh_remote(&http, &url, dir.as_deref(), clients::CLIENTS_FETCH_TIMEOUT)
+                        .await;
+                let mut st = state.write().await;
+                st.refreshing = false;
+                match res {
+                    Ok(all) => {
+                        st.all = all;
+                        st.last_ok = Some(std::time::Instant::now());
+                    }
+                    Err(err) => warn!(error = %err, "remote yt-clients.json unavailable; keeping current clients"),
+                }
+            });
+        }
         usable
     }
 
@@ -428,6 +476,7 @@ impl InnerTubeClient {
             }
         }
 
+        let started = std::time::Instant::now();
         let cookie = self.cookie.read().await.clone();
         let profiles = self.active_clients().await;
         let err = if profiles.is_empty() {
@@ -435,32 +484,62 @@ impl InnerTubeClient {
             PluginError::NotFound("no InnerTube client available without a PO token".into())
         } else {
             let race = race_player_clients(&self.http, &profiles, video_id, quality, cookie.as_deref());
-            match tokio::time::timeout(INNERTUBE_RACE_DEADLINE, race).await {
+            let mut err = match tokio::time::timeout(INNERTUBE_RACE_DEADLINE, race).await {
                 Ok(Ok(stream)) => return Ok(stream),
                 Ok(Err(err)) => err,
                 Err(_) => PluginError::Network("InnerTube player clients timed out".into()),
+            };
+            if cookie.is_some() {
+                // Authenticated requests can be rejected where anonymous ones succeed: retry once
+                // anonymously, bounded by what is left of the overall deadline (minus yt-dlp reserve).
+                let budget = RESOLVE_DEADLINE
+                    .saturating_sub(started.elapsed())
+                    .saturating_sub(std::time::Duration::from_secs(2))
+                    .min(INNERTUBE_RACE_DEADLINE);
+                if budget >= std::time::Duration::from_secs(1) {
+                    warn!(video_id, error = %err, "authenticated InnerTube player clients failed; retrying anonymously");
+                    let race = race_player_clients(&self.http, &profiles, video_id, quality, None);
+                    match tokio::time::timeout(budget, race).await {
+                        Ok(Ok(stream)) => return Ok(stream),
+                        Ok(Err(anon_err)) => err = anon_err,
+                        Err(_) => err = PluginError::Network("anonymous InnerTube player clients timed out".into()),
+                    }
+                }
             }
+            err
         };
         warn!(video_id, error = %err, "InnerTube player clients failed");
         *self.visitor_data.write().await = None;
 
+        let mut ytdlp_err: Option<PluginError> = None;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             debug!(video_id, "attempting yt-dlp fallback");
             match resolve_via_ytdlp(video_id, cookie.as_deref()).await {
                 Ok(stream) => return Ok(stream),
-                Err(yt_err) => warn!(video_id, error = %yt_err, "yt-dlp fallback failed"),
+                Err(yt_err) => {
+                    warn!(video_id, error = %yt_err, "yt-dlp fallback failed");
+                    ytdlp_err = Some(yt_err);
+                }
             }
         }
+        let ytdlp_note = ytdlp_err
+            .as_ref()
+            .filter(|e| e.to_string().contains(YTDLP_MISSING_MSG))
+            .map(|e| e.to_string());
+        let with_note = |e: PluginError| match &ytdlp_note {
+            Some(note) => PluginError::Network(format!("{e}; {note}")),
+            None => e,
+        };
 
         if let Some(fallback_fn) = fallback.as_ref() {
             if looks_like_bot_wall(&err) {
                 warn!(video_id, "InnerTube returned bot-wall check; enabling fallback cooldown");
                 self.mark_bot_walled().await;
             }
-            return invoke_stream_fallback(fallback_fn, video_id).await;
+            return invoke_stream_fallback(fallback_fn, video_id).await.map_err(with_note);
         }
-        Err(err)
+        Err(with_note(err))
     }
 
     /// Resolves a direct H.264 MP4 video stream URL for `video_id` via PO-token-free InnerTube
@@ -1310,6 +1389,7 @@ async fn run_ytdlp_json(
     args.push(watch_url);
 
     let mut ytdlp_cmd = tokio::process::Command::new("yt-dlp");
+    ytdlp_cmd.kill_on_drop(true);
     for var in [
         "LD_LIBRARY_PATH",
         "LD_PRELOAD",
@@ -1336,7 +1416,13 @@ async fn run_ytdlp_json(
     }
 
     let output = output
-        .map_err(|err| PluginError::Internal(format!("failed to invoke yt-dlp: {err}")))?;
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                PluginError::NotFound(YTDLP_MISSING_MSG.to_string())
+            } else {
+                PluginError::Internal(format!("failed to invoke yt-dlp: {err}"))
+            }
+        })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -3119,25 +3205,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn clients_config_falls_back_to_builtin_on_error_and_invalid_json() {
+    async fn clients_refresh_fails_on_error_invalid_json_and_oversize() {
         let http = Client::new();
-        // Connection refused.
-        let got = clients::load_clients(
-            &http, "http://127.0.0.1:1/yt-clients.json", None,
-            std::time::Duration::from_secs(60), std::time::Duration::from_millis(500),
-        ).await;
-        assert_eq!(got, builtin_clients());
-
-        // 200 with invalid JSON.
+        let dir = std::env::temp_dir().join(format!("vesper-yt-clients-fail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ms = std::time::Duration::from_millis(500);
+        assert!(clients::refresh_remote(&http, "http://127.0.0.1:1/x", Some(&dir), ms).await.is_err());
         let url = mock_server("HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nnot json").await;
-        let got = clients::load_clients(
-            &http, &url, None, std::time::Duration::from_secs(60), std::time::Duration::from_secs(2),
-        ).await;
-        assert_eq!(got, builtin_clients());
+        assert!(clients::refresh_remote(&http, &url, Some(&dir), std::time::Duration::from_secs(2)).await.is_err());
+        let big = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", 70_000, "x".repeat(70_000));
+        let url = mock_server(Box::leak(big.into_boxed_str())).await;
+        let err = clients::refresh_remote(&http, &url, Some(&dir), std::time::Duration::from_secs(2)).await.unwrap_err();
+        assert!(err.contains("too large"));
+        assert!(!dir.join(clients::CLIENTS_CACHE_FILE).exists(), "cache must not be written on failure");
+        let (local, fresh) = clients::load_local(Some(&dir), std::time::Duration::from_secs(60));
+        assert_eq!(local, builtin_clients());
+        assert!(!fresh);
     }
 
     #[tokio::test]
-    async fn clients_config_uses_remote_then_fresh_cache() {
+    async fn clients_refresh_writes_cache_and_load_local_reads_it() {
         let dir = std::env::temp_dir().join(format!("vesper-yt-clients-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let http = Client::new();
@@ -3146,15 +3233,48 @@ mod tests {
             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()
         ).into_boxed_str());
         let url = mock_server(resp).await;
-        let got = clients::load_clients(&http, &url, Some(&dir), std::time::Duration::from_secs(60), std::time::Duration::from_secs(2)).await;
+        let got = clients::refresh_remote(&http, &url, Some(&dir), std::time::Duration::from_secs(2)).await.unwrap();
         assert_eq!(got[0].version, "7.7");
-        // Server now unreachable: fresh cache is used.
-        let got = clients::load_clients(&http, "http://127.0.0.1:1/x", Some(&dir), std::time::Duration::from_secs(60), std::time::Duration::from_millis(300)).await;
-        assert_eq!(got[0].version, "7.7");
-        // Zero TTL + unreachable: stale cache still beats built-ins.
-        let got = clients::load_clients(&http, "http://127.0.0.1:1/x", Some(&dir), std::time::Duration::ZERO, std::time::Duration::from_millis(300)).await;
-        assert_eq!(got[0].version, "7.7");
+        let (local, fresh) = clients::load_local(Some(&dir), std::time::Duration::from_secs(60));
+        assert_eq!(local[0].version, "7.7");
+        assert!(fresh);
+        let (local, fresh) = clients::load_local(Some(&dir), std::time::Duration::ZERO);
+        assert_eq!(local[0].version, "7.7");
+        assert!(!fresh);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn active_clients_does_not_block_on_hanging_remote_and_retries_sooner_than_ttl() {
+        // Server accepts but never responds.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            loop {
+                if let Ok((sock, _)) = listener.accept().await {
+                    held.push(sock);
+                }
+            }
+        });
+        let mut client = InnerTubeClient::new().unwrap();
+        client.clients_url = format!("http://{addr}/yt-clients.json");
+        let started = std::time::Instant::now();
+        let got = client.active_clients().await;
+        assert!(started.elapsed() < std::time::Duration::from_millis(500));
+        assert_eq!(got, usable_clients(&builtin_clients()));
+        {
+            let st = client.clients.read().await;
+            assert!(st.refreshing);
+            assert!(st.last_ok.is_none());
+        }
+        // Failure state: not refreshing, last attempt recent -> no immediate retry, but due after the retry interval.
+        let mut st = ClientsState::default();
+        st.last_attempt = Some(std::time::Instant::now());
+        assert!(!st.needs_refresh());
+        st.last_attempt = Some(std::time::Instant::now() - clients::CLIENTS_RETRY_INTERVAL - std::time::Duration::from_secs(1));
+        assert!(st.needs_refresh());
+        assert!(clients::CLIENTS_RETRY_INTERVAL < clients::CLIENTS_CACHE_TTL);
     }
 
     #[test]

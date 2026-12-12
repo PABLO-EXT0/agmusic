@@ -42,6 +42,10 @@ const SETTING_HIDE_EXPLICIT: &str = "hide_explicit";
 const SETTING_HIDE_VIDEO_SONGS: &str = "hide_video_songs";
 const SETTING_HIDE_SHORTS: &str = "hide_shorts";
 /// A 403 is retried at most once (fresh resolve); repeated 403s mean a PO-token wall, not expiry.
+#[cfg(not(test))]
+const BACKEND_LOAD_TIMEOUT: Duration = Duration::from_secs(15);
+#[cfg(test)]
+const BACKEND_LOAD_TIMEOUT: Duration = Duration::from_millis(200);
 const PLAYBACK_403_MAX_RETRIES: usize = 1;
 const PLAYBACK_403_RETRY_BACKOFFS_MS: [u64; 1] = [250];
 /// Hard cap on stream resolution so a hung resolver can never leave status stuck on `Loading`.
@@ -1845,7 +1849,19 @@ impl PlaybackController {
         }
 
         for attempt in 0..=PLAYBACK_403_MAX_RETRIES {
-            match self.backend.load_and_play(&track, &stream).await {
+            let load = match tokio::time::timeout(
+                BACKEND_LOAD_TIMEOUT,
+                self.backend.load_and_play(&track, &stream),
+            )
+            .await
+            {
+                Ok(res) => res,
+                Err(_) => Err(AppError::Audio(format!(
+                    "audio backend did not start playback within {}s (stream may be unreachable)",
+                    BACKEND_LOAD_TIMEOUT.as_secs().max(1)
+                ))),
+            };
+            match load {
                 Ok(()) => break,
                 Err(err)
                     if !is_offline
@@ -2978,6 +2994,63 @@ mod tests {
         assert_eq!(resolver.calls.load(Ordering::SeqCst), 2);
         assert_eq!(resolver.rejections.load(Ordering::SeqCst), 1);
         assert_eq!(backend.loads.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn hanging_backend_load_times_out_and_sets_error() {
+        struct HangingBackend;
+        #[async_trait]
+        impl AudioBackend for HangingBackend {
+            async fn load_and_play(&self, _track: &Track, _stream: &AudioStream) -> AppResult<()> {
+                std::future::pending::<()>().await;
+                Ok(())
+            }
+            async fn pause(&self) -> AppResult<()> { Ok(()) }
+            async fn resume(&self) -> AppResult<()> { Ok(()) }
+            async fn seek(&self, _position_ms: u64) -> AppResult<()> { Ok(()) }
+            async fn set_volume(&self, _volume: f32) -> AppResult<()> { Ok(()) }
+            async fn stop(&self) -> AppResult<()> { Ok(()) }
+        }
+        struct OkResolver {
+            manifest: PluginManifest,
+        }
+        impl Plugin for OkResolver {
+            fn manifest(&self) -> &PluginManifest {
+                &self.manifest
+            }
+            fn as_stream_resolver(&self) -> Option<&dyn StreamResolverPlugin> {
+                Some(self)
+            }
+        }
+        #[async_trait]
+        impl StreamResolverPlugin for OkResolver {
+            async fn resolve_stream(
+                &self,
+                track: &Track,
+                _quality: StreamQuality,
+            ) -> PluginResult<AudioStream> {
+                Ok(AudioStream {
+                    url: format!("https://stream.invalid/{}.m4a", track.id),
+                    mime_type: "audio/mp4".into(),
+                    bitrate: 128,
+                    expires_at: None,
+                    headers: None,
+                    resolver_plugin_id: self.manifest.id.clone(),
+                    resolved_track_id: Some(track.id.clone()),
+                })
+            }
+        }
+
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let host = Arc::new(PluginHost::new(Arc::clone(&db)));
+        host.register(Arc::new(OkResolver { manifest: dummy_manifest() })).unwrap();
+        let ctrl = PlaybackController::new(host, Arc::new(HangingBackend), db);
+        let t = sample_track("hang", 120_000);
+        let err = ctrl.play_track(t.clone(), Some(vec![t]), None).await.unwrap_err();
+        assert!(err.to_string().contains("did not start playback"));
+        let state = ctrl.get_state().unwrap();
+        assert_eq!(state.status, PlaybackStatus::Error);
+        assert!(state.error.as_deref().unwrap_or("").contains("did not start playback"));
     }
 
     #[tokio::test]
