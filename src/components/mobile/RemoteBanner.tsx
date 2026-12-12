@@ -25,7 +25,7 @@ export function RemoteBanner() {
     return (
       <div
         role="alert"
-        className="flex flex-wrap items-center justify-between gap-2 border-b border-[rgba(217,107,107,0.4)] bg-[#131210] px-4 py-2 text-xs text-[#F4F1EA]"
+        className="flex flex-wrap items-center justify-between gap-2 border-b border-[rgba(217,107,107,0.4)] bg-[#131210] px-4 py-1 text-xs text-[#F4F1EA]"
       >
         <span className="flex min-w-0 items-center gap-2">
           <WifiOff className="h-3.5 w-3.5 shrink-0 text-[#D96B6B]" strokeWidth={1.5} />
@@ -51,7 +51,7 @@ export function RemoteBanner() {
   return (
     <div
       role="status"
-      className="flex flex-wrap items-center justify-between gap-2 border-b border-[rgba(212,175,106,0.3)] bg-[#131210] px-4 py-2 text-xs text-[#F4F1EA]"
+      className="flex flex-nowrap items-center justify-between gap-2 border-b border-[rgba(212,175,106,0.3)] bg-[#131210] px-4 py-1 text-xs text-[#F4F1EA]"
     >
       <span className="flex min-w-0 items-center gap-2">
         {connected ? (
@@ -61,7 +61,7 @@ export function RemoteBanner() {
         ) : (
           <WifiOff className="h-3.5 w-3.5 shrink-0 text-[#D96B6B]" strokeWidth={1.5} />
         )}
-        <span className="truncate">
+        <span className={connected ? 'sr-only truncate min-[400px]:not-sr-only' : 'truncate'}>
           {connected
             ? `Connected to ${pc}`
             : trying
@@ -76,7 +76,7 @@ export function RemoteBanner() {
           <button
             type="button"
             onClick={() => void retry()}
-            className="rounded-[6px] border border-[rgba(244,241,234,0.08)] px-2 py-1 text-[11px] text-[#A09A8E] active:bg-[#1C1B18]"
+            className="rounded-[6px] border border-[rgba(244,241,234,0.08)] px-2 py-0.5 text-[11px] text-[#A09A8E] active:bg-[#1C1B18]"
           >
             Retry
           </button>
@@ -84,29 +84,29 @@ export function RemoteBanner() {
         <span
           role="group"
           aria-label="Playback target"
-          className="flex overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)]"
+          className="flex min-w-0 overflow-hidden rounded-[6px] border border-[rgba(244,241,234,0.08)]"
         >
           <button
             type="button"
             aria-pressed={mode === 'phone'}
             onClick={() => setMode('phone')}
-            className={`flex items-center gap-1 px-2 py-1 text-[11px] ${
+            className={`flex min-w-0 items-center gap-1 px-2 py-0.5 text-[11px] ${
               mode === 'phone' ? 'bg-[#1C1B18] text-[#D4AF6A]' : 'text-[#A09A8E]'
             }`}
           >
             <Smartphone className="h-3 w-3" strokeWidth={1.5} />
-            Play on this phone
+            <span className="truncate">This phone</span>
           </button>
           <button
             type="button"
             aria-pressed={mode === 'remote'}
             onClick={() => setMode('remote')}
-            className={`flex items-center gap-1 px-2 py-1 text-[11px] ${
+            className={`flex min-w-0 items-center gap-1 px-2 py-0.5 text-[11px] ${
               mode === 'remote' ? 'bg-[#1C1B18] text-[#D4AF6A]' : 'text-[#A09A8E]'
             }`}
           >
             <Monitor className="h-3 w-3" strokeWidth={1.5} />
-            Control {pc}
+            <span className="max-w-[8.5rem] truncate">Control {pc}</span>
           </button>
         </span>
       </span>

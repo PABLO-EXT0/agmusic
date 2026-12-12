@@ -366,7 +366,7 @@ export function App() {
           }`}
         >
           {isMobileLayout && (
-            <header className="flex items-center justify-between border-b border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-4 py-3">
+            <header className="flex shrink-0 items-center justify-between border-b border-[rgba(244,241,234,0.08)] bg-[#0E0D0B] px-4 py-1.5">
               <VesperMark size={20} />
               <span className="rounded-[4px] border border-[rgba(244,241,234,0.08)] bg-[#131210] px-2 py-0.5 text-[11px] text-[#A09A8E]">
                 {isAndroid ? 'Android' : isLinuxDesktop ? 'Linux' : 'Desktop'}

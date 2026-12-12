@@ -8,7 +8,7 @@ import { formatSleepTimer } from './remoteUi';
 export const SLEEP_PRESETS = [15, 30, 45, 60, 90] as const;
 
 const iconBtn =
-  'flex h-11 w-11 items-center justify-center rounded-full transition-colors active:bg-[#1C1B18]';
+  'flex h-10 w-10 items-center justify-center rounded-full transition-colors active:bg-[#1C1B18]';
 
 /** Like, add-to-playlist and sleep-timer controls for the desktop's current track. */
 export function RemoteTrackActions() {
@@ -37,7 +37,7 @@ export function RemoteTrackActions() {
   };
 
   return (
-    <div className="space-y-2">
+    <div className="relative shrink-0">
       <div className="flex items-center justify-around">
         <button
           type="button"
@@ -73,7 +73,7 @@ export function RemoteTrackActions() {
       </div>
 
       {panel === 'playlist' && (
-        <div role="dialog" aria-label="Add to playlist" className="rounded-[8px] bg-[#131210] p-2">
+        <div role="dialog" aria-label="Add to playlist" className="absolute inset-x-0 bottom-full z-10 mb-1 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2">
           {playlists === null ? (
             <p className="p-2 text-xs text-[#6D685E]">Loading playlists...</p>
           ) : playlists.length === 0 ? (
@@ -101,7 +101,7 @@ export function RemoteTrackActions() {
       )}
 
       {panel === 'sleep' && (
-        <div role="dialog" aria-label="Sleep timer" className="flex flex-wrap gap-2 rounded-[8px] bg-[#131210] p-2">
+        <div role="dialog" aria-label="Sleep timer" className="absolute inset-x-0 bottom-full z-10 mb-1 flex flex-wrap gap-2 rounded-[8px] border border-[rgba(244,241,234,0.08)] bg-[#131210] p-2">
           {SLEEP_PRESETS.map((m) => (
             <button
               key={m}
