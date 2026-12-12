@@ -518,3 +518,12 @@ async fn oauth_access_token_requires_secrets_permission() {
         assert_eq!(h.dispatch_now_playing(&track()).await, expected, "{perms}");
     }
 }
+
+#[test]
+fn parse_js_lyrics_clips_long_lines() {
+    use super::js_plugin::parse_js_lyrics;
+    let long = "a".repeat(5000);
+    let json = format!(r#"{{"synced":[{{"timeMs":1,"text":"{long}"}}]}}"#);
+    let l = parse_js_lyrics("t", "p", &json).unwrap().unwrap();
+    assert_eq!(l.lines[0].text.chars().count(), 500);
+}
